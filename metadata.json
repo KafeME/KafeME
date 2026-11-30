@@ -1,0 +1,6 @@
+{
+  "name": "KafeME",
+  "description": "High-performance Material 3 Expressive J2ME emulator enforcing pixel-perfect 240x320 portrait and 320x240 landscape resolutions with 8-way joystick controls and live ambient game theming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

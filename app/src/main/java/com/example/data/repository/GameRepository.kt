@@ -1,0 +1,211 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.example.data.local.GameDao
+import com.example.data.model.GameSourceType
+import com.example.data.model.J2meGame
+import com.example.engine.JarResolutionValidator
+import com.example.engine.JarValidationResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+import java.util.zip.ZipFile
+
+class GameRepository(
+    private val context: Context,
+    private val gameDao: GameDao
+) {
+    val allGames: Flow<List<J2meGame>> = gameDao.observeAllGames()
+
+    suspend fun removeDefaultBundledGames() = withContext(Dispatchers.IO) {
+        gameDao.deleteBySourceType(GameSourceType.BUNDLED_MIDLET.name)
+        val savesDir = File(context.filesDir, "saves")
+        if (savesDir.isDirectory) {
+            savesDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("bundled_")) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    suspend fun importJarFromUri(uri: Uri): JarValidationResult = withContext(Dispatchers.IO) {
+        val displayName = resolveDisplayName(uri) ?: "imported_game.jar"
+        val jarsDir = File(context.filesDir, "jars").apply { mkdirs() }
+        val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
+        val tempFile = File(jarsDir, "staging_${UUID.randomUUID()}.jar")
+
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return@withContext JarValidationResult.Rejected(
+                    title = displayName,
+                    detectedResolution = null,
+                    reason = "Unable to read the selected file from device storage."
+                )
+
+            input.use { src ->
+                tempFile.outputStream().use { dst -> src.copyTo(dst) }
+            }
+
+            val validation = JarResolutionValidator.validateJarFile(tempFile, displayName)
+            when (validation) {
+                is JarValidationResult.Rejected -> {
+                    tempFile.delete()
+                    validation
+                }
+                is JarValidationResult.Accepted -> {
+                    val finalJar = File(jarsDir, "${UUID.randomUUID()}.jar")
+                    tempFile.renameTo(finalJar)
+
+                    val extractedIconPath = extractIconFromJar(finalJar, validation.iconEntryPath, iconsDir)
+
+                    val accentPalette = listOf(0xFF56E2FF, 0xFFFF7CE5, 0xFFB39DFF, 0xFF39D353, 0xFFFF9F1C)
+                    val accent = accentPalette[kotlin.math.abs(validation.title.hashCode()) % accentPalette.size]
+
+                    gameDao.insertGame(
+                        J2meGame(
+                            title = validation.title,
+                            vendor = validation.vendor,
+                            version = validation.version,
+                            midletClass = validation.midletClass,
+                            resolutionKey = validation.resolution.name,
+                            sourceType = GameSourceType.IMPORTED_JAR.name,
+                            jarLocalPath = finalJar.absolutePath,
+                            iconLocalPath = extractedIconPath,
+                            description = "Verified via ${validation.detectionSource}",
+                            accentHex = accent,
+                            addedAt = System.currentTimeMillis()
+                        )
+                    )
+                    validation
+                }
+            }
+        } catch (e: Exception) {
+            tempFile.delete()
+            JarValidationResult.Rejected(
+                title = displayName,
+                detectedResolution = null,
+                reason = "Failed to import archive: ${e.message ?: "Unexpected I/O error"}"
+            )
+        }
+    }
+
+    suspend fun markGamePlayed(id: Long) = withContext(Dispatchers.IO) {
+        gameDao.markPlayed(id)
+    }
+
+    suspend fun deleteGame(game: J2meGame) = withContext(Dispatchers.IO) {
+        game.jarLocalPath?.let { File(it).delete() }
+        game.iconLocalPath?.let { File(it).delete() }
+        gameDao.deleteById(game.id)
+    }
+
+    suspend fun deleteGames(games: List<J2meGame>) = withContext(Dispatchers.IO) {
+        if (games.isEmpty()) return@withContext
+        games.forEach { game ->
+            game.jarLocalPath?.let { File(it).delete() }
+            game.iconLocalPath?.let { File(it).delete() }
+        }
+        gameDao.deleteByIds(games.map { it.id })
+    }
+
+    suspend fun updateGameDetails(
+        game: J2meGame,
+        newTitle: String,
+        newIconUri: Uri?
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanTitle = newTitle.trim().ifEmpty { game.title }
+        val resolvedIconPath = if (newIconUri != null) {
+            saveCustomIconFromUri(newIconUri)?.also {
+                game.iconLocalPath?.let { oldPath -> File(oldPath).delete() }
+            } ?: game.iconLocalPath
+        } else {
+            game.iconLocalPath
+        }
+        gameDao.updateTitleAndIcon(
+            id = game.id,
+            title = cleanTitle,
+            iconLocalPath = resolvedIconPath
+        )
+        true
+    }
+
+    private fun saveCustomIconFromUri(uri: Uri): String? {
+        return runCatching {
+            val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sampleSize = 1
+            while (maxDim / sampleSize > 512) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val targetSize = 256
+            val finalBitmap = if (decoded.width > targetSize || decoded.height > targetSize) {
+                val scale = targetSize.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val outFile = File(iconsDir, "custom_icon_${UUID.randomUUID()}.png")
+            outFile.outputStream().use { dst ->
+                finalBitmap.compress(Bitmap.CompressFormat.PNG, 95, dst)
+            }
+            finalBitmap.recycle()
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) return cursor.getString(idx)
+                }
+            }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    private fun extractIconFromJar(jarFile: File, iconEntryPath: String?, iconsDir: File): String? {
+        return runCatching {
+            ZipFile(jarFile).use { zip ->
+                val clean = iconEntryPath?.trim()?.removePrefix("/")?.takeIf { it.isNotBlank() }
+                val entry = (if (clean != null) {
+                    zip.getEntry(clean)
+                        ?: zip.entries().asSequence().firstOrNull {
+                            it.name.removePrefix("/").equals(clean, ignoreCase = true)
+                        }
+                } else null)
+                    ?: zip.entries().asSequence().firstOrNull {
+                        val lower = it.name.lowercase()
+                        !it.isDirectory && (lower.endsWith("icon.png") || lower == "i.png" || lower.endsWith("/i.png"))
+                    }
+                    ?: return null
+                val outFile = File(iconsDir, "icon_${UUID.randomUUID()}.png")
+                zip.getInputStream(entry).use { src ->
+                    outFile.outputStream().use { dst -> src.copyTo(dst) }
+                }
+                outFile.absolutePath
+            }
+        }.getOrNull()
+    }
+}

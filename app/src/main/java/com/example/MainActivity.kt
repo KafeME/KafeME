@@ -1,0 +1,328 @@
+package com.example
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppThemeMode
+import com.example.ui.components.FloatingNavBar
+import com.example.ui.components.ResolutionRejectedDialog
+import com.example.ui.screens.CustomizeControlsScreen
+import com.example.ui.screens.EditGameScreen
+import com.example.ui.screens.EmulatorScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SettingsSubPageScreen
+import com.example.ui.theme.KafeMETheme
+import com.example.viewmodel.CustomizerOrientation
+import com.example.viewmodel.EmulatorViewModel
+import com.example.viewmodel.MainTab
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            KafeMEApp()
+        }
+    }
+}
+
+@Composable
+private fun KafeMEApp(
+    viewModel: EmulatorViewModel = viewModel()
+) {
+    val games by viewModel.games.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
+    val rejectionDialog by viewModel.rejectionDialog.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
+    val customizerOrientation by viewModel.customizerOrientation.collectAsStateWithLifecycle()
+    val activeSettingsSubPage by viewModel.activeSettingsSubPage.collectAsStateWithLifecycle()
+    val editingGame by viewModel.editingGame.collectAsStateWithLifecycle()
+    val isImportingJar by viewModel.isImportingJar.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val view = LocalView.current
+    val configuration = LocalConfiguration.current
+    val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Auto-save & pause audio when backgrounded; resume audio when returning to foreground
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Automatically orient screen strictly to Portrait (240x320) or Landscape (320x240)
+    // during active gameplay OR inside the 1:1 Control Customizer
+    val lockedLandscape: Boolean? = when {
+        activeSession != null -> activeSession?.game?.resolution?.isLandscape
+        customizerOrientation != null -> customizerOrientation == CustomizerOrientation.LANDSCAPE
+        else -> null
+    }
+    DisposableEffect(lockedLandscape) {
+        if (activity != null) {
+            activity.requestedOrientation = when (lockedLandscape) {
+                true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                null -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        onDispose {
+            if (lockedLandscape != null && activity != null) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    val useDarkTheme = when (settings.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    // Hide the status bar in landscape mode (swipe from top edge to reveal transiently)
+    // and match system bar icon contrast to active light/dark theme
+    val isLandscapeNow = lockedLandscape == true ||
+        (lockedLandscape == null && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    DisposableEffect(activity, view, isLandscapeNow, useDarkTheme, lifecycleOwner) {
+        fun applyStatusBarVisibility() {
+            val window = activity?.window ?: return
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !useDarkTheme
+            controller.isAppearanceLightNavigationBars = !useDarkTheme
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isLandscapeNow) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+
+        applyStatusBarVisibility()
+
+        val resumeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                applyStatusBarVisibility()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(resumeObserver)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(resumeObserver)
+            if (isLandscapeNow) {
+                activity?.window?.let { window ->
+                    WindowCompat.getInsetsController(window, view)
+                        .show(WindowInsetsCompat.Type.statusBars())
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    // Zero-permission Storage Access Framework document picker for .jar / .jad files
+    val jarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importJarUri(uri)
+        }
+    }
+
+    KafeMETheme(
+        themeMode = settings.themeMode,
+        colorStyle = settings.colorStyle,
+        accentColorArgb = settings.appAccentColorArgb,
+        pureBlackBackground = settings.pureBlackBackground
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            val session = activeSession
+            val customizerMode = customizerOrientation
+            val gameToEdit = editingGame
+            val settingsPage = activeSettingsSubPage
+            if (session != null) {
+                EmulatorScreen(
+                    session = session,
+                    settings = settings,
+                    onKeyDown = viewModel::onKeyDown,
+                    onKeyUp = viewModel::onKeyUp,
+                    onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
+                    onToggleCrtScanlines = viewModel::setCrtScanlines,
+                    onToggleAudio = viewModel::setEnableRetroAudio,
+                    onToggleAutoSave = viewModel::setAutoSaveEnabled,
+                    onSaveNow = viewModel::saveActiveGameNow,
+                    onResetGame = viewModel::resetActiveGame,
+                    onExitGame = viewModel::stopActiveSession
+                )
+            } else if (customizerMode != null) {
+                CustomizeControlsScreen(
+                    settings = settings,
+                    isLandscapeMode = customizerMode == CustomizerOrientation.LANDSCAPE,
+                    onSwitchOrientationMode = viewModel::setCustomizerLandscape,
+                    onUpdatePortraitLayout = viewModel::updatePortraitLayout,
+                    onUpdateLandscapeLayout = viewModel::updateLandscapeLayout,
+                    onControlOpacityChange = viewModel::setControlOpacity,
+                    onToggleJoystickHints = viewModel::setShowJoystickKeyHints,
+                    onResetPortraitLayout = viewModel::resetPortraitLayout,
+                    onResetLandscapeLayout = viewModel::resetLandscapeLayout,
+                    onClose = viewModel::closeControlCustomizer
+                )
+            } else if (gameToEdit != null) {
+                EditGameScreen(
+                    game = gameToEdit,
+                    progressiveBlurEnabled = settings.progressiveBlur,
+                    onSave = { newTitle, newIconUri ->
+                        viewModel.updateGameDetails(gameToEdit, newTitle, newIconUri)
+                        viewModel.closeEditGame()
+                    },
+                    onBack = viewModel::closeEditGame
+                )
+            } else if (settingsPage != null) {
+                SettingsSubPageScreen(
+                    page = settingsPage,
+                    settings = settings,
+                    onBack = viewModel::closeSettingsSubPage,
+                    onSelectThemeMode = viewModel::setThemeMode,
+                    onSelectColorStyle = viewModel::setColorStyle,
+                    onSelectAppAccentColor = viewModel::setAppAccentColor,
+                    onResetAppAccentColor = viewModel::resetAppAccentColor,
+                    onTogglePureBlackBackground = viewModel::setPureBlackBackground,
+                    onAmbientIntensityChange = viewModel::setAmbientIntensity,
+                    onAmbientSmoothingChange = viewModel::setAmbientSmoothing,
+                    onAmbientBlurChange = viewModel::setAmbientBlur,
+                    onResetAmbientSettings = viewModel::resetAmbientSettings,
+                    onSelectControlPreset = viewModel::setControlPreset,
+                    onSelectControlBackgroundColor = viewModel::setControlBackgroundColor,
+                    onSelectTargetFps = viewModel::setTargetFps,
+                    onToggleFpsCounter = viewModel::setShowFpsCounter,
+                    onToggleRetroAudio = viewModel::setEnableRetroAudio
+                )
+            } else {
+                Crossfade(
+                    targetState = selectedTab,
+                    label = "main_tab_crossfade",
+                    modifier = Modifier.fillMaxSize()
+                ) { tab ->
+                    when (tab) {
+                        MainTab.HOME -> HomeScreen(
+                            games = games,
+                            searchQuery = searchQuery,
+                            sortOrder = sortOrder,
+                            progressiveBlurEnabled = settings.progressiveBlur,
+                            onSearchQueryChange = viewModel::setSearchQuery,
+                            onSortOrderChange = viewModel::setSortOrder,
+                            onPlayGame = viewModel::launchGame,
+                            onDeleteGames = viewModel::deleteGames,
+                            onOpenEditGame = viewModel::openEditGame,
+                            onAddGameClick = {
+                                jarPickerLauncher.launch(
+                                    arrayOf(
+                                        "application/java-archive",
+                                        "application/x-java-archive",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            isImportingJar = isImportingJar
+                        )
+
+                        MainTab.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            onOpenCustomizeControls = { viewModel.openControlCustomizer(landscape = false) },
+                            onOpenSubPage = viewModel::openSettingsSubPage,
+                            onToggleProgressiveBlur = viewModel::setProgressiveBlur,
+                            onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
+                            onToggleHaptics = viewModel::setHapticFeedback,
+                            onToggleGameHaptics = viewModel::setGameHaptics,
+                            onToggleIntegerScaling = viewModel::setIntegerPixelScaling,
+                            onToggleCrtScanlines = viewModel::setCrtScanlines,
+                            onToggleAutoSave = viewModel::setAutoSaveEnabled
+                        )
+                    }
+                }
+
+                // Floating 2-tab Navigation Bar (Home & Settings)
+                FloatingNavBar(
+                    selectedTab = selectedTab,
+                    onSelectTab = viewModel::selectTab,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 92.dp, start = 16.dp, end = 16.dp)
+            )
+
+            rejectionDialog?.let { rejected ->
+                ResolutionRejectedDialog(
+                    rejection = rejected,
+                    onDismiss = viewModel::dismissRejectionDialog
+                )
+            }
+        }
+    }
+}

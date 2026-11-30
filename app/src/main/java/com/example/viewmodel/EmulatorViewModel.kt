@@ -1,0 +1,656 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.KafeDatabase
+import com.example.data.local.SettingsDataStore
+import com.example.data.model.AppColorStyle
+import com.example.data.model.AppThemeMode
+import com.example.data.model.ControlPalettePreset
+import com.example.data.model.EmulatorSettings
+import com.example.data.model.J2meGame
+import com.example.data.model.LandscapeControlLayout
+import com.example.data.model.PortraitControlLayout
+import com.example.data.model.ResolutionProfile
+import com.example.data.repository.GameRepository
+import com.example.engine.AmbientColorExtractor
+import com.example.engine.AmbientEdgeFrames
+import com.example.engine.AmbientEdgeSampler
+import com.example.engine.AmbientPalette
+import com.example.engine.DetectedInputProfile
+import com.example.engine.GameHapticsController
+import com.example.engine.J2meFramebuffer
+import com.example.engine.JarValidationResult
+import com.example.engine.RetroToneSynth
+import com.example.engine.games.J2meMidletGame
+import com.example.engine.vm.JarMidletRuntime
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class MainTab {
+    HOME,
+    SETTINGS
+}
+
+enum class CustomizerOrientation {
+    PORTRAIT,
+    LANDSCAPE
+}
+
+enum class SettingsSubPage {
+    APPEARANCE,
+    AMBIENT_STYLE,
+    CONTROLS_BACKGROUND_COLOR,
+    ENGINE_PERFORMANCE
+}
+
+enum class LibraryResolutionFilter(val label: String) {
+    ALL("All"),
+    PORTRAIT("240×320"),
+    LANDSCAPE("320×240")
+}
+
+enum class GameSortOrder(val label: String) {
+    NAME_ASC("Name (A–Z)"),
+    NAME_DESC("Name (Z–A)"),
+    RECENTLY_PLAYED("Recently Played"),
+    VENDOR_ASC("Vendor (A–Z)"),
+    ORIENTATION("Orientation (240×320 first)")
+}
+
+data class ActiveSessionUiState(
+    val game: J2meGame,
+    val frameBitmap: Bitmap,
+    val frameTick: Long = 0L,
+    val fps: Int = 60,
+    val ambientPalette: AmbientPalette = AmbientPalette(),
+    val ambientEdgeFrames: AmbientEdgeFrames = AmbientEdgeFrames(),
+    val pressedKeyCodes: Set<Int> = emptySet(),
+    val inputProfile: DetectedInputProfile = DetectedInputProfile.NOKIA_DEFAULT,
+    val lastAutoSaveMs: Long? = null
+)
+
+class EmulatorViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = KafeDatabase.getInstance(application)
+    private val repository = GameRepository(application, database.gameDao())
+    private val settingsStore = SettingsDataStore(application)
+    private val toneSynth = RetroToneSynth()
+    private val gameHapticsController = GameHapticsController(application)
+
+    val games: StateFlow<List<J2meGame>> = repository.allGames
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settings: StateFlow<EmulatorSettings> = settingsStore.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EmulatorSettings())
+
+    private val _selectedTab = MutableStateFlow(MainTab.HOME)
+    val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _resolutionFilter = MutableStateFlow(LibraryResolutionFilter.ALL)
+    val resolutionFilter: StateFlow<LibraryResolutionFilter> = _resolutionFilter.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(GameSortOrder.NAME_ASC)
+    val sortOrder: StateFlow<GameSortOrder> = _sortOrder.asStateFlow()
+
+    private val _rejectionDialog = MutableStateFlow<JarValidationResult.Rejected?>(null)
+    val rejectionDialog: StateFlow<JarValidationResult.Rejected?> = _rejectionDialog.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _activeSession = MutableStateFlow<ActiveSessionUiState?>(null)
+    val activeSession: StateFlow<ActiveSessionUiState?> = _activeSession.asStateFlow()
+
+    private val _customizerOrientation = MutableStateFlow<CustomizerOrientation?>(null)
+    val customizerOrientation: StateFlow<CustomizerOrientation?> = _customizerOrientation.asStateFlow()
+
+    private val _activeSettingsSubPage = MutableStateFlow<SettingsSubPage?>(null)
+    val activeSettingsSubPage: StateFlow<SettingsSubPage?> = _activeSettingsSubPage.asStateFlow()
+
+    private val _editingGame = MutableStateFlow<J2meGame?>(null)
+    val editingGame: StateFlow<J2meGame?> = _editingGame.asStateFlow()
+
+    private val _isImportingJar = MutableStateFlow(false)
+    val isImportingJar: StateFlow<Boolean> = _isImportingJar.asStateFlow()
+
+    @Volatile
+    private var activeMidlet: J2meMidletGame? = null
+    private var activeFramebuffer: J2meFramebuffer? = null
+    private var emulatorLoopJob: Job? = null
+    private val inputLock = Any()
+    private val exitInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    init {
+        viewModelScope.launch {
+            repository.removeDefaultBundledGames()
+        }
+        viewModelScope.launch {
+            settings.collect { current ->
+                toneSynth.enabled = current.enableRetroAudio
+                gameHapticsController.enabled = current.gameHaptics
+                synchronized(inputLock) {
+                    activeMidlet?.setAudioEnabled(current.enableRetroAudio)
+                    activeMidlet?.setGameHapticsEnabled(current.gameHaptics)
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _selectedTab.value = tab
+    }
+
+    fun setResolutionFilter(filter: LibraryResolutionFilter) {
+        _resolutionFilter.value = filter
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setSortOrder(order: GameSortOrder) {
+        _sortOrder.value = order
+    }
+
+    fun dismissRejectionDialog() {
+        _rejectionDialog.value = null
+    }
+
+    fun clearStatusBanner() {
+        _statusBanner.value = null
+    }
+
+    fun importJarUri(uri: Uri) {
+        viewModelScope.launch {
+            _isImportingJar.value = true
+            try {
+                when (val result = repository.importJarFromUri(uri)) {
+                    is JarValidationResult.Accepted -> {
+                        _statusBanner.value = "Added ${result.title} (${result.resolution.label})"
+                    }
+                    is JarValidationResult.Rejected -> {
+                        _rejectionDialog.value = result
+                    }
+                }
+            } finally {
+                _isImportingJar.value = false
+            }
+        }
+    }
+
+    fun deleteGame(game: J2meGame) {
+        viewModelScope.launch {
+            repository.deleteGame(game)
+            _statusBanner.value = "Removed ${game.title}"
+        }
+    }
+
+    fun deleteGames(gamesToDelete: List<J2meGame>) {
+        if (gamesToDelete.isEmpty()) return
+        viewModelScope.launch {
+            repository.deleteGames(gamesToDelete)
+            _statusBanner.value = if (gamesToDelete.size == 1) {
+                "Removed ${gamesToDelete.first().title}"
+            } else {
+                "Removed ${gamesToDelete.size} games"
+            }
+        }
+    }
+
+    fun updateGameDetails(game: J2meGame, newTitle: String, newIconUri: Uri?) {
+        viewModelScope.launch {
+            val trimmed = newTitle.trim().ifEmpty { game.title }
+            repository.updateGameDetails(game, trimmed, newIconUri)
+            _statusBanner.value = "Updated $trimmed"
+        }
+    }
+
+    fun launchGame(game: J2meGame) {
+        stopActiveSessionSync()
+        exitInProgress.set(false)
+
+        // Enforce strict 240x320 portrait / 320x240 landscape resolution lock at runtime too
+        val profile = ResolutionProfile.fromDimensions(game.resolution.width, game.resolution.height)
+        if (profile == null) {
+            _rejectionDialog.value = JarValidationResult.Rejected(
+                title = game.title,
+                detectedResolution = "${game.resolution.width}×${game.resolution.height}",
+                reason = "Runtime Resolution Guard refused launch. Only 240×320 and 320×240 are supported."
+            )
+            return
+        }
+
+        val jarPath = game.jarLocalPath
+        if (jarPath.isNullOrBlank() || !File(jarPath).exists()) {
+            _statusBanner.value = "JAR file missing for ${game.title}. Please re-import the game."
+            return
+        }
+
+        val fb = J2meFramebuffer(profile.width, profile.height)
+        val bitmapA = Bitmap.createBitmap(profile.width, profile.height, Bitmap.Config.ARGB_8888)
+        val bitmapB = Bitmap.createBitmap(profile.width, profile.height, Bitmap.Config.ARGB_8888)
+
+        val appFilesDir = getApplication<Application>().filesDir
+        val rmsRoot = File(appFilesDir, "rms").apply { mkdirs() }
+        gameHapticsController.enabled = settings.value.gameHaptics
+        val midlet: J2meMidletGame = JarMidletRuntime(game, rmsRoot, toneSynth, gameHapticsController)
+
+        // Hook in-game exit (MIDlet.notifyDestroyed / System.exit) -> save and return to library
+        midlet.setExitListener {
+            saveAndExitToLibrary(exitedByGame = true)
+        }
+        midlet.setAutoSaveListener {
+            val now = System.currentTimeMillis()
+            val cur = _activeSession.value
+            if (cur != null) {
+                _activeSession.value = cur.copy(lastAutoSaveMs = now)
+            }
+        }
+
+        synchronized(inputLock) {
+            activeFramebuffer = fb
+            activeMidlet = midlet
+            midlet.startApp()
+            midlet.paint(fb)
+            fb.copyToBitmap(bitmapA)
+        }
+
+        val edgeSampler = AmbientEdgeSampler()
+        val initialAmbient = AmbientColorExtractor.extract(fb)
+        val initialEdgeFrames = edgeSampler.sample(
+            framebuffer = fb,
+            isLandscape = profile.isLandscape,
+            smoothingSeconds = settings.value.ambientSmoothing,
+            blurAmount = settings.value.ambientBlur,
+            immediate = true
+        )
+        _activeSession.value = ActiveSessionUiState(
+            game = game,
+            frameBitmap = bitmapA,
+            frameTick = 1L,
+            fps = settings.value.targetFps,
+            ambientPalette = initialAmbient,
+            ambientEdgeFrames = initialEdgeFrames,
+            inputProfile = midlet.inputProfile,
+            lastAutoSaveMs = null
+        )
+
+        viewModelScope.launch {
+            repository.markGamePlayed(game.id)
+        }
+
+        emulatorLoopJob = viewModelScope.launch(Dispatchers.Default) {
+            var useBitmapB = true
+            var frameCounter = 0L
+            var lastPresentedGen = -1L
+            var bootTickCounter = 0L
+            var fpsFrames = 0
+            var fpsWindowStart = System.nanoTime()
+            var measuredFps = settings.value.targetFps
+            var lastTickNs = System.nanoTime()
+            var lastAmbientSampleNs = System.nanoTime()
+            var lastPeriodicSaveMs = System.currentTimeMillis()
+            var currentAmbient = initialAmbient
+            var currentEdgeFrames = initialEdgeFrames
+
+            while (isActive) {
+                if (midlet.hasRequestedExit) {
+                    saveAndExitToLibrary(exitedByGame = true)
+                    break
+                }
+
+                val targetFps = settings.value.targetFps.coerceIn(30, 60)
+                val frameBudgetMs = 1000L / targetFps
+                val loopStartNs = System.nanoTime()
+                val dt = ((loopStartNs - lastTickNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+                lastTickNs = loopStartNs
+
+                midlet.tick(dt)
+
+                if (midlet.hasRequestedExit) {
+                    saveAndExitToLibrary(exitedByGame = true)
+                    break
+                }
+
+                val gen = midlet.frameGeneration()
+                val isBooting = gen < 0L
+                val hasNewFrame = if (isBooting) {
+                    (bootTickCounter++ % 6L) == 0L
+                } else {
+                    gen != lastPresentedGen
+                }
+
+                val nowNs = System.nanoTime()
+
+                // Periodic auto-save every 15 seconds while playing
+                val nowMs = System.currentTimeMillis()
+                if (settings.value.autoSaveEnabled && nowMs - lastPeriodicSaveMs >= 15_000L) {
+                    lastPeriodicSaveMs = nowMs
+                    launch(Dispatchers.IO) {
+                        runCatching { midlet.saveProgress() }
+                    }
+                }
+
+                if (hasNewFrame) {
+                    val targetBmp = if (useBitmapB) bitmapB else bitmapA
+                    fb.resetState()
+                    midlet.paint(fb)
+                    fb.copyToBitmap(targetBmp)
+                    if (!isBooting) {
+                        lastPresentedGen = gen
+                    }
+
+                    frameCounter++
+                    fpsFrames++
+                    if (nowNs - fpsWindowStart >= 500_000_000L) {
+                        val elapsedSec = (nowNs - fpsWindowStart) / 1_000_000_000.0
+                        measuredFps = (fpsFrames / elapsedSec).toInt().coerceIn(1, 120)
+                        fpsFrames = 0
+                        fpsWindowStart = nowNs
+                    }
+
+                    val curSettings = settings.value
+                    val sampleEveryFrames = if (curSettings.ambientSmoothing < 0.08f) 1L else 2L
+                    if (frameCounter % sampleEveryFrames == 0L && curSettings.liveAmbientTheme) {
+                        val ambientDt = ((nowNs - lastAmbientSampleNs) / 1_000_000_000.0)
+                            .toFloat()
+                            .coerceIn(0.004f, 0.25f)
+                        lastAmbientSampleNs = nowNs
+                        currentEdgeFrames = edgeSampler.sample(
+                            framebuffer = fb,
+                            isLandscape = profile.isLandscape,
+                            dtSeconds = ambientDt,
+                            smoothingSeconds = curSettings.ambientSmoothing,
+                            blurAmount = curSettings.ambientBlur,
+                            immediate = false
+                        )
+                    }
+                    if (frameCounter % 8L == 0L && curSettings.liveAmbientTheme) {
+                        currentAmbient = AmbientColorExtractor.extract(fb)
+                    }
+
+                    val existing = _activeSession.value ?: break
+                    _activeSession.value = existing.copy(
+                        frameBitmap = targetBmp,
+                        frameTick = frameCounter,
+                        fps = measuredFps,
+                        ambientPalette = currentAmbient,
+                        ambientEdgeFrames = currentEdgeFrames,
+                        inputProfile = midlet.inputProfile
+                    )
+                    useBitmapB = !useBitmapB
+                } else if (nowNs - fpsWindowStart >= 1_000_000_000L) {
+                    val elapsedSec = (nowNs - fpsWindowStart) / 1_000_000_000.0
+                    measuredFps = (fpsFrames / elapsedSec).toInt().coerceIn(0, 120)
+                    fpsFrames = 0
+                    fpsWindowStart = nowNs
+                    val existing = _activeSession.value ?: break
+                    if (existing.fps != measuredFps || existing.inputProfile != midlet.inputProfile) {
+                        _activeSession.value = existing.copy(
+                            fps = measuredFps,
+                            inputProfile = midlet.inputProfile
+                        )
+                    }
+                }
+
+                val workMs = (System.nanoTime() - loopStartNs) / 1_000_000L
+                val sleepMs = frameBudgetMs - workMs
+                if (sleepMs > 1L) {
+                    delay(sleepMs)
+                } else {
+                    delay(1L)
+                }
+            }
+        }
+    }
+
+    fun resetActiveGame() {
+        synchronized(inputLock) {
+            activeMidlet?.reset()
+        }
+    }
+
+    fun saveActiveGameNow() {
+        val midlet = synchronized(inputLock) { activeMidlet } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { midlet.saveProgress() }
+            val now = System.currentTimeMillis()
+            val cur = _activeSession.value
+            if (cur != null) {
+                _activeSession.value = cur.copy(lastAutoSaveMs = now)
+            }
+            _statusBanner.value = "Game progress saved"
+        }
+    }
+
+    fun onAppBackgrounded() {
+        gameHapticsController.cancel()
+        val midlet = synchronized(inputLock) { activeMidlet } ?: return
+        val shouldAutoSave = settings.value.autoSaveEnabled
+        viewModelScope.launch(Dispatchers.IO) {
+            if (shouldAutoSave) {
+                runCatching { midlet.onPauseLifecycle() }
+            } else {
+                runCatching { midlet.setAudioEnabled(false) }
+            }
+        }
+    }
+
+    fun onAppResumed() {
+        val midlet = synchronized(inputLock) { activeMidlet } ?: return
+        val audioOn = settings.value.enableRetroAudio
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                midlet.setAudioEnabled(audioOn)
+                midlet.onResumeLifecycle()
+            }
+        }
+    }
+
+    fun onKeyDown(keyCode: Int) {
+        // Dispatch directly without acquiring render inputLock so heavy frames never freeze UI input
+        activeMidlet?.keyPressed(keyCode)
+        val current = _activeSession.value ?: return
+        _activeSession.value = current.copy(pressedKeyCodes = current.pressedKeyCodes + keyCode)
+    }
+
+    fun onKeyUp(keyCode: Int) {
+        activeMidlet?.keyReleased(keyCode)
+        val current = _activeSession.value ?: return
+        _activeSession.value = current.copy(pressedKeyCodes = current.pressedKeyCodes - keyCode)
+    }
+
+    fun saveAndExitToLibrary(exitedByGame: Boolean = false) {
+        if (!exitInProgress.compareAndSet(false, true)) return
+        val sessionTitle = _activeSession.value?.game?.title
+        emulatorLoopJob?.cancel()
+        emulatorLoopJob = null
+
+        val midletToClose = synchronized(inputLock) {
+            val m = activeMidlet
+            activeMidlet = null
+            activeFramebuffer = null
+            m
+        }
+        _activeSession.value = null
+
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                midletToClose?.setExitListener(null)
+                midletToClose?.setAutoSaveListener(null)
+                midletToClose?.saveProgress()
+                midletToClose?.destroyApp()
+            }
+            if (sessionTitle != null) {
+                _statusBanner.value = if (exitedByGame) {
+                    "$sessionTitle saved & exited"
+                } else {
+                    "$sessionTitle progress saved"
+                }
+            }
+            exitInProgress.set(false)
+        }
+    }
+
+    fun stopActiveSession() {
+        saveAndExitToLibrary(exitedByGame = false)
+    }
+
+    private fun stopActiveSessionSync() {
+        emulatorLoopJob?.cancel()
+        emulatorLoopJob = null
+        val midletToClose = synchronized(inputLock) {
+            val m = activeMidlet
+            activeMidlet = null
+            activeFramebuffer = null
+            m
+        }
+        runCatching {
+            midletToClose?.setExitListener(null)
+            midletToClose?.setAutoSaveListener(null)
+            midletToClose?.saveProgress()
+            midletToClose?.destroyApp()
+        }
+        _activeSession.value = null
+    }
+
+    fun openControlCustomizer(landscape: Boolean = false) {
+        _customizerOrientation.value = if (landscape) {
+            CustomizerOrientation.LANDSCAPE
+        } else {
+            CustomizerOrientation.PORTRAIT
+        }
+    }
+
+    fun setCustomizerLandscape(landscape: Boolean) {
+        if (_customizerOrientation.value != null) {
+            _customizerOrientation.value = if (landscape) {
+                CustomizerOrientation.LANDSCAPE
+            } else {
+                CustomizerOrientation.PORTRAIT
+            }
+        }
+    }
+
+    fun closeControlCustomizer() {
+        _customizerOrientation.value = null
+    }
+
+    fun openSettingsSubPage(page: SettingsSubPage) {
+        _activeSettingsSubPage.value = page
+    }
+
+    fun closeSettingsSubPage() {
+        _activeSettingsSubPage.value = null
+    }
+
+    fun openEditGame(game: J2meGame) {
+        _editingGame.value = game
+    }
+
+    fun closeEditGame() {
+        _editingGame.value = null
+    }
+
+    fun updatePortraitLayout(layout: PortraitControlLayout) = updateSettings {
+        it.copy(portraitLayout = layout)
+    }
+
+    fun updateLandscapeLayout(layout: LandscapeControlLayout) = updateSettings {
+        it.copy(landscapeLayout = layout)
+    }
+
+    fun resetPortraitLayout() {
+        updateSettings { it.copy(portraitLayout = PortraitControlLayout()) }
+        _statusBanner.value = "Portrait controls reset to default"
+    }
+
+    fun resetLandscapeLayout() {
+        updateSettings { it.copy(landscapeLayout = LandscapeControlLayout()) }
+        _statusBanner.value = "Landscape controls reset to default"
+    }
+
+    // Settings updates
+    fun setLiveAmbientTheme(enabled: Boolean) = updateSettings { it.copy(liveAmbientTheme = enabled) }
+    fun setAmbientIntensity(value: Float) = updateSettings { it.copy(ambientIntensity = value.coerceIn(0f, 1.0f)) }
+    fun setAmbientSmoothing(seconds: Float) = updateSettings { it.copy(ambientSmoothing = seconds.coerceIn(0f, 2.0f)) }
+    fun setAmbientBlur(value: Float) = updateSettings { it.copy(ambientBlur = value.coerceIn(0f, 1.0f)) }
+    fun resetAmbientSettings() {
+        updateSettings {
+            it.copy(
+                ambientIntensity = EmulatorSettings.DEFAULT_AMBIENT_INTENSITY,
+                ambientSmoothing = EmulatorSettings.DEFAULT_AMBIENT_SMOOTHING,
+                ambientBlur = EmulatorSettings.DEFAULT_AMBIENT_BLUR,
+                controlPreset = ControlPalettePreset.MATERIAL_TONAL
+            )
+        }
+        _statusBanner.value = "Ambient mode settings reset to default"
+    }
+    fun setControlPreset(preset: ControlPalettePreset) = updateSettings { it.copy(controlPreset = preset) }
+    fun setControlBackgroundColor(argb: Int) = updateSettings {
+        it.copy(controlBackgroundColorArgb = argb or 0xFF000000.toInt())
+    }
+    fun setControlOpacity(opacity: Float) = updateSettings { it.copy(controlOpacity = opacity) }
+    fun setHapticFeedback(enabled: Boolean) = updateSettings { it.copy(hapticFeedback = enabled) }
+    fun setGameHaptics(enabled: Boolean) = updateSettings { it.copy(gameHaptics = enabled) }
+    fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
+    fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
+    fun setIntegerPixelScaling(enabled: Boolean) = updateSettings { it.copy(integerPixelScaling = enabled) }
+    fun setCrtScanlines(enabled: Boolean) = updateSettings { it.copy(crtScanlines = enabled) }
+    fun setShowFpsCounter(show: Boolean) = updateSettings { it.copy(showFpsCounter = show) }
+    fun setTargetFps(fps: Int) = updateSettings { it.copy(targetFps = fps) }
+    fun setEnableRetroAudio(enabled: Boolean) = updateSettings { it.copy(enableRetroAudio = enabled) }
+    fun setAutoSaveEnabled(enabled: Boolean) = updateSettings { it.copy(autoSaveEnabled = enabled) }
+    fun setThemeMode(mode: AppThemeMode) = updateSettings { it.copy(themeMode = mode) }
+    fun setColorStyle(style: AppColorStyle) = updateSettings {
+        it.copy(
+            colorStyle = style,
+            dynamicColor = style == AppColorStyle.MATERIAL_YOU
+        )
+    }
+    fun setAppAccentColor(argb: Int) = updateSettings {
+        it.copy(
+            colorStyle = AppColorStyle.MONOCHROME,
+            appAccentColorArgb = argb or 0xFF000000.toInt(),
+            dynamicColor = false
+        )
+    }
+    fun resetAppAccentColor() = updateSettings {
+        it.copy(
+            colorStyle = AppColorStyle.MONOCHROME,
+            appAccentColorArgb = EmulatorSettings.NO_ACCENT_COLOR_ARGB,
+            dynamicColor = false
+        )
+    }
+    fun setPureBlackBackground(enabled: Boolean) = updateSettings {
+        it.copy(pureBlackBackground = enabled)
+    }
+
+    private fun updateSettings(transform: (EmulatorSettings) -> EmulatorSettings) {
+        viewModelScope.launch {
+            settingsStore.update(transform)
+        }
+    }
+
+    override fun onCleared() {
+        gameHapticsController.cancel()
+        stopActiveSessionSync()
+        super.onCleared()
+    }
+}

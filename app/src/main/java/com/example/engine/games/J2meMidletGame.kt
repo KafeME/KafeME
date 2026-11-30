@@ -1,0 +1,34 @@
+package com.example.engine.games
+
+import com.example.data.model.ResolutionProfile
+import com.example.engine.DetectedInputProfile
+import com.example.engine.J2meFramebuffer
+
+/**
+ * Common MIDP 2.0 MIDlet runtime contract implemented by both bundled MIDlets
+ * and the external JAR pure-Kotlin JVM interpreter runtime.
+ */
+interface J2meMidletGame {
+    val resolution: ResolutionProfile
+    val softKeyLeftLabel: String
+    val softKeyRightLabel: String
+    val inputProfile: DetectedInputProfile get() = DetectedInputProfile.NOKIA_DEFAULT
+    val hasRequestedExit: Boolean get() = false
+
+    fun setExitListener(listener: (() -> Unit)?) {}
+    fun setAutoSaveListener(listener: (() -> Unit)?) {}
+
+    fun startApp()
+    fun reset()
+    fun keyPressed(keyCode: Int)
+    fun keyReleased(keyCode: Int)
+    fun tick(deltaSeconds: Float)
+    fun paint(fb: J2meFramebuffer)
+    fun frameGeneration(): Long = -1L
+    fun saveProgress() {}
+    fun onPauseLifecycle() { saveProgress() }
+    fun onResumeLifecycle() {}
+    fun setAudioEnabled(enabled: Boolean) {}
+    fun setGameHapticsEnabled(enabled: Boolean) {}
+    fun destroyApp() {}
+}

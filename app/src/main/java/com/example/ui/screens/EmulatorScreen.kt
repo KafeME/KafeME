@@ -1,0 +1,592 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.EmulatorSettings
+import com.example.engine.DetectedInputProfile
+import com.example.ui.components.LandscapeLeftControlPanel
+import com.example.ui.components.LandscapeRightControlPanel
+import com.example.ui.components.PortraitControlDeck
+import com.example.ui.components.rememberResolvedControlTheme
+import com.example.viewmodel.ActiveSessionUiState
+import kotlin.math.floor
+
+/**
+ * High-performance full-screen pixel-perfect J2ME Emulator screen supporting:
+ * - Portrait 240x320 (edge-to-edge full-width 3:4 LCD viewport + bottom control deck with L / ⋮ / R)
+ * - Landscape 320x240 (left 8-way joystick + edge-to-edge full-height 4:3 LCD viewport + right 5, 0, *, # cluster)
+ */
+@Composable
+fun EmulatorScreen(
+    session: ActiveSessionUiState,
+    settings: EmulatorSettings,
+    onKeyDown: (Int) -> Unit,
+    onKeyUp: (Int) -> Unit,
+    onToggleLiveAmbient: (Boolean) -> Unit,
+    onToggleCrtScanlines: (Boolean) -> Unit,
+    onToggleAudio: (Boolean) -> Unit,
+    onToggleAutoSave: (Boolean) -> Unit,
+    onSaveNow: () -> Unit,
+    onResetGame: () -> Unit,
+    onExitGame: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showQuickMenu by remember { mutableStateOf(false) }
+
+    BackHandler {
+        if (showQuickMenu) {
+            showQuickMenu = false
+        } else {
+            onExitGame()
+        }
+    }
+
+    val resolvedTheme = rememberResolvedControlTheme(
+        settings = settings,
+        ambientPalette = session.ambientPalette
+    )
+
+    val isLandscapeGame = session.game.resolution.isLandscape
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        if (isLandscapeGame) {
+            // 320x240 LANDSCAPE LAYOUT: Left Panel (ambient bleeds edge-to-edge) | 4:3 Game | Right Panel
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LandscapeLeftControlPanel(
+                    theme = resolvedTheme,
+                    settings = settings,
+                    pressedKeys = session.pressedKeyCodes,
+                    onKeyDown = onKeyDown,
+                    onKeyUp = onKeyUp,
+                    edgeBitmap = session.ambientEdgeFrames.leftExtension,
+                    edgeRevision = session.ambientEdgeFrames.revision,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(320f / 240f)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelPerfectLcdViewport(
+                        session = session,
+                        settings = settings,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (settings.showFpsCounter) {
+                        FpsTelemetryPill(
+                            resolutionLabel = session.game.resolution.label,
+                            inputVendorLabel = session.inputProfile.shortBadge,
+                            fps = session.fps,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                        )
+                    }
+                }
+
+                LandscapeRightControlPanel(
+                    theme = resolvedTheme,
+                    settings = settings,
+                    pressedKeys = session.pressedKeyCodes,
+                    onKeyDown = onKeyDown,
+                    onKeyUp = onKeyUp,
+                    onOpenMenu = { showQuickMenu = true },
+                    edgeBitmap = session.ambientEdgeFrames.rightExtension,
+                    edgeRevision = session.ambientEdgeFrames.revision,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            // 240x320 PORTRAIT LAYOUT: Full-Width Edge-to-Edge 3:4 Screen + Bottom Control Deck (with ⋮ between L and R)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+            ) {
+                val minDeckHeight = 264.dp
+                val maxGameHeight = (maxHeight - minDeckHeight).coerceAtLeast(240.dp)
+                val fullWidthGameHeight = maxWidth * (320f / 240f)
+                val viewportHeight = minOf(fullWidthGameHeight, maxGameHeight)
+                val viewportWidth = viewportHeight * (240f / 320f)
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(viewportHeight)
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelPerfectLcdViewport(
+                            session = session,
+                            settings = settings,
+                            modifier = Modifier
+                                .width(viewportWidth)
+                                .height(viewportHeight)
+                        )
+
+                        if (settings.showFpsCounter) {
+                            FpsTelemetryPill(
+                                resolutionLabel = session.game.resolution.label,
+                                inputVendorLabel = session.inputProfile.shortBadge,
+                                fps = session.fps,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                            )
+                        }
+                    }
+
+                    PortraitControlDeck(
+                        theme = resolvedTheme,
+                        settings = settings,
+                        pressedKeys = session.pressedKeyCodes,
+                        onKeyDown = onKeyDown,
+                        onKeyUp = onKeyUp,
+                        onOpenMenu = { showQuickMenu = true },
+                        edgeBitmap = session.ambientEdgeFrames.bottomExtension,
+                        edgeRevision = session.ambientEdgeFrames.revision,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        }
+
+        if (showQuickMenu) {
+            EmulatorQuickMenuDialog(
+                gameTitle = session.game.title,
+                resolutionLabel = session.game.resolution.label,
+                inputProfile = session.inputProfile,
+                lastAutoSaveMs = session.lastAutoSaveMs,
+                settings = settings,
+                onToggleLiveAmbient = onToggleLiveAmbient,
+                onToggleCrtScanlines = onToggleCrtScanlines,
+                onToggleAudio = onToggleAudio,
+                onToggleAutoSave = onToggleAutoSave,
+                onSaveNow = {
+                    onSaveNow()
+                    showQuickMenu = false
+                },
+                onReset = {
+                    onResetGame()
+                    showQuickMenu = false
+                },
+                onExit = {
+                    showQuickMenu = false
+                    onExitGame()
+                },
+                onDismiss = { showQuickMenu = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PixelPerfectLcdViewport(
+    session: ActiveSessionUiState,
+    settings: EmulatorSettings,
+    modifier: Modifier = Modifier
+) {
+    val srcW = session.game.resolution.width
+    val srcH = session.game.resolution.height
+
+    BoxWithConstraints(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        val density = LocalDensity.current
+        val availWpx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(1)
+        val availHpx = with(density) { maxHeight.toPx() }.toInt().coerceAtLeast(1)
+
+        // Read frameTick so Compose invalidates cleanly on every framebuffer swap
+        val tick = session.frameTick
+        val imageBitmap = session.frameBitmap.asImageBitmap()
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("j2me_lcd_canvas")
+        ) {
+            if (tick < 0L) return@Canvas
+
+            val dstW: Int
+            val dstH: Int
+            if (settings.integerPixelScaling) {
+                val intScale = minOf(
+                    floor(size.width / srcW.toFloat()).toInt(),
+                    floor(size.height / srcH.toFloat()).toInt()
+                )
+                if (intScale >= 1) {
+                    dstW = srcW * intScale
+                    dstH = srcH * intScale
+                } else {
+                    val fit = minOf(size.width / srcW.toFloat(), size.height / srcH.toFloat())
+                    dstW = (srcW * fit).toInt().coerceAtLeast(1)
+                    dstH = (srcH * fit).toInt().coerceAtLeast(1)
+                }
+            } else {
+                val fit = minOf(size.width / srcW.toFloat(), size.height / srcH.toFloat())
+                dstW = (srcW * fit).toInt().coerceAtLeast(1)
+                dstH = (srcH * fit).toInt().coerceAtLeast(1)
+            }
+
+            val offX = ((size.width.toInt() - dstW) / 2).coerceAtLeast(0)
+            val offY = ((size.height.toInt() - dstH) / 2).coerceAtLeast(0)
+
+            drawImage(
+                image = imageBitmap,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(srcW, srcH),
+                dstOffset = IntOffset(offX, offY),
+                dstSize = IntSize(dstW.coerceAtMost(availWpx), dstH.coerceAtMost(availHpx)),
+                filterQuality = FilterQuality.None
+            )
+
+            // Optional retro mobile LCD scanlines
+            if (settings.crtScanlines) {
+                var y = offY.toFloat()
+                val endY = (offY + dstH).toFloat()
+                while (y < endY) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.22f),
+                        start = Offset(offX.toFloat(), y),
+                        end = Offset((offX + dstW).toFloat(), y),
+                        strokeWidth = 1f
+                    )
+                    y += 3f
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FpsTelemetryPill(
+    resolutionLabel: String,
+    inputVendorLabel: String,
+    fps: Int,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.56f),
+        modifier = modifier
+    ) {
+        Text(
+            text = "$resolutionLabel • $inputVendorLabel • $fps FPS",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF7BF1A8),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun EmulatorQuickMenuDialog(
+    gameTitle: String,
+    resolutionLabel: String,
+    inputProfile: DetectedInputProfile,
+    lastAutoSaveMs: Long?,
+    settings: EmulatorSettings,
+    onToggleLiveAmbient: (Boolean) -> Unit,
+    onToggleCrtScanlines: (Boolean) -> Unit,
+    onToggleAudio: (Boolean) -> Unit,
+    onToggleAutoSave: (Boolean) -> Unit,
+    onSaveNow: () -> Unit,
+    onReset: () -> Unit,
+    onExit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val saveStatusText = remember(lastAutoSaveMs, settings.autoSaveEnabled) {
+        when {
+            lastAutoSaveMs != null -> {
+                val secs = ((System.currentTimeMillis() - lastAutoSaveMs) / 1000L).coerceAtLeast(0L)
+                if (secs < 5L) "Auto-saved just now" else "Auto-saved ${secs}s ago"
+            }
+            settings.autoSaveEnabled -> "Auto-save active (RMS & exit)"
+            else -> "Auto-save paused"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(30.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = gameTitle, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = "$resolutionLabel • $saveStatusText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_detected_input_profile")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gamepad,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Synced Input: ${inputProfile.variantLabel}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = inputProfile.detailSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                QuickMenuToggleRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "Live Ambient Theme",
+                    checked = settings.liveAmbientTheme,
+                    onCheckedChange = onToggleLiveAmbient,
+                    switchTestTag = "quick_switch_ambient"
+                )
+
+                QuickMenuToggleRow(
+                    icon = Icons.Rounded.Save,
+                    label = "Auto-Save Progress",
+                    checked = settings.autoSaveEnabled,
+                    onCheckedChange = onToggleAutoSave,
+                    switchTestTag = "quick_switch_autosave"
+                )
+
+                QuickMenuToggleRow(
+                    icon = Icons.Rounded.Tv,
+                    label = "Retro LCD Scanlines",
+                    checked = settings.crtScanlines,
+                    onCheckedChange = onToggleCrtScanlines,
+                    switchTestTag = "quick_switch_scanlines"
+                )
+
+                QuickMenuToggleRow(
+                    icon = if (settings.enableRetroAudio) {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeOff
+                    },
+                    label = "Retro Tone Audio",
+                    checked = settings.enableRetroAudio,
+                    onCheckedChange = onToggleAudio,
+                    switchTestTag = "quick_switch_audio"
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onSaveNow,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_save_now")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_save_now),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onReset,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_reset_game")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_reset_game),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onExit,
+                shape = CircleShape,
+                modifier = Modifier.testTag("quick_exit_game")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.action_exit_game))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun QuickMenuToggleRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (checked) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (checked) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(switchTestTag)
+        )
+    }
+}
