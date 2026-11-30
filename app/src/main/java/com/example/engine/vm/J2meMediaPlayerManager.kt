@@ -1,8 +1,10 @@
 package com.example.engine.vm
 
 import android.media.AudioAttributes
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.audiofx.Equalizer
+import android.os.Build
 import com.example.engine.RetroToneSynth
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -93,9 +95,27 @@ class J2meMediaPlayerManager(
         return player
     }
 
+    internal val screenWidth: Int get() = vm.screenWidth
+    internal val screenHeight: Int get() = vm.screenHeight
+
+    internal fun blitVideoFrame(
+        pixels: IntArray,
+        srcW: Int,
+        srcH: Int,
+        dstX: Int,
+        dstY: Int,
+        dstW: Int,
+        dstH: Int
+    ) {
+        vm.blitVideoFrame(pixels, srcW, srcH, dstX, dstY, dstW, dstH)
+    }
+
     internal fun writeTempMediaFile(bytes: ByteArray, contentType: String): File {
         cacheDir.mkdirs()
         val ext = when {
+            contentType.contains("3gp", ignoreCase = true) || contentType.contains("h263", ignoreCase = true) -> "3gp"
+            contentType.startsWith("video/", ignoreCase = true) && contentType.contains("mp4", ignoreCase = true) -> "mp4"
+            contentType.startsWith("video/", ignoreCase = true) -> "mpg"
             contentType.contains("midi", ignoreCase = true) -> "mid"
             contentType.contains("wav", ignoreCase = true) -> "wav"
             contentType.contains("amr", ignoreCase = true) -> "amr"
@@ -161,7 +181,25 @@ class J2meMediaPlayerManager(
 
     companion object {
         fun detectContentType(data: ByteArray, declaredType: String?): String {
+            val clean = declaredType?.trim()?.lowercase().orEmpty()
+            if (data.size >= 12 &&
+                data[4] == 'f'.code.toByte() && data[5] == 't'.code.toByte() &&
+                data[6] == 'y'.code.toByte() && data[7] == 'p'.code.toByte()
+            ) {
+                val brand = String(data, 8, 4, Charsets.US_ASCII).lowercase()
+                return when {
+                    clean.startsWith("audio/") -> "audio/mp4"
+                    brand.startsWith("3gp") || brand.startsWith("3g2") -> "video/3gpp"
+                    brand.startsWith("m4a") -> "audio/mp4"
+                    else -> "video/mp4"
+                }
+            }
             if (data.size >= 4) {
+                if (data[0] == 0x00.toByte() && data[1] == 0x00.toByte() &&
+                    data[2] == 0x01.toByte() && (data[3] == 0xBA.toByte() || data[3] == 0xB3.toByte())
+                ) {
+                    return "video/mpeg"
+                }
                 if (data[0] == 'M'.code.toByte() && data[1] == 'T'.code.toByte() &&
                     data[2] == 'h'.code.toByte() && data[3] == 'd'.code.toByte()
                 ) {
@@ -188,8 +226,10 @@ class J2meMediaPlayerManager(
                     return "audio/mpeg"
                 }
             }
-            val clean = declaredType?.trim()?.lowercase().orEmpty()
             return when {
+                clean.contains("3gp") || clean.contains("h263") -> "video/3gpp"
+                clean.startsWith("video/") && clean.contains("mp4") -> "video/mp4"
+                clean.startsWith("video/") -> "video/mpeg"
                 clean.contains("tone") -> "audio/x-tone-seq"
                 clean.contains("midi") || clean.contains("sp-midi") -> "audio/midi"
                 clean.contains("wav") -> "audio/x-wav"
@@ -418,7 +458,73 @@ class VmVolumeControl(val player: VmMediaPlayer) : VmObject("javax/microedition/
 class VmToneControl(val player: VmMediaPlayer) : VmObject("javax/microedition/media/control/ToneControl")
 
 /**
- * Concrete MIDP 2.0 Player backed by Android MediaPlayer + Clarity Equalizer (MIDI/MP3/AMR/OGG)
+ * MIDP 2.0 MMAPI VideoControl / GUIControl for rendering .3gp/.mp4/.mpg video cutscenes
+ * directly into the KafeME framebuffer.
+ */
+class VmVideoControl(val player: VmMediaPlayer) : VmObject("javax/microedition/media/control/VideoControl") {
+    @Volatile
+    var displayMode: Int = 1 // USE_DIRECT_VIDEO
+
+    @Volatile
+    var displayX: Int = 0
+
+    @Volatile
+    var displayY: Int = 0
+
+    @Volatile
+    var displayW: Int = 0
+
+    @Volatile
+    var displayH: Int = 0
+
+    @Volatile
+    var fullScreen: Boolean = false
+
+    @Volatile
+    var visible: Boolean = false
+        private set
+
+    @Volatile
+    var sourceWidth: Int = 176
+
+    @Volatile
+    var sourceHeight: Int = 144
+
+    fun initDisplayMode(mode: Int, @Suppress("UNUSED_PARAMETER") arg: Any?): Any? {
+        displayMode = mode
+        if (displayW <= 0) displayW = player.screenWidth()
+        if (displayH <= 0) displayH = player.screenHeight()
+        return if (mode == 0) VmObject("javax/microedition/lcdui/Item") else null
+    }
+
+    fun setDisplayLocation(x: Int, y: Int) {
+        displayX = x
+        displayY = y
+    }
+
+    fun setDisplaySize(w: Int, h: Int) {
+        displayW = w.coerceAtLeast(1)
+        displayH = h.coerceAtLeast(1)
+    }
+
+    fun setDisplayFullScreen(flag: Boolean) {
+        fullScreen = flag
+    }
+
+    fun setVisible(flag: Boolean) {
+        visible = flag
+    }
+
+    fun effectiveDisplayWidth(): Int =
+        if (fullScreen || displayW <= 0) player.screenWidth() else displayW
+
+    fun effectiveDisplayHeight(): Int =
+        if (fullScreen || displayH <= 0) player.screenHeight() else displayH
+}
+
+/**
+ * Concrete MIDP 2.0 Player backed by Android MediaPlayer + Clarity Equalizer (MIDI/MP3/AMR/OGG),
+ * MediaMetadataRetriever offscreen frame renderer (3GP/MP4/MPEG video cutscenes),
  * or direct 44.1 kHz AudioTrack PCM (uncompressed WAV SFX, ToneControl, Nokia Sound).
  */
 class VmMediaPlayer(
@@ -436,6 +542,8 @@ class VmMediaPlayer(
         const val PREFETCHED = 300
         const val STARTED = 400
     }
+
+    val isVideo: Boolean get() = contentType.startsWith("video/", ignoreCase = true)
 
     @Volatile
     var state: Int = UNREALIZED
@@ -461,15 +569,26 @@ class VmMediaPlayer(
     @Volatile
     private var toneSequence: ByteArray? = null
 
+    @Volatile
+    private var videoDurationMs: Long = -1L
+
+    @Volatile
+    private var videoPositionMs: Long = 0L
+
     private var directWavPcm: ShortArray? = null
     private var mediaPlayer: MediaPlayer? = null
     private var clarityEq: Equalizer? = null
     private var mediaFile: File? = null
     private var toneThread: Thread? = null
+    private var videoThread: Thread? = null
     private val listeners = CopyOnWriteArrayList<VmObject>()
 
     val volumeControl: VmVolumeControl by lazy { VmVolumeControl(this) }
     val toneControl: VmToneControl by lazy { VmToneControl(this) }
+    val videoControl: VmVideoControl by lazy { VmVideoControl(this) }
+
+    internal fun screenWidth(): Int = manager.screenWidth
+    internal fun screenHeight(): Int = manager.screenHeight
 
     fun addPlayerListener(listener: VmObject) {
         if (!listeners.contains(listener)) listeners.add(listener)
@@ -542,6 +661,9 @@ class VmMediaPlayer(
                 if (directWavPcm == null && mediaFile == null) {
                     mediaFile = runCatching { manager.writeTempMediaFile(bytes, contentType) }.getOrNull()
                 }
+                if (isVideo) {
+                    mediaFile?.let { extractVideoMetadata(it) }
+                }
             }
             state = REALIZED
         }
@@ -599,22 +721,34 @@ class VmMediaPlayer(
                 }
                 state = STARTED
                 manager.dispatchPlayerEvent(this, "started", getMediaTimeUs())
+                if (isVideo && file != null && file.exists()) {
+                    startVideoFrameLoop(file)
+                }
             }.onFailure {
                 releaseMediaPlayerOnly()
                 if (file != null && file.exists()) {
                     mediaPlayer = createAndPrepareMediaPlayer(file)
-                    runCatching {
+                    val startedAudio = runCatching {
                         mediaPlayer?.isLooping = (loopCount < 0)
                         applyCurrentVolume()
                         mediaPlayer?.start()
-                        state = STARTED
-                        manager.dispatchPlayerEvent(this, "started", getMediaTimeUs())
+                        true
+                    }.getOrDefault(false)
+                    state = STARTED
+                    manager.dispatchPlayerEvent(this, "started", getMediaTimeUs())
+                    if (isVideo) {
+                        startVideoFrameLoop(file)
+                    } else if (!startedAudio) {
+                        state = PREFETCHED
                     }
                 }
             }
         } else {
             state = STARTED
             manager.dispatchPlayerEvent(this, "started", 0L)
+            if (isVideo && file != null && file.exists()) {
+                startVideoFrameLoop(file)
+            }
         }
     }
 
@@ -624,6 +758,8 @@ class VmMediaPlayer(
         wasPlayingBeforePause = false
         toneThread?.interrupt()
         toneThread = null
+        videoThread?.interrupt()
+        videoThread = null
         val mp = mediaPlayer
         if (mp != null) {
             runCatching {
@@ -660,6 +796,8 @@ class VmMediaPlayer(
         wasPlayingBeforePause = false
         toneThread?.interrupt()
         toneThread = null
+        videoThread?.interrupt()
+        videoThread = null
         releaseMediaPlayerOnly()
         runCatching { mediaFile?.delete() }
         mediaFile = null
@@ -672,6 +810,8 @@ class VmMediaPlayer(
     fun pauseForBackground() {
         if (state == STARTED) {
             wasPlayingBeforePause = true
+            videoThread?.interrupt()
+            videoThread = null
             runCatching {
                 if (mediaPlayer?.isPlaying == true) {
                     mediaPlayer?.pause()
@@ -688,23 +828,32 @@ class VmMediaPlayer(
                 applyCurrentVolume()
                 mediaPlayer?.start()
             }
+            val file = mediaFile
+            if (isVideo && file != null && file.exists()) {
+                startVideoFrameLoop(file)
+            }
         }
     }
 
     @Synchronized
     fun getMediaTimeUs(): Long {
-        val mp = mediaPlayer ?: return 0L
-        return runCatching { mp.currentPosition.toLong() * 1000L }.getOrDefault(0L)
+        val mp = mediaPlayer
+        if (mp != null) {
+            val pos = runCatching { mp.currentPosition.toLong() * 1000L }.getOrDefault(-1L)
+            if (pos >= 0L) return pos
+        }
+        return if (isVideo) videoPositionMs * 1000L else 0L
     }
 
     @Synchronized
     fun setMediaTimeUs(timeUs: Long): Long {
-        val ms = (timeUs / 1000L).coerceAtLeast(0L).toInt()
+        val ms = (timeUs / 1000L).coerceAtLeast(0L)
+        videoPositionMs = ms
         val mp = mediaPlayer
         if (mp != null) {
-            runCatching { mp.seekTo(ms) }
+            runCatching { mp.seekTo(ms.toInt()) }
         }
-        return ms.toLong() * 1000L
+        return ms * 1000L
     }
 
     @Synchronized
@@ -713,11 +862,141 @@ class VmMediaPlayer(
         if (wav != null) {
             return (wav.size.toLong() * 1_000_000L) / RetroToneSynth.NATIVE_SAMPLE_RATE
         }
-        val mp = mediaPlayer ?: return -1L
-        return runCatching {
-            val durMs = mp.duration
-            if (durMs <= 0) -1L else durMs.toLong() * 1000L
-        }.getOrDefault(-1L)
+        val mp = mediaPlayer
+        if (mp != null) {
+            val durMs = runCatching { mp.duration }.getOrDefault(-1)
+            if (durMs > 0) return durMs.toLong() * 1000L
+        }
+        return if (videoDurationMs > 0L) videoDurationMs * 1000L else -1L
+    }
+
+    private fun extractVideoMetadata(file: File) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                    ?.toIntOrNull()?.takeIf { it > 0 }?.let { videoControl.sourceWidth = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                    ?.toIntOrNull()?.takeIf { it > 0 }?.let { videoControl.sourceHeight = it }
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }?.let { videoDurationMs = it }
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
+    private fun startVideoFrameLoop(file: File) {
+        videoThread?.interrupt()
+        val startOffsetMs = videoPositionMs
+        videoThread = Thread({
+            var retriever: MediaMetadataRetriever? = null
+            try {
+                retriever = MediaMetadataRetriever()
+                retriever.setDataSource(file.absolutePath)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }
+                    ?: videoDurationMs
+                if (durMs > 0L) videoDurationMs = durMs
+                val startWallMs = System.currentTimeMillis() - startOffsetMs
+                var reusablePixels = IntArray(0)
+
+                while (state == STARTED && !Thread.currentThread().isInterrupted) {
+                    val frameStartMs = System.currentTimeMillis()
+                    val mp = mediaPlayer
+                    val posMs = if (mp != null) {
+                        runCatching {
+                            if (mp.isPlaying) mp.currentPosition.toLong() else (System.currentTimeMillis() - startWallMs)
+                        }.getOrElse { System.currentTimeMillis() - startWallMs }
+                    } else {
+                        System.currentTimeMillis() - startWallMs
+                    }
+                    videoPositionMs = posMs
+
+                    if (durMs > 0L && posMs >= durMs) {
+                        if (loopCount < 0) {
+                            videoPositionMs = 0L
+                            runCatching { mediaPlayer?.seekTo(0); mediaPlayer?.start() }
+                            continue
+                        } else if (remainingLoops > 1) {
+                            remainingLoops--
+                            videoPositionMs = 0L
+                            runCatching { mediaPlayer?.seekTo(0); mediaPlayer?.start() }
+                            continue
+                        } else {
+                            synchronized(this@VmMediaPlayer) {
+                                if (state == STARTED) {
+                                    state = PREFETCHED
+                                    manager.dispatchPlayerEvent(this@VmMediaPlayer, "endOfMedia", durMs * 1000L)
+                                }
+                            }
+                            break
+                        }
+                    }
+
+                    val vc = videoControl
+                    if (vc.visible || vc.fullScreen) {
+                        val dstW = vc.effectiveDisplayWidth().coerceIn(1, manager.screenWidth)
+                        val dstH = vc.effectiveDisplayHeight().coerceIn(1, manager.screenHeight)
+                        val dstX = if (vc.fullScreen) 0 else vc.displayX
+                        val dstY = if (vc.fullScreen) 0 else vc.displayY
+                        val bmp = runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(
+                                    posMs * 1000L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    dstW,
+                                    dstH
+                                )
+                            } else {
+                                retriever.getFrameAtTime(
+                                    posMs * 1000L,
+                                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                                )
+                            }
+                        }.getOrNull()
+                        if (bmp != null) {
+                            try {
+                                val bw = bmp.width
+                                val bh = bmp.height
+                                if (bw > 0 && bh > 0) {
+                                    val needed = bw * bh
+                                    if (reusablePixels.size < needed) {
+                                        reusablePixels = IntArray(needed)
+                                    }
+                                    bmp.getPixels(reusablePixels, 0, bw, 0, 0, bw, bh)
+                                    manager.blitVideoFrame(reusablePixels, bw, bh, dstX, dstY, dstW, dstH)
+                                }
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                        }
+                    }
+
+                    val elapsed = System.currentTimeMillis() - frameStartMs
+                    val sleepMs = (66L - elapsed).coerceAtLeast(12L)
+                    try {
+                        Thread.sleep(sleepMs)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            } catch (_: Throwable) {
+                synchronized(this@VmMediaPlayer) {
+                    if (state == STARTED && mediaPlayer == null) {
+                        state = PREFETCHED
+                        manager.dispatchPlayerEvent(this@VmMediaPlayer, "endOfMedia", getMediaTimeUs())
+                    }
+                }
+            } finally {
+                runCatching { retriever?.release() }
+            }
+        }, "KafeME-VideoPlayer").apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, _ -> }
+            start()
+        }
     }
 
     private fun createAndPrepareMediaPlayer(file: File): MediaPlayer? {

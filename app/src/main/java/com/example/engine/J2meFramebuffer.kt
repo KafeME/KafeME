@@ -134,7 +134,8 @@ class J2meFramebuffer private constructor(
     fun fillRect(x: Int, y: Int, w: Int, h: Int, color: Int = currentColor) {
         if (w <= 0 || h <= 0) return
         val alpha = (color ushr 24) and 0xFF
-        if (alpha in 1..254) {
+        if (alpha == 0) return
+        if (alpha < 255) {
             fillRectAlpha(x, y, w, h, color, alpha)
             return
         }
@@ -310,45 +311,44 @@ class J2meFramebuffer private constructor(
         val dstPixels = pixels
         val dstStride = width
         val srcSize = rgbData.size
+        val opaqueMask = 0xFF shl 24
 
         if (!processAlpha) {
-            val opaqueMask = 0xFF shl 24
             for (row in startRow until endRow) {
                 val srcRowBase = offset + row * scanlength
-                val dstRowBase = (baseDstY + row) * dstStride + baseDstX
-                var col = startCol
-                while (col < endCol) {
-                    val srcIdx = srcRowBase + col
-                    if (srcIdx in 0 until srcSize) {
-                        dstPixels[dstRowBase + col] = rgbData[srcIdx] or opaqueMask
-                    }
-                    col++
+                val rowStartCol = max(startCol, -srcRowBase)
+                val rowEndCol = min(endCol, srcSize - srcRowBase)
+                if (rowStartCol >= rowEndCol) continue
+                var sIdx = srcRowBase + rowStartCol
+                var dIdx = (baseDstY + row) * dstStride + baseDstX + rowStartCol
+                val dEnd = dIdx + (rowEndCol - rowStartCol)
+                while (dIdx < dEnd) {
+                    dstPixels[dIdx++] = rgbData[sIdx++] or opaqueMask
                 }
             }
         } else {
-            val opaqueMask = 0xFF shl 24
             for (row in startRow until endRow) {
                 val srcRowBase = offset + row * scanlength
-                val dstRowBase = (baseDstY + row) * dstStride + baseDstX
-                var col = startCol
-                while (col < endCol) {
-                    val srcIdx = srcRowBase + col
-                    if (srcIdx in 0 until srcSize) {
-                        val src = rgbData[srcIdx]
-                        val a = src ushr 24
-                        if (a == 0xFF) {
-                            dstPixels[dstRowBase + col] = src
-                        } else if (a > 0) {
-                            val dIdx = dstRowBase + col
-                            val dst = dstPixels[dIdx]
-                            val inv = 255 - a
-                            val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
-                            val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
-                            val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
-                            dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
-                        }
+                val rowStartCol = max(startCol, -srcRowBase)
+                val rowEndCol = min(endCol, srcSize - srcRowBase)
+                if (rowStartCol >= rowEndCol) continue
+                var sIdx = srcRowBase + rowStartCol
+                var dIdx = (baseDstY + row) * dstStride + baseDstX + rowStartCol
+                val dEnd = dIdx + (rowEndCol - rowStartCol)
+                while (dIdx < dEnd) {
+                    val src = rgbData[sIdx++]
+                    val a = src ushr 24
+                    if (a == 0xFF) {
+                        dstPixels[dIdx] = src
+                    } else if (a > 0) {
+                        val dst = dstPixels[dIdx]
+                        val inv = 255 - a
+                        val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
+                        val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
+                        val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
+                        dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
                     }
-                    col++
+                    dIdx++
                 }
             }
         }
@@ -370,7 +370,8 @@ class J2meFramebuffer private constructor(
         regionH: Int,
         transform: Int,
         dstX: Int,
-        dstY: Int
+        dstY: Int,
+        srcOpaque: Boolean = false
     ) {
         if (regionW <= 0 || regionH <= 0 || srcFullW <= 0 || srcFullH <= 0) return
         val dstPixels = pixels
@@ -381,24 +382,158 @@ class J2meFramebuffer private constructor(
         val cY1 = clipY + clipH
         val baseDstX = dstX + translateX
         val baseDstY = dstY + translateY
+        val srcSize = srcPixels.size
+        val safeSrcH = min(srcFullH, srcSize / srcFullW)
+        if (safeSrcH <= 0) return
+        val opaqueMask = 0xFF shl 24
 
-        // Fast path for the most common case: TRANS_NONE (transform == 0)
+        // Fast path 0: TRANS_NONE (row-wise System.arraycopy when opaque!)
         if (transform == 0) {
             val startDy = max(0, max(cY0 - baseDstY, -srcY))
-            val endDy = min(regionH, min(cY1 - baseDstY, srcFullH - srcY))
+            val endDy = min(regionH, min(cY1 - baseDstY, safeSrcH - srcY))
             val startDx = max(0, max(cX0 - baseDstX, -srcX))
             val endDx = min(regionW, min(cX1 - baseDstX, srcFullW - srcX))
             if (startDy >= endDy || startDx >= endDx) return
-            val srcSize = srcPixels.size
-            val maxSafeRow = min(endDy, (srcSize / srcFullW) - srcY)
-            if (startDy >= maxSafeRow) return
-            val opaqueMask = 0xFF shl 24
-            for (dy in startDy until maxSafeRow) {
+            val copyLen = endDx - startDx
+            if (srcOpaque) {
+                for (dy in startDy until endDy) {
+                    val sIdx = (srcY + dy) * srcFullW + srcX + startDx
+                    val dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                    System.arraycopy(srcPixels, sIdx, dstPixels, dIdx, copyLen)
+                }
+                return
+            }
+            for (dy in startDy until endDy) {
                 var sIdx = (srcY + dy) * srcFullW + srcX + startDx
                 var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
-                val dEnd = dIdx + (endDx - startDx)
+                val dEnd = dIdx + copyLen
                 while (dIdx < dEnd) {
                     val src = srcPixels[sIdx++]
+                    val a = src ushr 24
+                    if (a == 0xFF) {
+                        dstPixels[dIdx] = src
+                    } else if (a > 0) {
+                        val dst = dstPixels[dIdx]
+                        val inv = 255 - a
+                        val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
+                        val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
+                        val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
+                        dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
+                    }
+                    dIdx++
+                }
+            }
+            return
+        }
+
+        // Fast path 2: TRANS_MIRROR (horizontal flip — heavily used by left-facing sprites!)
+        if (transform == 2) {
+            val startDy = max(0, max(cY0 - baseDstY, -srcY))
+            val endDy = min(regionH, min(cY1 - baseDstY, safeSrcH - srcY))
+            val startDx = max(0, max(cX0 - baseDstX, srcX + regionW - srcFullW))
+            val endDx = min(regionW, min(cX1 - baseDstX, srcX + regionW))
+            if (startDy >= endDy || startDx >= endDx) return
+            val copyLen = endDx - startDx
+            val srcRightStart = srcX + regionW - 1 - startDx
+            if (srcOpaque) {
+                for (dy in startDy until endDy) {
+                    var sIdx = (srcY + dy) * srcFullW + srcRightStart
+                    var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                    val dEnd = dIdx + copyLen
+                    while (dIdx < dEnd) {
+                        dstPixels[dIdx++] = srcPixels[sIdx--]
+                    }
+                }
+                return
+            }
+            for (dy in startDy until endDy) {
+                var sIdx = (srcY + dy) * srcFullW + srcRightStart
+                var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                val dEnd = dIdx + copyLen
+                while (dIdx < dEnd) {
+                    val src = srcPixels[sIdx--]
+                    val a = src ushr 24
+                    if (a == 0xFF) {
+                        dstPixels[dIdx] = src
+                    } else if (a > 0) {
+                        val dst = dstPixels[dIdx]
+                        val inv = 255 - a
+                        val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
+                        val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
+                        val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
+                        dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
+                    }
+                    dIdx++
+                }
+            }
+            return
+        }
+
+        // Fast path 1: TRANS_MIRROR_ROT180 (vertical flip)
+        if (transform == 1) {
+            val startDy = max(0, max(cY0 - baseDstY, srcY + regionH - safeSrcH))
+            val endDy = min(regionH, min(cY1 - baseDstY, srcY + regionH))
+            val startDx = max(0, max(cX0 - baseDstX, -srcX))
+            val endDx = min(regionW, min(cX1 - baseDstX, srcFullW - srcX))
+            if (startDy >= endDy || startDx >= endDx) return
+            val copyLen = endDx - startDx
+            if (srcOpaque) {
+                for (dy in startDy until endDy) {
+                    val sIdx = (srcY + regionH - 1 - dy) * srcFullW + srcX + startDx
+                    val dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                    System.arraycopy(srcPixels, sIdx, dstPixels, dIdx, copyLen)
+                }
+                return
+            }
+            for (dy in startDy until endDy) {
+                var sIdx = (srcY + regionH - 1 - dy) * srcFullW + srcX + startDx
+                var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                val dEnd = dIdx + copyLen
+                while (dIdx < dEnd) {
+                    val src = srcPixels[sIdx++]
+                    val a = src ushr 24
+                    if (a == 0xFF) {
+                        dstPixels[dIdx] = src
+                    } else if (a > 0) {
+                        val dst = dstPixels[dIdx]
+                        val inv = 255 - a
+                        val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
+                        val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
+                        val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
+                        dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
+                    }
+                    dIdx++
+                }
+            }
+            return
+        }
+
+        // Fast path 3: TRANS_ROT180
+        if (transform == 3) {
+            val startDy = max(0, max(cY0 - baseDstY, srcY + regionH - safeSrcH))
+            val endDy = min(regionH, min(cY1 - baseDstY, srcY + regionH))
+            val startDx = max(0, max(cX0 - baseDstX, srcX + regionW - srcFullW))
+            val endDx = min(regionW, min(cX1 - baseDstX, srcX + regionW))
+            if (startDy >= endDy || startDx >= endDx) return
+            val copyLen = endDx - startDx
+            val srcRightStart = srcX + regionW - 1 - startDx
+            if (srcOpaque) {
+                for (dy in startDy until endDy) {
+                    var sIdx = (srcY + regionH - 1 - dy) * srcFullW + srcRightStart
+                    var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                    val dEnd = dIdx + copyLen
+                    while (dIdx < dEnd) {
+                        dstPixels[dIdx++] = srcPixels[sIdx--]
+                    }
+                }
+                return
+            }
+            for (dy in startDy until endDy) {
+                var sIdx = (srcY + regionH - 1 - dy) * srcFullW + srcRightStart
+                var dIdx = (baseDstY + dy) * dstStride + baseDstX + startDx
+                val dEnd = dIdx + copyLen
+                while (dIdx < dEnd) {
+                    val src = srcPixels[sIdx--]
                     val a = src ushr 24
                     if (a == 0xFF) {
                         dstPixels[dIdx] = src
@@ -424,7 +559,6 @@ class J2meFramebuffer private constructor(
         val startDx = max(0, cX0 - baseDstX)
         val endDx = min(outW, cX1 - baseDstX)
         if (startDy >= endDy || startDx >= endDx) return
-        val srcSize = srcPixels.size
 
         for (dy in startDy until endDy) {
             val dstRowBase = (baseDstY + dy) * dstStride + baseDstX
@@ -432,9 +566,6 @@ class J2meFramebuffer private constructor(
                 val sx: Int
                 val sy: Int
                 when (transform) {
-                    1 -> { sx = dx; sy = regionH - 1 - dy }                   // TRANS_MIRROR_ROT180
-                    2 -> { sx = regionW - 1 - dx; sy = dy }                   // TRANS_MIRROR
-                    3 -> { sx = regionW - 1 - dx; sy = regionH - 1 - dy }     // TRANS_ROT180
                     4 -> { sx = dy; sy = dx }                                 // TRANS_MIRROR_ROT270
                     5 -> { sx = dy; sy = regionH - 1 - dx }                   // TRANS_ROT90
                     6 -> { sx = regionW - 1 - dy; sy = dx }                   // TRANS_ROT270
@@ -444,10 +575,12 @@ class J2meFramebuffer private constructor(
 
                 val fx = srcX + sx
                 val fy = srcY + sy
-                if (fx < 0 || fx >= srcFullW || fy < 0 || fy >= srcFullH) continue
-                val sIdx = fy * srcFullW + fx
-                if (sIdx !in 0 until srcSize) continue
-                val src = srcPixels[sIdx]
+                if (fx < 0 || fx >= srcFullW || fy < 0 || fy >= safeSrcH) continue
+                val src = srcPixels[fy * srcFullW + fx]
+                if (srcOpaque) {
+                    dstPixels[dstRowBase + dx] = src
+                    continue
+                }
                 val a = src ushr 24
                 if (a == 0xFF) {
                     dstPixels[dstRowBase + dx] = src
@@ -458,7 +591,7 @@ class J2meFramebuffer private constructor(
                     val r = (((src ushr 16) and 0xFF) * a + ((dst ushr 16) and 0xFF) * inv) ushr 8
                     val g = (((src ushr 8) and 0xFF) * a + ((dst ushr 8) and 0xFF) * inv) ushr 8
                     val b = ((src and 0xFF) * a + (dst and 0xFF) * inv) ushr 8
-                    dstPixels[dIdx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    dstPixels[dIdx] = opaqueMask or (r shl 16) or (g shl 8) or b
                 }
             }
         }
@@ -583,8 +716,8 @@ class J2meFramebuffer private constructor(
 
     companion object {
         fun createOffscreen(width: Int, height: Int): J2meFramebuffer {
-            val safeW = width.coerceIn(1, 1024)
-            val safeH = height.coerceIn(1, 1024)
+            val safeW = width.coerceIn(1, 2048)
+            val safeH = height.coerceIn(1, 2048)
             return J2meFramebuffer(safeW, safeH, allowArbitrarySize = true).apply {
                 clear(0xFFFFFFFF.toInt())
             }

@@ -170,7 +170,11 @@ class MidpNativeBridge(
                 "wait" -> {
                     val target = args.getOrNull(0) as? VmObject
                     val rawMs = if (args.size >= 2) longArg(args, 1) else 0L
-                    val ms = if (rawMs <= 0L) 32L else rawMs.coerceIn(1L, 40L)
+                    val ms = when {
+                        vm.probeMode -> if (rawMs <= 0L) 12L else rawMs.coerceIn(1L, 20L)
+                        rawMs <= 0L -> 2_000L
+                        else -> rawMs.coerceIn(1L, 10_000L)
+                    }
                     if (target != null) {
                         val mon = target.getMonitor()
                         runCatching {
@@ -271,6 +275,14 @@ class MidpNativeBridge(
                         "microedition.configuration" -> "CLDC-1.1"
                         "microedition.locale" -> "en-US"
                         "microedition.encoding" -> "UTF-8"
+                        "microedition.media.version" -> "1.1"
+                        "supports.mixing" -> "true"
+                        "supports.audio.capture" -> "false"
+                        "supports.video.capture" -> "false"
+                        "supports.recording" -> "false"
+                        "video.encodings" -> "encoding=video/3gpp encoding=video/mp4 encoding=video/mpeg"
+                        "video.snapshot.encodings" -> "encoding=png encoding=jpeg"
+                        "audio.encodings" -> "encoding=audio/midi encoding=audio/x-wav encoding=audio/mpeg encoding=audio/amr"
                         else -> null
                     }
                     true to value
@@ -315,7 +327,7 @@ class MidpNativeBridge(
                     if (raw <= 0L) {
                         Thread.yield()
                     } else {
-                        val cap = if (vm.probeMode) 8L else 500L
+                        val cap = if (vm.probeMode) 8L else 10_000L
                         runCatching { Thread.sleep(raw.coerceIn(1L, cap)) }
                     }
                     true to null
@@ -405,12 +417,27 @@ class MidpNativeBridge(
                 }
                 "intValue" -> true to ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0).toInt()
                 "parseInt" -> {
-                    val s = strArg(args, 0).trim()
+                    val s = strArg(args, 0).trim().removePrefix("+")
                     val radix = if (args.size >= 2) intArg(args, 1) else 10
-                    true to (s.toIntOrNull(radix.coerceIn(2, 36)) ?: 0)
+                    val parsed = if (radix in 2..36) s.toIntOrNull(radix) else null
+                    if (parsed == null) {
+                        throw VmThrowable(VmObject("java/lang/NumberFormatException").apply {
+                            setField("message", s)
+                        })
+                    }
+                    true to parsed
                 }
                 "valueOf" -> {
-                    val v = if (args.getOrNull(0) is String) strArg(args, 0).trim().toIntOrNull() ?: 0 else intArg(args, 0)
+                    val v = if (args.getOrNull(0) is String || (args.getOrNull(0) as? VmObject)?.className == "java/lang/String") {
+                        val s = strArg(args, 0).trim().removePrefix("+")
+                        val radix = if (args.size >= 2) intArg(args, 1) else 10
+                        val parsed = if (radix in 2..36) s.toIntOrNull(radix) else null
+                        parsed ?: throw VmThrowable(VmObject("java/lang/NumberFormatException").apply {
+                            setField("message", s)
+                        })
+                    } else {
+                        intArg(args, 0)
+                    }
                     true to VmObject("java/lang/Integer").apply { setField("value", v) }
                 }
                 "toString" -> {
@@ -428,7 +455,17 @@ class MidpNativeBridge(
                     true to null
                 }
                 "longValue" -> true to ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0L).toLong()
-                "parseLong" -> true to (strArg(args, 0).trim().toLongOrNull() ?: 0L)
+                "parseLong" -> {
+                    val s = strArg(args, 0).trim().removePrefix("+")
+                    val radix = if (args.size >= 2) intArg(args, 1) else 10
+                    val parsed = if (radix in 2..36) s.toLongOrNull(radix) else null
+                    if (parsed == null) {
+                        throw VmThrowable(VmObject("java/lang/NumberFormatException").apply {
+                            setField("message", s)
+                        })
+                    }
+                    true to parsed
+                }
                 "toString" -> true to longArg(args, if (isStatic) 0 else 1).toString()
                 else -> true to 0L
             }
@@ -549,8 +586,39 @@ class MidpNativeBridge(
             }
             "equals" -> true to (if (s == unwrapString(args.getOrNull(1))) 1 else 0)
             "equalsIgnoreCase" -> true to (if (s.equals(unwrapString(args.getOrNull(1)), ignoreCase = true)) 1 else 0)
-            "startsWith" -> true to (if (s.startsWith(unwrapString(args.getOrNull(1)))) 1 else 0)
+            "startsWith" -> {
+                val prefix = unwrapString(args.getOrNull(1))
+                val ok = if (args.size >= 3) {
+                    val toffset = intArg(args, 2)
+                    toffset in 0..s.length && s.startsWith(prefix, toffset)
+                } else {
+                    s.startsWith(prefix)
+                }
+                true to (if (ok) 1 else 0)
+            }
             "endsWith" -> true to (if (s.endsWith(unwrapString(args.getOrNull(1)))) 1 else 0)
+            "regionMatches" -> {
+                val ok = if (args.size >= 6) {
+                    s.regionMatches(
+                        thisOffset = intArg(args, 2),
+                        other = unwrapString(args.getOrNull(3)),
+                        otherOffset = intArg(args, 4),
+                        length = intArg(args, 5),
+                        ignoreCase = boolArg(args, 1)
+                    )
+                } else if (args.size >= 5) {
+                    s.regionMatches(
+                        thisOffset = intArg(args, 1),
+                        other = unwrapString(args.getOrNull(2)),
+                        otherOffset = intArg(args, 3),
+                        length = intArg(args, 4),
+                        ignoreCase = false
+                    )
+                } else false
+                true to (if (ok) 1 else 0)
+            }
+            "isEmpty" -> true to (if (s.isEmpty()) 1 else 0)
+            "intern" -> true to s.intern()
             "toLowerCase" -> true to s.lowercase()
             "toUpperCase" -> true to s.uppercase()
             "trim" -> true to s.trim()
@@ -756,12 +824,28 @@ class MidpNativeBridge(
                 val self = args.getOrNull(0) as? VmObject ?: return true to -1
                 if (name == "<init>") {
                     val inner = unwrapInputStream(args.getOrNull(1)) ?: ByteArrayInputStream(ByteArray(0))
-                    self.setField("__reader", InputStreamReader(inner, Charsets.UTF_8))
+                    val cs = if (args.size >= 3) {
+                        runCatching { charset(unwrapString(args.getOrNull(2))) }.getOrDefault(Charsets.UTF_8)
+                    } else Charsets.UTF_8
+                    self.setField("__reader", InputStreamReader(inner, cs))
                     return true to null
                 }
                 val reader = self.getField("__reader") as? InputStreamReader ?: return true to -1
                 return when (name) {
-                    "read" -> true to runCatching { reader.read() }.getOrDefault(-1)
+                    "read" -> {
+                        val res = runCatching {
+                            when {
+                                args.size >= 4 && args[1] is CharArray ->
+                                    reader.read(args[1] as CharArray, intArg(args, 2), intArg(args, 3))
+                                args.size >= 2 && args[1] is CharArray ->
+                                    reader.read(args[1] as CharArray)
+                                else -> reader.read()
+                            }
+                        }.getOrDefault(-1)
+                        true to res
+                    }
+                    "skip" -> true to runCatching { reader.skip(longArg(args, 1)) }.getOrDefault(0L)
+                    "ready" -> true to (if (runCatching { reader.ready() }.getOrDefault(false)) 1 else 0)
                     "close" -> { runCatching { reader.close() }; true to null }
                     else -> true to 0
                 }
@@ -1170,7 +1254,8 @@ class MidpNativeBridge(
                 "getSupportedContentTypes" -> true to arrayOf(
                     "audio/midi", "audio/x-midi", "audio/sp-midi",
                     "audio/x-tone-seq", "audio/x-wav", "audio/wav",
-                    "audio/mpeg", "audio/amr"
+                    "audio/mpeg", "audio/amr",
+                    "video/3gpp", "video/3gpp2", "video/mp4", "video/mpeg", "video/h263"
                 )
                 "getSupportedProtocols" -> true to arrayOf("device", "resource")
                 else -> true to null
@@ -1204,6 +1289,7 @@ class MidpNativeBridge(
                         val ctrlName = unwrapString(args.getOrNull(1))
                         val ctrl: VmObject? = when {
                             mp == null -> VmObject("javax/microedition/media/control/VolumeControl")
+                            ctrlName.contains("Video", ignoreCase = true) || ctrlName.contains("GUI", ignoreCase = true) -> mp.videoControl
                             ctrlName.contains("Tone", ignoreCase = true) -> mp.toneControl
                             ctrlName.contains("Volume", ignoreCase = true) -> mp.volumeControl
                             else -> mp.volumeControl
@@ -1211,13 +1297,33 @@ class MidpNativeBridge(
                         true to ctrl
                     }
                     "getControls" -> {
-                        val arr: Array<Any?> = if (mp != null) {
-                            arrayOf(mp.volumeControl, mp.toneControl)
-                        } else {
-                            emptyArray()
+                        val arr: Array<Any?> = when {
+                            mp == null -> emptyArray()
+                            mp.isVideo -> arrayOf(mp.videoControl, mp.volumeControl)
+                            else -> arrayOf(mp.volumeControl, mp.toneControl)
                         }
                         true to arr
                     }
+                    else -> if (isJavaLangObjectMethod(name)) false to null else (true to null)
+                }
+            }
+
+            "javax/microedition/media/control/VideoControl",
+            "javax/microedition/media/control/GUIControl" -> {
+                val vc = args.getOrNull(0) as? VmVideoControl
+                return when (name) {
+                    "initDisplayMode" -> true to vc?.initDisplayMode(intArg(args, 1), args.getOrNull(2))
+                    "setDisplayLocation" -> { vc?.setDisplayLocation(intArg(args, 1), intArg(args, 2)); true to null }
+                    "setDisplaySize" -> { vc?.setDisplaySize(intArg(args, 1), intArg(args, 2)); true to null }
+                    "setDisplayFullScreen" -> { vc?.setDisplayFullScreen(boolArg(args, 1)); true to null }
+                    "setVisible" -> { vc?.setVisible(boolArg(args, 1)); true to null }
+                    "getDisplayX" -> true to (vc?.displayX ?: 0)
+                    "getDisplayY" -> true to (vc?.displayY ?: 0)
+                    "getDisplayWidth" -> true to (vc?.effectiveDisplayWidth() ?: vm.screenWidth)
+                    "getDisplayHeight" -> true to (vc?.effectiveDisplayHeight() ?: vm.screenHeight)
+                    "getSourceWidth" -> true to (vc?.sourceWidth ?: 176)
+                    "getSourceHeight" -> true to (vc?.sourceHeight ?: 144)
+                    "getSnapshot" -> true to ByteArray(0)
                     else -> if (isJavaLangObjectMethod(name)) false to null else (true to null)
                 }
             }
@@ -1714,7 +1820,7 @@ class MidpNativeBridge(
                     if (vm.probeMode && isScreenFb) {
                         vm.probeRecorder?.recordDrawExtent(dx + fb.translateX, dy + fb.translateY, dw, dh)
                     }
-                    fb.blitRegion(img.currentPixels(), img.width, img.height, 0, 0, img.width, img.height, transform, dx, dy)
+                    fb.blitRegion(img.currentPixels(), img.width, img.height, 0, 0, img.width, img.height, transform, dx, dy, img.isFullyOpaque)
                 }
             }
             "drawRegion" -> {
@@ -1736,7 +1842,7 @@ class MidpNativeBridge(
                     if (vm.probeMode && isScreenFb) {
                         vm.probeRecorder?.recordDrawExtent(dx + fb.translateX, dy + fb.translateY, dw, dh)
                     }
-                    fb.blitRegion(img.currentPixels(), img.width, img.height, sx, sy, w, h, transform, dx, dy)
+                    fb.blitRegion(img.currentPixels(), img.width, img.height, sx, sy, w, h, transform, dx, dy, img.isFullyOpaque)
                 }
             }
             "drawRGB" -> {
@@ -1761,7 +1867,6 @@ class MidpNativeBridge(
             }
             "drawPixels" -> {
                 val px = args.getOrNull(1)
-                val transparency = boolArg(args, 2)
                 val offset = intArg(args, 3)
                 val scan = intArg(args, 4)
                 val x = intArg(args, 5)
@@ -1777,6 +1882,7 @@ class MidpNativeBridge(
                     }
                     when (px) {
                         is IntArray -> {
+                            val transparency = boolArg(args, 2) && format != 888
                             if (transform == 0) {
                                 fb.drawRGB(px, offset, scan, x, y, w, h, transparency)
                             } else {
@@ -1788,11 +1894,13 @@ class MidpNativeBridge(
                                         buf[r * w + c] = if (transparency) v else (v or (0xFF shl 24))
                                     }
                                 }
-                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y)
+                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = !transparency)
                             }
                         }
                         is ShortArray -> {
+                            val transparency = boolArg(args, 2)
                             val buf = IntArray(w * h)
+                            val opaqueFormat = !transparency || format == 444 || format == 555 || format == 565
                             for (r in 0 until h) {
                                 for (c in 0 until w) {
                                     val si = offset + r * scan + c
@@ -1801,9 +1909,46 @@ class MidpNativeBridge(
                                 }
                             }
                             if (transform == 0) {
-                                fb.drawRGB(buf, 0, w, x, y, w, h, transparency)
+                                fb.drawRGB(buf, 0, w, x, y, w, h, !opaqueFormat)
                             } else {
-                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y)
+                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = opaqueFormat)
+                            }
+                        }
+                        is ByteArray -> {
+                            val mask = args.getOrNull(2) as? ByteArray
+                            val buf = IntArray(w * h)
+                            for (r in 0 until h) {
+                                for (c in 0 until w) {
+                                    val bitIndex = offset + r * scan + c
+                                    val byteIdx = bitIndex ushr 3
+                                    val bitMask = 0x80 ushr (bitIndex and 7)
+                                    val opaque = if (mask != null) {
+                                        byteIdx in mask.indices && (mask[byteIdx].toInt() and bitMask) != 0
+                                    } else true
+                                    val rgb = when (format) {
+                                        332 -> {
+                                            val b = if (bitIndex in px.indices) (px[bitIndex].toInt() and 0xFF) else 0
+                                            val red = ((b ushr 5) and 7) * 255 / 7
+                                            val grn = ((b ushr 2) and 7) * 255 / 7
+                                            val blu = (b and 3) * 255 / 3
+                                            (red shl 16) or (grn shl 8) or blu
+                                        }
+                                        8 -> {
+                                            val gVal = if (bitIndex in px.indices) (px[bitIndex].toInt() and 0xFF) else 0
+                                            (gVal shl 16) or (gVal shl 8) or gVal
+                                        }
+                                        else -> {
+                                            val on = byteIdx in px.indices && (px[byteIdx].toInt() and bitMask) != 0
+                                            if (on) 0x000000 else 0xFFFFFF
+                                        }
+                                    }
+                                    buf[r * w + c] = (if (opaque) (0xFF shl 24) else 0) or rgb
+                                }
+                            }
+                            if (transform == 0) {
+                                fb.drawRGB(buf, 0, w, x, y, w, h, mask != null)
+                            } else {
+                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = (mask == null))
                             }
                         }
                     }
@@ -1866,6 +2011,8 @@ class MidpNativeBridge(
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
         return when (format) {
+            444 -> (((r ushr 4) shl 8) or ((g ushr 4) shl 4) or (b ushr 4)).toShort()
+            555 -> (((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)).toShort()
             565 -> (((r ushr 3) shl 11) or ((g ushr 2) shl 5) or (b ushr 3)).toShort()
             1555 -> (((if (a >= 128) 1 else 0) shl 15) or ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)).toShort()
             else -> (((a ushr 4) shl 12) or ((r ushr 4) shl 8) or ((g ushr 4) shl 4) or (b ushr 4)).toShort()
@@ -1873,6 +2020,18 @@ class MidpNativeBridge(
     }
 
     private fun decodeNokiaShortPixel(s: Int, format: Int, transparency: Boolean): Int = when (format) {
+        444 -> { // TYPE_USHORT_444_RGB (always opaque!)
+            val r = ((s ushr 8) and 0xF) * 17
+            val g = ((s ushr 4) and 0xF) * 17
+            val b = (s and 0xF) * 17
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        555 -> { // TYPE_USHORT_555_RGB (always opaque!)
+            val r = ((s ushr 10) and 0x1F) * 255 / 31
+            val g = ((s ushr 5) and 0x1F) * 255 / 31
+            val b = (s and 0x1F) * 255 / 31
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
         565 -> { // TYPE_USHORT_565_RGB
             val r = ((s ushr 11) and 0x1F) * 255 / 31
             val g = ((s ushr 5) and 0x3F) * 255 / 63
@@ -1910,7 +2069,7 @@ class MidpNativeBridge(
                         }
                         desc.startsWith("(Ljavax/microedition/lcdui/Image;)") -> {
                             val src = args.getOrNull(0) as? VmMidpImage
-                            true to (src?.let { VmMidpImage(it.width, it.height, it.currentPixels().copyOf(), null) }
+                            true to (src?.let { VmMidpImage(it.width, it.height, it.currentPixels().copyOf(), null, isFullyOpaque = it.isFullyOpaque) }
                                 ?: VmMidpImage.createMutable(16, 16, 0))
                         }
                         desc.startsWith("(Ljava/io/InputStream;)") -> {
@@ -1944,8 +2103,8 @@ class MidpNativeBridge(
                             val outH = if (swapped) w else h
                             val offFb = J2meFramebuffer.createOffscreen(outW, outH)
                             offFb.clearRaw(0)
-                            offFb.blitRegion(src.currentPixels(), src.width, src.height, sx, sy, w, h, transform, 0, 0)
-                            true to VmMidpImage(outW, outH, offFb.pixels, null)
+                            offFb.blitRegion(src.currentPixels(), src.width, src.height, sx, sy, w, h, transform, 0, 0, src.isFullyOpaque)
+                            true to VmMidpImage(outW, outH, offFb.pixels, null, isFullyOpaque = src.isFullyOpaque)
                         }
                         else -> true to VmMidpImage.createMutable(16, 16, 0)
                     }
@@ -1961,7 +2120,7 @@ class MidpNativeBridge(
                         copy[i] = if (processAlpha) rgb[i] else (rgb[i] or (0xFF shl 24))
                     }
                     if (vm.probeMode) vm.probeRecorder?.recordDecodedImage(w, h)
-                    return true to VmMidpImage(w, h, copy, null)
+                    return true to VmMidpImage(w, h, copy, null, isFullyOpaque = !processAlpha)
                 }
             }
             return true to null
@@ -1974,6 +2133,7 @@ class MidpNativeBridge(
             "isMutable" -> true to (if (img.isMutable) 1 else 0)
             "getGraphics" -> {
                 val fb = img.mutableFb ?: J2meFramebuffer.createOffscreen(img.width, img.height)
+                fb.resetState()
                 true to VmGraphics(fb)
             }
             "getRGB" -> {
@@ -2054,7 +2214,14 @@ class MidpNativeBridge(
             copy[crcPos + 1] = ((v ushr 16) and 0xFF).toByte()
             copy[crcPos + 2] = ((v ushr 8) and 0xFF).toByte()
             copy[crcPos + 3] = (v and 0xFF).toByte()
+            val isIend = copy[pos + 4] == 'I'.code.toByte() &&
+                copy[pos + 5] == 'E'.code.toByte() &&
+                copy[pos + 6] == 'N'.code.toByte() &&
+                copy[pos + 7] == 'D'.code.toByte()
             pos += 12 + chunkLen
+            if (isIend) {
+                return if (pos < copy.size) copy.copyOf(pos) else copy
+            }
         }
         return copy
     }
@@ -2315,12 +2482,35 @@ class MidpNativeBridge(
         else -> 0
     }
 
-    private fun nokiaManipulationToTransform(manip: Int): Int = when (manip) {
-        0x2000 -> 2 // FLIP_HORIZONTAL -> TRANS_MIRROR
-        0x4000 -> 1 // FLIP_VERTICAL -> TRANS_MIRROR_ROT180
-        90 -> 6     // ROTATE_90 CCW -> TRANS_ROT270
-        180 -> 3    // ROTATE_180 -> TRANS_ROT180
-        270 -> 5    // ROTATE_270 CCW -> TRANS_ROT90
-        else -> 0
+    companion object {
+        /**
+         * Converts any Nokia DirectGraphics manipulation bitmask (combining FLIP_HORIZONTAL,
+         * FLIP_VERTICAL, and ROTATE_90/180/270 CCW) into the equivalent MIDP Sprite.TRANS_* constant.
+         */
+        fun nokiaManipulationToTransform(manip: Int): Int {
+            if (manip == 0) return 0
+            var flipH = (manip and 0x2000) != 0
+            val flipV = (manip and 0x4000) != 0
+            var rot = (manip and 0x0FFF) % 360
+            if (flipV) {
+                flipH = !flipH
+                rot = (rot + 180) % 360
+            }
+            return if (!flipH) {
+                when (rot) {
+                    90 -> 6   // TRANS_ROT270 (90 CCW)
+                    180 -> 3  // TRANS_ROT180
+                    270 -> 5  // TRANS_ROT90 (270 CCW = 90 CW)
+                    else -> 0 // TRANS_NONE
+                }
+            } else {
+                when (rot) {
+                    90 -> 4   // TRANS_MIRROR_ROT270
+                    180 -> 1  // TRANS_MIRROR_ROT180
+                    270 -> 7  // TRANS_MIRROR_ROT90
+                    else -> 2 // TRANS_MIRROR
+                }
+            }
+        }
     }
 }

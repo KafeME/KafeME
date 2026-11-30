@@ -66,7 +66,8 @@ class VmMidpImage(
     val width: Int,
     val height: Int,
     val pixels: IntArray,
-    val mutableFb: J2meFramebuffer? = null
+    val mutableFb: J2meFramebuffer? = null,
+    val isFullyOpaque: Boolean = false
 ) : VmObject("javax/microedition/lcdui/Image") {
 
     val isMutable: Boolean get() = mutableFb != null
@@ -85,13 +86,23 @@ class VmMidpImage(
                     bitmap.recycle()
                 }
             }
-            return VmMidpImage(w, h, px, null)
+            var opaque = true
+            var i = 0
+            val n = px.size
+            while (i < n) {
+                if ((px[i] ushr 24) != 0xFF) {
+                    opaque = false
+                    break
+                }
+                i++
+            }
+            return VmMidpImage(w, h, px, null, isFullyOpaque = opaque)
         }
 
         fun createMutable(width: Int, height: Int, fillArgb: Int = 0xFFFFFFFF.toInt()): VmMidpImage {
             val fb = J2meFramebuffer.createOffscreen(width, height)
             fb.clearRaw(fillArgb)
-            return VmMidpImage(fb.width, fb.height, fb.pixels, fb)
+            return VmMidpImage(fb.width, fb.height, fb.pixels, fb, isFullyOpaque = false)
         }
     }
 }
@@ -367,7 +378,8 @@ class VmSprite(
             regionH = frameHeight,
             transform = transform,
             dstX = x,
-            dstY = y
+            dstY = y,
+            srcOpaque = image.isFullyOpaque
         )
     }
 }
@@ -435,7 +447,8 @@ class VmTiledLayer(
                     regionH = tileHeight,
                     transform = 0,
                     dstX = x + c * tileWidth,
-                    dstY = y + r * tileHeight
+                    dstY = y + r * tileHeight,
+                    srcOpaque = image.isFullyOpaque
                 )
             }
         }

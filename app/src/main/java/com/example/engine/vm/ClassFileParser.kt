@@ -28,6 +28,143 @@ object VmTypeKind {
 }
 
 /**
+ * Narrow integer field storage widths for exact JVM truncation on putfield/putstatic.
+ */
+object VmFieldStorage {
+    const val OTHER: Byte = 0
+    const val BYTE: Byte = 1
+    const val SHORT: Byte = 2
+    const val CHAR: Byte = 3
+    const val BOOLEAN: Byte = 4
+
+    fun fromDescriptorChar(ch: Char): Byte = when (ch) {
+        'B' -> BYTE
+        'S' -> SHORT
+        'C' -> CHAR
+        'Z' -> BOOLEAN
+        else -> OTHER
+    }
+}
+
+/**
+ * Pre-computed IDs for hot native methods invoked directly from [ThreadEvalSlab]
+ * with zero argument boxing and zero array/Pair allocations.
+ */
+object FastNativeId {
+    const val NONE = 0
+    const val G_SET_COLOR_1 = 1
+    const val G_SET_COLOR_3 = 2
+    const val G_SET_ARGB_COLOR = 3
+    const val G_SET_CLIP = 4
+    const val G_CLIP_RECT = 5
+    const val G_TRANSLATE = 6
+    const val G_FILL_RECT = 7
+    const val G_DRAW_RECT = 8
+    const val G_DRAW_LINE = 9
+    const val G_DRAW_IMAGE = 10
+    const val G_DRAW_REGION = 11
+    const val G_DRAW_RGB = 12
+    const val G_GET_CLIP_X = 13
+    const val G_GET_CLIP_Y = 14
+    const val G_GET_CLIP_W = 15
+    const val G_GET_CLIP_H = 16
+    const val G_GET_TRANSLATE_X = 17
+    const val G_GET_TRANSLATE_Y = 18
+    const val G_FILL_TRIANGLE = 19
+    const val DG_DRAW_IMAGE = 20
+    const val IMG_GET_WIDTH = 21
+    const val IMG_GET_HEIGHT = 22
+    const val SYS_CURRENT_TIME_MILLIS = 23
+    const val SYS_ARRAYCOPY = 24
+    const val MATH_ABS_I = 25
+    const val MATH_MIN_I = 26
+    const val MATH_MAX_I = 27
+    const val MATH_ABS_L = 28
+    const val MATH_MIN_L = 29
+    const val MATH_MAX_L = 30
+    const val STR_LENGTH = 31
+    const val STR_CHAR_AT = 32
+    const val RNG_NEXT_INT_0 = 33
+    const val RNG_NEXT_INT_1 = 34
+    const val THREAD_YIELD = 35
+
+    fun resolve(owner: String, name: String, desc: String): Int = when (owner) {
+        "javax/microedition/lcdui/Graphics", "com/nokia/mid/ui/DirectGraphics" -> when (name) {
+            "setColor" -> when (desc) {
+                "(I)V" -> G_SET_COLOR_1
+                "(III)V" -> G_SET_COLOR_3
+                else -> NONE
+            }
+            "setARGBColor" -> if (desc == "(I)V") G_SET_ARGB_COLOR else NONE
+            "setClip" -> if (desc == "(IIII)V") G_SET_CLIP else NONE
+            "clipRect" -> if (desc == "(IIII)V") G_CLIP_RECT else NONE
+            "translate" -> if (desc == "(II)V") G_TRANSLATE else NONE
+            "fillRect" -> if (desc == "(IIII)V") G_FILL_RECT else NONE
+            "drawRect" -> if (desc == "(IIII)V") G_DRAW_RECT else NONE
+            "drawLine" -> if (desc == "(IIII)V") G_DRAW_LINE else NONE
+            "drawImage" -> when (desc) {
+                "(Ljavax/microedition/lcdui/Image;III)V" -> G_DRAW_IMAGE
+                "(Ljavax/microedition/lcdui/Image;IIII)V" -> DG_DRAW_IMAGE
+                else -> NONE
+            }
+            "drawRegion" -> if (desc == "(Ljavax/microedition/lcdui/Image;IIIIIIII)V") G_DRAW_REGION else NONE
+            "drawRGB" -> if (desc == "([IIIIIIIZ)V") G_DRAW_RGB else NONE
+            "getClipX" -> if (desc == "()I") G_GET_CLIP_X else NONE
+            "getClipY" -> if (desc == "()I") G_GET_CLIP_Y else NONE
+            "getClipWidth" -> if (desc == "()I") G_GET_CLIP_W else NONE
+            "getClipHeight" -> if (desc == "()I") G_GET_CLIP_H else NONE
+            "getTranslateX" -> if (desc == "()I") G_GET_TRANSLATE_X else NONE
+            "getTranslateY" -> if (desc == "()I") G_GET_TRANSLATE_Y else NONE
+            "fillTriangle" -> if (desc == "(IIIIII)V") G_FILL_TRIANGLE else NONE
+            else -> NONE
+        }
+        "javax/microedition/lcdui/Image" -> when (name) {
+            "getWidth" -> if (desc == "()I") IMG_GET_WIDTH else NONE
+            "getHeight" -> if (desc == "()I") IMG_GET_HEIGHT else NONE
+            else -> NONE
+        }
+        "java/lang/System" -> when (name) {
+            "currentTimeMillis" -> if (desc == "()J") SYS_CURRENT_TIME_MILLIS else NONE
+            "arraycopy" -> if (desc == "(Ljava/lang/Object;ILjava/lang/Object;II)V") SYS_ARRAYCOPY else NONE
+            else -> NONE
+        }
+        "java/lang/Math" -> when (name) {
+            "abs" -> when (desc) {
+                "(I)I" -> MATH_ABS_I
+                "(J)J" -> MATH_ABS_L
+                else -> NONE
+            }
+            "min" -> when (desc) {
+                "(II)I" -> MATH_MIN_I
+                "(JJ)J" -> MATH_MIN_L
+                else -> NONE
+            }
+            "max" -> when (desc) {
+                "(II)I" -> MATH_MAX_I
+                "(JJ)J" -> MATH_MAX_L
+                else -> NONE
+            }
+            else -> NONE
+        }
+        "java/lang/String" -> when (name) {
+            "length" -> if (desc == "()I") STR_LENGTH else NONE
+            "charAt" -> if (desc == "(I)C") STR_CHAR_AT else NONE
+            else -> NONE
+        }
+        "java/util/Random" -> when (name) {
+            "nextInt" -> when (desc) {
+                "()I" -> RNG_NEXT_INT_0
+                "(I)I" -> RNG_NEXT_INT_1
+                else -> NONE
+            }
+            else -> NONE
+        }
+        "java/lang/Thread" -> if (name == "yield" && desc == "()V") THREAD_YIELD else NONE
+        else -> NONE
+    }
+}
+
+/**
  * Direct flat-array slot for an instance field on [VmObject].
  */
 class FieldSlot(
@@ -80,6 +217,12 @@ data class ResolvedMember(
         VmTypeKind.fromDescriptorChar(descriptor.firstOrNull() ?: 'L')
     }
 
+    val fieldStorage: Byte = if (descriptor.startsWith('(')) {
+        VmFieldStorage.OTHER
+    } else {
+        VmFieldStorage.fromDescriptorChar(descriptor.firstOrNull() ?: 'L')
+    }
+
     val returnKind: Byte = if (descriptor.startsWith('(')) {
         val retStart = descriptor.indexOf(')') + 1
         val ch = if (retStart in descriptor.indices) descriptor[retStart] else 'V'
@@ -100,6 +243,12 @@ data class ResolvedMember(
             owner.startsWith("com/motorola/") ||
             owner == "com/samsung/util/Vibration" ||
             owner.startsWith("[")
+
+    val fastNativeId: Int = if (descriptor.startsWith('(')) {
+        FastNativeId.resolve(owner, name, descriptor)
+    } else {
+        FastNativeId.NONE
+    }
 
     @Volatile
     var ownerInitialized: Boolean = false
@@ -127,7 +276,7 @@ data class ResolvedMember(
     @Volatile
     var cachedDirectNativeOwner: String? = null
 
-    // Monomorphic inline cache for invokevirtual / invokeinterface
+    // 2-entry polymorphic inline cache for invokevirtual / invokeinterface
     @Volatile
     var icReceiverClass: String? = null
 
@@ -139,6 +288,18 @@ data class ResolvedMember(
 
     @Volatile
     var icNativeOwner: String? = null
+
+    @Volatile
+    var icReceiverClass2: String? = null
+
+    @Volatile
+    var icTargetClass2: ParsedClassFile? = null
+
+    @Volatile
+    var icTargetMethod2: ParsedMethod? = null
+
+    @Volatile
+    var icNativeOwner2: String? = null
 }
 
 data class ParsedClassFile(

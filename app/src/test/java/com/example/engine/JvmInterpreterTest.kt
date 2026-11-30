@@ -1,6 +1,11 @@
 package com.example.engine
 
 import com.example.engine.vm.JvmInterpreter
+import com.example.engine.vm.MidpNativeBridge
+import com.example.engine.vm.VmGraphics
+import com.example.engine.vm.VmMidpImage
+import com.example.engine.vm.VmThrowable
+import com.example.engine.vm.VmVideoControl
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -8,7 +13,11 @@ import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -199,6 +208,269 @@ class JvmInterpreterTest {
             assertEquals(300, player.state)
             player.close()
             assertEquals(0, player.state)
+
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mmapiVideoPlayerDetects3gpExposesVideoControlAndSystemProperties() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_video_test_${System.nanoTime()}").apply {
+            mkdirs()
+        }
+        val jarFile = File(tempDir, "VideoDummy_240x320.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+
+        try {
+            buildSyntheticMidletJar(jarFile)
+            val synth = RetroToneSynth().apply { enabled = false }
+            val vm = JvmInterpreter(
+                jarFile = jarFile,
+                screenWidth = 240,
+                screenHeight = 320,
+                synth = synth,
+                rmsRootDir = rmsDir
+            )
+            val bridge = MidpNativeBridge(vm, rmsDir)
+
+            // ISO-BMFF 3GPP header: size(4) + "ftyp" + "3gp4"
+            val videoBytes = byteArrayOf(
+                0x00, 0x00, 0x00, 0x14,
+                'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                '3'.code.toByte(), 'g'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(),
+                0x00, 0x00, 0x02, 0x00,
+                'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte()
+            )
+            val player = vm.mediaManager.createStreamPlayer(videoBytes, null)
+            assertEquals("video/3gpp", player.contentType)
+            assertTrue("3gp stream must be flagged as video player", player.isVideo)
+
+            val vcObj = bridge.invokeNative(
+                "javax/microedition/media/Player",
+                "getControl",
+                "(Ljava/lang/String;)Ljavax/microedition/media/Control;",
+                arrayOf(player, "VideoControl"),
+                false
+            ).second
+            assertTrue("getControl(\"VideoControl\") must return VmVideoControl", vcObj is VmVideoControl)
+            val vc = vcObj as VmVideoControl
+
+            bridge.invokeNative(
+                "javax/microedition/media/control/VideoControl",
+                "initDisplayMode",
+                "(ILjava/lang/Object;)Ljava/lang/Object;",
+                arrayOf(vc, 1, null),
+                false
+            )
+            bridge.invokeNative(
+                "javax/microedition/media/control/VideoControl",
+                "setDisplayLocation",
+                "(II)V",
+                arrayOf(vc, 12, 24),
+                false
+            )
+            bridge.invokeNative(
+                "javax/microedition/media/control/VideoControl",
+                "setDisplaySize",
+                "(II)V",
+                arrayOf(vc, 200, 150),
+                false
+            )
+            bridge.invokeNative(
+                "javax/microedition/media/control/VideoControl",
+                "setVisible",
+                "(Z)V",
+                arrayOf(vc, 1),
+                false
+            )
+
+            assertEquals(12, vc.displayX)
+            assertEquals(24, vc.displayY)
+            assertEquals(200, vc.effectiveDisplayWidth())
+            assertEquals(150, vc.effectiveDisplayHeight())
+            assertTrue(vc.visible)
+
+            bridge.invokeNative(
+                "javax/microedition/media/control/VideoControl",
+                "setDisplayFullScreen",
+                "(Z)V",
+                arrayOf(vc, 1),
+                false
+            )
+            assertEquals(240, vc.effectiveDisplayWidth())
+            assertEquals(320, vc.effectiveDisplayHeight())
+
+            // Verify MMAPI system properties & supported content types advertise video
+            val mediaVer = bridge.invokeNative(
+                "java/lang/System",
+                "getProperty",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                arrayOf("microedition.media.version"),
+                true
+            ).second
+            assertEquals("1.1", mediaVer)
+
+            val videoEncodings = bridge.invokeNative(
+                "java/lang/System",
+                "getProperty",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                arrayOf("video.encodings"),
+                true
+            ).second as? String
+            assertNotNull(videoEncodings)
+            assertTrue(videoEncodings!!.contains("video/3gpp"))
+
+            val types = bridge.invokeNative(
+                "javax/microedition/media/Manager",
+                "getSupportedContentTypes",
+                "(Ljava/lang/String;)[Ljava/lang/String;",
+                arrayOf(null),
+                true
+            ).second as Array<*>
+            assertTrue(types.contains("video/3gpp"))
+            assertTrue(types.contains("video/mp4"))
+
+            // Verify built-in hierarchy checks for VideoControl & MIDP Canvas
+            assertTrue(vm.isSubclassOf("javax/microedition/media/control/VideoControl", "javax/microedition/media/control/GUIControl"))
+            assertTrue(vm.isSubclassOf("javax/microedition/media/control/VideoControl", "javax/microedition/media/Control"))
+            assertTrue(vm.isSubclassOf("javax/microedition/lcdui/game/GameCanvas", "javax/microedition/lcdui/Displayable"))
+
+            player.close()
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun framebufferZeroAlphaFillRectAndFastBlitRegionBehaveAccurately() {
+        val fb = J2meFramebuffer.createOffscreen(8, 8)
+        fb.clear(0xFF112233.toInt())
+
+        // Zero-alpha fillRect (e.g. DirectGraphics.setARGBColor(0x00000000) during cutscene fades)
+        // must NOT overwrite existing pixels with opaque black.
+        fb.fillRect(0, 0, 8, 8, 0x00000000)
+        assertEquals(0xFF112233.toInt(), fb.pixels[0])
+        assertEquals(0xFF112233.toInt(), fb.pixels[4 * 8 + 4])
+
+        // Opaque 2x2 sprite blitted with srcOpaque = true (transform = 0)
+        val sprite = intArrayOf(
+            0xFFFF0000.toInt(), 0xFF00FF00.toInt(),
+            0xFF0000FF.toInt(), 0xFFFFFF00.toInt()
+        )
+        fb.blitRegion(
+            srcPixels = sprite, srcFullW = 2, srcFullH = 2,
+            srcX = 0, srcY = 0, regionW = 2, regionH = 2,
+            transform = 0, dstX = 1, dstY = 1,
+            srcOpaque = true
+        )
+        assertEquals(0xFFFF0000.toInt(), fb.pixels[1 * 8 + 1])
+        assertEquals(0xFF00FF00.toInt(), fb.pixels[1 * 8 + 2])
+        assertEquals(0xFF0000FF.toInt(), fb.pixels[2 * 8 + 1])
+        assertEquals(0xFFFFFF00.toInt(), fb.pixels[2 * 8 + 2])
+
+        // Horizontally mirrored (transform = 2) at (4, 1)
+        fb.blitRegion(
+            srcPixels = sprite, srcFullW = 2, srcFullH = 2,
+            srcX = 0, srcY = 0, regionW = 2, regionH = 2,
+            transform = 2, dstX = 4, dstY = 1,
+            srcOpaque = true
+        )
+        assertEquals(0xFF00FF00.toInt(), fb.pixels[1 * 8 + 4])
+        assertEquals(0xFFFF0000.toInt(), fb.pixels[1 * 8 + 5])
+        assertEquals(0xFFFFFF00.toInt(), fb.pixels[2 * 8 + 4])
+        assertEquals(0xFF0000FF.toInt(), fb.pixels[2 * 8 + 5])
+    }
+
+    @Test
+    fun nokiaTransformsImageGetGraphicsResetAndCldcBridgeMethodsWork() {
+        // Nokia DirectGraphics combined manipulation bitmasks
+        assertEquals(0, MidpNativeBridge.nokiaManipulationToTransform(0))
+        assertEquals(2, MidpNativeBridge.nokiaManipulationToTransform(0x2000)) // FLIP_HORIZONTAL -> TRANS_MIRROR
+        assertEquals(1, MidpNativeBridge.nokiaManipulationToTransform(0x4000)) // FLIP_VERTICAL -> TRANS_MIRROR_ROT180
+        assertEquals(3, MidpNativeBridge.nokiaManipulationToTransform(0x2000 or 0x4000)) // both -> TRANS_ROT180
+        assertEquals(6, MidpNativeBridge.nokiaManipulationToTransform(90)) // ROTATE_90 CCW -> TRANS_ROT270
+        assertEquals(4, MidpNativeBridge.nokiaManipulationToTransform(0x2000 or 90)) // FLIP_H | 90 -> TRANS_MIRROR_ROT270
+        assertEquals(7, MidpNativeBridge.nokiaManipulationToTransform(0x4000 or 90)) // FLIP_V | 90 -> TRANS_MIRROR_ROT90
+        assertEquals(7, MidpNativeBridge.nokiaManipulationToTransform(0x2000 or 270)) // FLIP_H | 270 -> TRANS_MIRROR_ROT90
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_cldc_test_${System.nanoTime()}").apply {
+            mkdirs()
+        }
+        val jarFile = File(tempDir, "CldcDummy_240x320.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+        try {
+            buildSyntheticMidletJar(jarFile)
+            val synth = RetroToneSynth().apply { enabled = false }
+            val vm = JvmInterpreter(jarFile, 240, 320, synth, rmsDir)
+            val bridge = MidpNativeBridge(vm, rmsDir)
+
+            // Image.getGraphics() resets clip and translate on a reused mutable image
+            val img = VmMidpImage.createMutable(32, 32)
+            val g1 = bridge.invokeNative(
+                "javax/microedition/lcdui/Image",
+                "getGraphics",
+                "()Ljavax/microedition/lcdui/Graphics;",
+                arrayOf(img),
+                false
+            ).second as VmGraphics
+            g1.fb.translate(10, 12)
+            g1.fb.setClip(2, 2, 5, 5)
+            val g2 = bridge.invokeNative(
+                "javax/microedition/lcdui/Image",
+                "getGraphics",
+                "()Ljavax/microedition/lcdui/Graphics;",
+                arrayOf(img),
+                false
+            ).second as VmGraphics
+            assertEquals(0, g2.fb.translateX)
+            assertEquals(0, g2.fb.translateY)
+            assertEquals(32, g2.fb.clipW)
+            assertEquals(32, g2.fb.clipH)
+
+            // Integer.parseInt handles '+42' and throws VmThrowable(NumberFormatException) on invalid input
+            assertEquals(
+                42,
+                bridge.invokeNative("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", arrayOf("+42"), true).second
+            )
+            try {
+                bridge.invokeNative("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", arrayOf("not_a_number"), true)
+                fail("Expected NumberFormatException VmThrowable")
+            } catch (ex: VmThrowable) {
+                assertEquals("java/lang/NumberFormatException", ex.vmObj.className)
+            }
+
+            // String.startsWith(prefix, offset), regionMatches, and intern
+            assertEquals(
+                1,
+                bridge.invokeNative("java/lang/String", "startsWith", "(Ljava/lang/String;I)Z", arrayOf("assassin", "sass", 2), false).second
+            )
+            assertEquals(
+                1,
+                bridge.invokeNative(
+                    "java/lang/String",
+                    "regionMatches",
+                    "(ZILjava/lang/String;II)Z",
+                    arrayOf("HelloWorld", 1, 5, "world", 0, 5),
+                    false
+                ).second
+            )
+            val internedA = bridge.invokeNative("java/lang/String", "intern", "()Ljava/lang/String;", arrayOf(String("ac3".toCharArray())), false).second
+            val internedB = bridge.invokeNative("java/lang/String", "intern", "()Ljava/lang/String;", arrayOf(String("ac3".toCharArray())), false).second
+            assertSame(internedA, internedB)
+
+            // Ensure non-mutable RGB image without alpha is marked opaque
+            val opaqueImg = bridge.invokeNative(
+                "javax/microedition/lcdui/Image",
+                "createRGBImage",
+                "([IIIZ)Ljavax/microedition/lcdui/Image;",
+                arrayOf(intArrayOf(0x112233, 0x445566), 2, 1, 0),
+                true
+            ).second as VmMidpImage
+            assertTrue(opaqueImg.isFullyOpaque)
+            assertFalse(img.isFullyOpaque)
 
             vm.stopAll()
         } finally {

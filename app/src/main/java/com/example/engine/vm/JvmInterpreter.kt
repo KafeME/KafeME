@@ -175,6 +175,7 @@ private class ThreadEvalSlab {
     var ref = arrayOfNulls<Any>(4096)
     var tag = ByteArray(4096)
     var top: Int = 0
+    var highWaterRef: Int = 0
 
     // Unboxed return registers populated by executeMethodSlab
     var retPrim: Long = 0L
@@ -259,6 +260,9 @@ class JvmInterpreter(
     private val paintLock = Any()
     // bufferLock is held ONLY during fast IntArray copies into/out of frontBuffer.
     private val bufferLock = Any()
+    private val screenGraphics = VmGraphics(backBuffer)
+    private val gameCanvasGraphics = VmGraphics(gameCanvasBuffer)
+    private val paintArgs = arrayOfNulls<Any>(2)
 
     internal val mediaManager = J2meMediaPlayerManager(this, synth, rmsRootDir).apply {
         if (probeMode) setGlobalAudioEnabled(false)
@@ -267,6 +271,7 @@ class JvmInterpreter(
 
     private val currentVmThread = ThreadLocal<VmObject>()
     private val evalSlabLocal = ThreadLocal.withInitial { ThreadEvalSlab() }
+    private val initializingOnThread = ThreadLocal.withInitial { HashSet<String>() }
     private val mainThreadFallback = VmObject("java/lang/Thread")
 
     // Cached built-in static field cells
@@ -566,6 +571,57 @@ class JvmInterpreter(
         }
     }
 
+    internal fun blitVideoFrame(
+        pixels: IntArray,
+        srcW: Int,
+        srcH: Int,
+        dstX: Int,
+        dstY: Int,
+        dstW: Int,
+        dstH: Int
+    ) {
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 || pixels.isEmpty()) return
+        synchronized(bufferLock) {
+            val dstPx = frontBuffer.pixels
+            val fw = frontBuffer.width
+            val fh = frontBuffer.height
+            val x0 = dstX.coerceIn(0, fw)
+            val y0 = dstY.coerceIn(0, fh)
+            val x1 = (dstX + dstW).coerceIn(x0, fw)
+            val y1 = (dstY + dstH).coerceIn(y0, fh)
+            if (x0 >= x1 || y0 >= y1) return
+            val opaqueMask = 0xFF shl 24
+            if (srcW == dstW && srcH == dstH) {
+                val copyW = x1 - x0
+                val srcOffX = x0 - dstX
+                for (y in y0 until y1) {
+                    val sy = y - dstY
+                    if (sy !in 0 until srcH) continue
+                    val sIdx = sy * srcW + srcOffX
+                    val dIdx = y * fw + x0
+                    if (sIdx >= 0 && sIdx + copyW <= pixels.size) {
+                        System.arraycopy(pixels, sIdx, dstPx, dIdx, copyW)
+                    }
+                }
+            } else {
+                for (y in y0 until y1) {
+                    val sy = ((y - dstY) * srcH) / dstH
+                    if (sy !in 0 until srcH) continue
+                    val srcRow = sy * srcW
+                    val dstRow = y * fw
+                    for (x in x0 until x1) {
+                        val sx = ((x - dstX) * srcW) / dstW
+                        if (sx in 0 until srcW) {
+                            dstPx[dstRow + x] = pixels[srcRow + sx] or opaqueMask
+                        }
+                    }
+                }
+            }
+            hasPaintedOnce.set(true)
+            frameGeneration.incrementAndGet()
+        }
+    }
+
     /**
      * Services pending serial runnables and repaints. Used by the dedicated MIDP Event Thread
      * in [JarMidletRuntime] and by headless [JarResolutionValidator] probes.
@@ -679,19 +735,25 @@ class JvmInterpreter(
                     backBuffer.setClip(rx, ry, rw, rh)
                 }
 
-                val g = VmGraphics(backBuffer)
+                screenGraphics.font = VmFont.DEFAULT
+                screenGraphics.strokeStyle = 0
+                paintArgs[0] = disp
+                paintArgs[1] = screenGraphics
                 var paintSucceeded = false
                 try {
                     executeMethod(
                         cls = paintTarget.first,
                         method = paintTarget.second,
-                        args = arrayOf(disp, g),
+                        args = paintArgs,
                         depth = 0,
                         unlimitedSteps = !probeMode
                     )
                     paintSucceeded = true
                 } catch (_: Throwable) {
                     // Never publish a half-drawn or cleared-black frame if paint() aborted mid-frame!
+                } finally {
+                    paintArgs[0] = null
+                    paintArgs[1] = null
                 }
 
                 if (paintSucceeded) {
@@ -728,10 +790,12 @@ class JvmInterpreter(
 
     fun getGameCanvasGraphics(): VmGraphics {
         gameCanvasBuffer.resetState()
+        gameCanvasGraphics.font = VmFont.DEFAULT
+        gameCanvasGraphics.strokeStyle = 0
         if (probeMode) {
             gameCanvasBuffer.clearRaw(PROBE_SENTINEL_ARGB)
         }
-        return VmGraphics(gameCanvasBuffer)
+        return gameCanvasGraphics
     }
 
     fun copyGameCanvasTo(dst: J2meFramebuffer) {
@@ -1040,12 +1104,13 @@ class JvmInterpreter(
     fun hasClass(internalName: String): Boolean = classes.containsKey(internalName)
 
     fun loadResourceBytes(path: String, contextClass: String? = null): ByteArray? {
-        val raw = path.trim().replace('\\', '/')
-        val normalized = raw.replace(Regex("/+"), "/")
-        if (!normalized.startsWith("/") && contextClass != null) {
+        resources[path]?.let { return it }
+        val raw = path.replace('\\', '/')
+        val normalized = normalizeResourcePath(raw)
+        if (!raw.startsWith("/") && contextClass != null) {
             val pkg = contextClass.substringBeforeLast('/', "")
             if (pkg.isNotEmpty()) {
-                val rel = "$pkg/$normalized"
+                val rel = normalizeResourcePath("$pkg/$raw")
                 resources[rel]?.let { return it }
                 resources["/$rel"]?.let { return it }
             }
@@ -1054,8 +1119,25 @@ class JvmInterpreter(
         resources[normalized]?.let { return it }
         resources[noSlash]?.let { return it }
         resources["/$noSlash"]?.let { return it }
+        val trimmed = normalizeResourcePath(raw.trim()).removePrefix("/")
+        if (trimmed != noSlash) {
+            resources[trimmed]?.let { return it }
+            resources["/$trimmed"]?.let { return it }
+        }
         val lower = noSlash.lowercase()
         return resources.entries.firstOrNull { it.key.removePrefix("/").lowercase() == lower }?.value
+    }
+
+    private fun normalizeResourcePath(raw: String): String {
+        val parts = ArrayList<String>(8)
+        for (seg in raw.split('/')) {
+            when (seg) {
+                "", "." -> continue
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+                else -> parts.add(seg)
+            }
+        }
+        return parts.joinToString("/")
     }
 
     fun getManifestProperty(key: String): String? =
@@ -1200,22 +1282,30 @@ class JvmInterpreter(
     private fun ensureClassInitialized(className: String) {
         if (initializedClasses.contains(className)) return
         val cls = classes[className] ?: return
+        val inProgress = initializingOnThread.get()!!
+        if (className in inProgress) return
         synchronized(cls) {
-            if (!initializedClasses.add(className)) return
-            cls.superClassName?.let { ensureClassInitialized(it) }
-            // Populate ConstantValue static final fields directly into StaticFieldCell before <clinit>
-            for (field in cls.fields) {
-                if (field.isStatic && field.constantValue != null) {
-                    val key = "$className.${field.name}:${field.descriptor}"
-                    val cell = staticCells.computeIfAbsent(key) { StaticFieldCell(field.kind) }
-                    writeBoxedToStaticCell(cell, field.constantValue)
+            if (initializedClasses.contains(className)) return
+            inProgress.add(className)
+            try {
+                cls.superClassName?.let { ensureClassInitialized(it) }
+                // Populate ConstantValue static final fields directly into StaticFieldCell before <clinit>
+                for (field in cls.fields) {
+                    if (field.isStatic && field.constantValue != null) {
+                        val key = "$className.${field.name}:${field.descriptor}"
+                        val cell = staticCells.computeIfAbsent(key) { StaticFieldCell(field.kind) }
+                        writeBoxedToStaticCell(cell, field.constantValue)
+                    }
                 }
-            }
-            cls.findMethod("<clinit>", "()V")?.let { clinit ->
-                try {
-                    executeMethod(cls, clinit, emptyArray(), depth = 0, unlimitedSteps = !probeMode)
-                } catch (_: Throwable) {
+                cls.findMethod("<clinit>", "()V")?.let { clinit ->
+                    try {
+                        executeMethod(cls, clinit, emptyArray(), depth = 0, unlimitedSteps = !probeMode)
+                    } catch (_: Throwable) {
+                    }
                 }
+                initializedClasses.add(className)
+            } finally {
+                inProgress.remove(className)
             }
         }
     }
@@ -1256,23 +1346,62 @@ class JvmInterpreter(
         return fallback
     }
 
-    private fun isSubclassOf(className: String?, targetName: String): Boolean {
+    internal fun isSubclassOf(className: String?, targetName: String): Boolean {
         if (className == null) return false
         if (className == targetName || targetName == "java/lang/Object") return true
-        if (className == "javax/microedition/media/Player" && targetName == "javax/microedition/media/Controllable") return true
-        if ((className == "javax/microedition/media/control/VolumeControl" ||
-                className == "javax/microedition/media/control/ToneControl") &&
-            targetName == "javax/microedition/media/Control"
-        ) return true
-        var cur = className
+        val queue = ArrayDeque<String>(4)
+        queue.addLast(className)
         var guard = 0
-        while (cur != null && guard++ < 24) {
+        while (queue.isNotEmpty() && guard++ < 32) {
+            val cur = queue.removeFirst()
             if (cur == targetName) return true
-            val cls = classes[cur] ?: break
-            if (targetName in cls.interfaces) return true
-            cur = cls.superClassName
+            val cls = classes[cur]
+            if (cls != null) {
+                if (targetName in cls.interfaces) return true
+                for (iface in cls.interfaces) queue.addLast(iface)
+                cls.superClassName?.let { queue.addLast(it) }
+            } else {
+                for (parent in builtInParents(cur)) {
+                    if (parent == targetName) return true
+                    queue.addLast(parent)
+                }
+            }
         }
         return false
+    }
+
+    private fun builtInParents(clsName: String): List<String> = when (clsName) {
+        "javax/microedition/lcdui/Canvas",
+        "javax/microedition/lcdui/Screen" -> listOf("javax/microedition/lcdui/Displayable")
+        "javax/microedition/lcdui/game/GameCanvas",
+        "com/nokia/mid/ui/FullCanvas",
+        "com/siemens/mp/color_game/GameCanvas" -> listOf("javax/microedition/lcdui/Canvas")
+        "javax/microedition/lcdui/List",
+        "javax/microedition/lcdui/Form",
+        "javax/microedition/lcdui/Alert",
+        "javax/microedition/lcdui/TextBox" -> listOf("javax/microedition/lcdui/Screen")
+        "javax/microedition/lcdui/StringItem",
+        "javax/microedition/lcdui/ImageItem",
+        "javax/microedition/lcdui/Gauge",
+        "javax/microedition/lcdui/TextField",
+        "javax/microedition/lcdui/ChoiceGroup" -> listOf("javax/microedition/lcdui/Item")
+        "javax/microedition/lcdui/game/Sprite",
+        "javax/microedition/lcdui/game/TiledLayer" -> listOf("javax/microedition/lcdui/game/Layer")
+        "javax/microedition/media/Player" -> listOf("javax/microedition/media/Controllable")
+        "javax/microedition/media/control/VideoControl" -> listOf("javax/microedition/media/control/GUIControl", "javax/microedition/media/Control")
+        "javax/microedition/media/control/GUIControl",
+        "javax/microedition/media/control/VolumeControl",
+        "javax/microedition/media/control/ToneControl" -> listOf("javax/microedition/media/Control")
+        "java/io/ByteArrayInputStream",
+        "java/io/DataInputStream",
+        "java/io/FilterInputStream" -> listOf("java/io/InputStream")
+        "java/io/ByteArrayOutputStream",
+        "java/io/DataOutputStream",
+        "java/io/PrintStream" -> listOf("java/io/OutputStream")
+        "java/io/InputStreamReader" -> listOf("java/io/Reader")
+        "java/util/Stack" -> listOf("java/util/Vector")
+        "java/lang/Thread" -> listOf("java/lang/Runnable")
+        else -> emptyList()
     }
 
     private fun isExceptionMatch(thrownClass: String, catchType: String?): Boolean {
@@ -1386,7 +1515,7 @@ class JvmInterpreter(
         val slab = evalSlabLocal.get()!!
         val frameBase = slab.top
         val localsLen = maxOf(method.localSlotsNeeded, args.size * 2 + 4)
-        val stackLen = maxOf(24, method.maxStack + 16)
+        val stackLen = maxOf(6, method.maxStack + 4)
         slab.ensureCapacity(frameBase + localsLen + stackLen)
 
         val prim = slab.prim
@@ -1471,6 +1600,7 @@ class JvmInterpreter(
         val frameEnd = stackBase + stackLen
         val prevTop = slab.top
         slab.top = frameEnd
+        if (frameEnd > slab.highWaterRef) slab.highWaterRef = frameEnd
 
         var prim = slab.prim
         var ref = slab.ref
@@ -1494,14 +1624,15 @@ class JvmInterpreter(
 
         try {
             while (pc in 0 until codeLen && steps < maxSteps) {
-                steps++
-                if ((steps and 0xFFFFL) == 0L) {
-                    if (!running.get() || Thread.currentThread().isInterrupted) break
-                }
-
-                val op = code[pc].toInt() and 0xFF
                 try {
-                    when (op) {
+                    while (pc in 0 until codeLen && steps < maxSteps) {
+                        steps++
+                        if ((steps and 0xFFFFL) == 0L) {
+                            if (!running.get() || Thread.currentThread().isInterrupted) break
+                        }
+
+                        val op = code[pc].toInt() and 0xFF
+                        when (op) {
                         0x00 -> pc++ // nop
                         0x01 -> { ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++; pc++ } // aconst_null
                         0x02 -> { prim[sp] = -1L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
@@ -2027,6 +2158,10 @@ class JvmInterpreter(
                             prim[sp] = (pc + 3).toLong(); ref[sp] = null; tag[sp] = VmTypeKind.INT; sp++
                             pc += readS2(code, pc + 1)
                         }
+                        0xC9 -> { // jsr_w
+                            prim[sp] = (pc + 5).toLong(); ref[sp] = null; tag[sp] = VmTypeKind.INT; sp++
+                            pc += readS4(code, pc + 1)
+                        }
                         0xA9 -> { pc = prim[frameBase + (code[pc + 1].toInt() and 0xFF)].toInt() } // ret
 
                         // tableswitch
@@ -2136,9 +2271,19 @@ class JvmInterpreter(
                             if (m != null) {
                                 val cell = m.cachedStaticCell
                                 if (m.ownerInitialized && cell != null) {
-                                    if (cell.kind == VmTypeKind.REF) cell.refVal = ref[valIdx] else cell.primVal = prim[valIdx]
+                                    if (cell.kind == VmTypeKind.REF) {
+                                        cell.refVal = ref[valIdx]
+                                    } else {
+                                        val raw = prim[valIdx]
+                                        cell.primVal = if (m.fieldStorage != VmFieldStorage.OTHER) {
+                                            truncateFieldValue(raw, m.fieldStorage)
+                                        } else raw
+                                    }
                                 } else {
-                                    val savedP = prim[valIdx]
+                                    val rawP = prim[valIdx]
+                                    val savedP = if (m.fieldStorage != VmFieldStorage.OTHER) {
+                                        truncateFieldValue(rawP, m.fieldStorage)
+                                    } else rawP
                                     val savedR = ref[valIdx]
                                     if (!m.ownerInitialized) {
                                         ensureClassInitialized(m.owner)
@@ -2197,7 +2342,12 @@ class JvmInterpreter(
                                 val slot = m.cachedFieldSlot ?: resolveInstanceFieldSlot(m)
                                 if (slot != null) {
                                     if (slot.isPrimitive) {
-                                        if (slot.index < target.primFields.size) target.primFields[slot.index] = prim[valIdx]
+                                        if (slot.index < target.primFields.size) {
+                                            val raw = prim[valIdx]
+                                            target.primFields[slot.index] = if (m.fieldStorage != VmFieldStorage.OTHER) {
+                                                truncateFieldValue(raw, m.fieldStorage)
+                                            } else raw
+                                        }
                                     } else {
                                         if (slot.index < target.refFields.size) target.refFields[slot.index] = ref[valIdx]
                                     }
@@ -2205,11 +2355,14 @@ class JvmInterpreter(
                                     val key = m.cachedFieldKeyResolved ?: resolveFieldKey(m.owner, m.name, m.descriptor).also {
                                         m.cachedFieldKeyResolved = it
                                     }
+                                    val pVal = if (m.fieldStorage != VmFieldStorage.OTHER) {
+                                        truncateFieldValue(prim[valIdx], m.fieldStorage)
+                                    } else prim[valIdx]
                                     val boxed: Any? = when (m.fieldKind) {
-                                        VmTypeKind.INT -> prim[valIdx].toInt()
-                                        VmTypeKind.FLOAT -> java.lang.Float.intBitsToFloat(prim[valIdx].toInt())
-                                        VmTypeKind.LONG -> prim[valIdx]
-                                        VmTypeKind.DOUBLE -> java.lang.Double.longBitsToDouble(prim[valIdx])
+                                        VmTypeKind.INT -> pVal.toInt()
+                                        VmTypeKind.FLOAT -> java.lang.Float.intBitsToFloat(pVal.toInt())
+                                        VmTypeKind.LONG -> pVal
+                                        VmTypeKind.DOUBLE -> java.lang.Double.longBitsToDouble(pVal)
                                         else -> ref[valIdx]
                                     }
                                     target.setField(key, boxed)
@@ -2220,7 +2373,7 @@ class JvmInterpreter(
                             pc += 3
                         }
 
-                        // Method invocations (zero-boxing bytecode->bytecode + monomorphic inline cache!)
+                        // Method invocations (zero-boxing bytecode->bytecode + fast native + 2-entry polymorphic IC!)
                         0xB6, 0xB7, 0xB8, 0xB9 -> {
                             val m = resolvedMembers[readU2(code, pc + 1)]
                             val nextPc = pc + if (op == 0xB9) 5 else 3
@@ -2263,19 +2416,26 @@ class JvmInterpreter(
                                             sp++
                                         }
                                     } else {
-                                        val nativeOwner = m.cachedDirectNativeOwner ?: m.owner
-                                        val res = invokeNativeFromSlab(
-                                            owner = nativeOwner,
-                                            declaredOwner = m.owner,
-                                            m = m,
-                                            slab = slab,
-                                            argsStart = argsStart,
-                                            isStatic = isStatic
-                                        )
-                                        prim = slab.prim; ref = slab.ref; tag = slab.tag
-                                        if (!m.isVoidReturn) {
-                                            pushBoxedResult(prim, ref, tag, sp, m.returnKind, res)
-                                            sp++
+                                        val fastId = m.fastNativeId
+                                        if (!probeMode && fastId != FastNativeId.NONE &&
+                                            tryInvokeFastNative(fastId, prim, ref, tag, argsStart, sp)
+                                        ) {
+                                            if (!m.isVoidReturn) sp++
+                                        } else {
+                                            val nativeOwner = m.cachedDirectNativeOwner ?: m.owner
+                                            val res = invokeNativeFromSlab(
+                                                owner = nativeOwner,
+                                                declaredOwner = m.owner,
+                                                m = m,
+                                                slab = slab,
+                                                argsStart = argsStart,
+                                                isStatic = isStatic
+                                            )
+                                            prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                            if (!m.isVoidReturn) {
+                                                pushBoxedResult(prim, ref, tag, sp, m.returnKind, res)
+                                                sp++
+                                            }
                                         }
                                     }
                                 } else {
@@ -2287,58 +2447,104 @@ class JvmInterpreter(
                                             prim[sp] = 0L; ref[sp] = null; tag[sp] = m.returnKind; sp++
                                         }
                                     } else if (recv is VmObject) {
-                                        val recvClsName = recv.className
-                                        var targetCls: ParsedClassFile? = null
-                                        var targetMethod: ParsedMethod? = null
-                                        var nativeOwner: String? = null
-
-                                        if (m.icReceiverClass == recvClsName) {
-                                            targetCls = m.icTargetClass
-                                            targetMethod = m.icTargetMethod
-                                            nativeOwner = m.icNativeOwner
+                                        val fastId = m.fastNativeId
+                                        if (!probeMode && fastId != FastNativeId.NONE &&
+                                            (recv is VmGraphics || recv is VmMidpImage || recv.className == "java/util/Random") &&
+                                            tryInvokeFastNative(fastId, prim, ref, tag, argsStart, sp)
+                                        ) {
+                                            if (!m.isVoidReturn) sp++
                                         } else {
-                                            val resolved = resolveMethod(recvClsName, m.name, m.descriptor)
-                                            if (resolved != null) {
-                                                targetCls = resolved.first
-                                                targetMethod = resolved.second
-                                                if (m.icReceiverClass == null) {
-                                                    m.icTargetClass = targetCls
-                                                    m.icTargetMethod = targetMethod
-                                                    m.icNativeOwner = null
-                                                    m.icReceiverClass = recvClsName
+                                            val recvClsName = recv.className
+                                            var targetCls: ParsedClassFile? = null
+                                            var targetMethod: ParsedMethod? = null
+                                            var nativeOwner: String? = null
+
+                                            if (m.icReceiverClass == recvClsName) {
+                                                targetCls = m.icTargetClass
+                                                targetMethod = m.icTargetMethod
+                                                nativeOwner = m.icNativeOwner
+                                            } else if (m.icReceiverClass2 == recvClsName) {
+                                                targetCls = m.icTargetClass2
+                                                targetMethod = m.icTargetMethod2
+                                                nativeOwner = m.icNativeOwner2
+                                            } else {
+                                                val resolved = resolveMethod(recvClsName, m.name, m.descriptor)
+                                                if (resolved != null) {
+                                                    targetCls = resolved.first
+                                                    targetMethod = resolved.second
+                                                    if (m.icReceiverClass == null) {
+                                                        m.icTargetClass = targetCls
+                                                        m.icTargetMethod = targetMethod
+                                                        m.icNativeOwner = null
+                                                        m.icReceiverClass = recvClsName
+                                                    } else if (m.icReceiverClass2 == null) {
+                                                        m.icTargetClass2 = targetCls
+                                                        m.icTargetMethod2 = targetMethod
+                                                        m.icNativeOwner2 = null
+                                                        m.icReceiverClass2 = recvClsName
+                                                    }
+                                                } else {
+                                                    nativeOwner = if (classes.containsKey(recvClsName)) null else recvClsName
+                                                    if (nativeOwner != null) {
+                                                        if (m.icReceiverClass == null) {
+                                                            m.icTargetClass = null
+                                                            m.icTargetMethod = null
+                                                            m.icNativeOwner = nativeOwner
+                                                            m.icReceiverClass = recvClsName
+                                                        } else if (m.icReceiverClass2 == null) {
+                                                            m.icTargetClass2 = null
+                                                            m.icTargetMethod2 = null
+                                                            m.icNativeOwner2 = nativeOwner
+                                                            m.icReceiverClass2 = recvClsName
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (targetMethod != null && targetCls != null) {
+                                                invokeBytecodeFromSlab(
+                                                    targetCls = targetCls,
+                                                    targetMethod = targetMethod,
+                                                    slab = slab,
+                                                    argsStart = argsStart,
+                                                    calleeBase = frameEnd,
+                                                    isStatic = false,
+                                                    depth = depth + 1,
+                                                    unlimitedSteps = unlimitedSteps
+                                                )
+                                                prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                                if (!m.isVoidReturn) {
+                                                    prim[sp] = slab.retPrim
+                                                    ref[sp] = slab.retRef
+                                                    tag[sp] = m.returnKind
+                                                    sp++
                                                 }
                                             } else {
-                                                nativeOwner = if (classes.containsKey(recvClsName)) null else recvClsName
-                                                if (m.icReceiverClass == null && nativeOwner != null) {
-                                                    m.icTargetClass = null
-                                                    m.icTargetMethod = null
-                                                    m.icNativeOwner = nativeOwner
-                                                    m.icReceiverClass = recvClsName
+                                                val res = invokeNativeFromSlab(
+                                                    owner = nativeOwner ?: recvClsName,
+                                                    declaredOwner = m.owner,
+                                                    m = m,
+                                                    slab = slab,
+                                                    argsStart = argsStart,
+                                                    isStatic = false
+                                                )
+                                                prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                                if (!m.isVoidReturn) {
+                                                    pushBoxedResult(prim, ref, tag, sp, m.returnKind, res)
+                                                    sp++
                                                 }
                                             }
                                         }
-
-                                        if (targetMethod != null && targetCls != null) {
-                                            invokeBytecodeFromSlab(
-                                                targetCls = targetCls,
-                                                targetMethod = targetMethod,
-                                                slab = slab,
-                                                argsStart = argsStart,
-                                                calleeBase = frameEnd,
-                                                isStatic = false,
-                                                depth = depth + 1,
-                                                unlimitedSteps = unlimitedSteps
-                                            )
-                                            prim = slab.prim; ref = slab.ref; tag = slab.tag
-                                            if (!m.isVoidReturn) {
-                                                prim[sp] = slab.retPrim
-                                                ref[sp] = slab.retRef
-                                                tag[sp] = m.returnKind
-                                                sp++
-                                            }
+                                    } else {
+                                        // Host/native receiver (String, arrays, StringBuilder, etc.)
+                                        val fastId = m.fastNativeId
+                                        if (!probeMode && fastId != FastNativeId.NONE &&
+                                            tryInvokeFastNative(fastId, prim, ref, tag, argsStart, sp)
+                                        ) {
+                                            if (!m.isVoidReturn) sp++
                                         } else {
                                             val res = invokeNativeFromSlab(
-                                                owner = nativeOwner ?: recvClsName,
+                                                owner = m.owner,
                                                 declaredOwner = m.owner,
                                                 m = m,
                                                 slab = slab,
@@ -2350,21 +2556,6 @@ class JvmInterpreter(
                                                 pushBoxedResult(prim, ref, tag, sp, m.returnKind, res)
                                                 sp++
                                             }
-                                        }
-                                    } else {
-                                        // Host/native receiver (String, arrays, StringBuilder, etc.)
-                                        val res = invokeNativeFromSlab(
-                                            owner = m.owner,
-                                            declaredOwner = m.owner,
-                                            m = m,
-                                            slab = slab,
-                                            argsStart = argsStart,
-                                            isStatic = false
-                                        )
-                                        prim = slab.prim; ref = slab.ref; tag = slab.tag
-                                        if (!m.isVoidReturn) {
-                                            pushBoxedResult(prim, ref, tag, sp, m.returnKind, res)
-                                            sp++
                                         }
                                     }
                                 }
@@ -2508,12 +2699,16 @@ class JvmInterpreter(
                         0xC6 -> { pc += if (ref[--sp] == null) readS2(code, pc + 1) else 3 }
                         0xC7 -> { pc += if (ref[--sp] != null) readS2(code, pc + 1) else 3 }
                         else -> pc++
+                        }
                     }
+                    break
                 } catch (ex: VmThrowable) {
                     prim = slab.prim; ref = slab.ref; tag = slab.tag
-                    val handler = method.exceptionHandlers.firstOrNull { h ->
-                        pc >= h.startPc && pc < h.endPc && isExceptionMatch(ex.vmObj.className, h.catchType)
-                    }
+                    val handler = if (hasExHandlers) {
+                        method.exceptionHandlers.firstOrNull { h ->
+                            pc >= h.startPc && pc < h.endPc && isExceptionMatch(ex.vmObj.className, h.catchType)
+                        }
+                    } else null
                     if (handler != null) {
                         sp = stackBase
                         ref[sp] = ex.vmObj
@@ -2529,8 +2724,296 @@ class JvmInterpreter(
             slab.retRef = null
             slab.retTag = method.returnKind
         } finally {
-            Arrays.fill(slab.ref, frameBase, minOf(frameEnd, slab.ref.size), null)
             slab.top = prevTop
+            if (depth == 0) {
+                val clearEnd = minOf(maxOf(frameEnd, slab.highWaterRef), slab.ref.size)
+                if (clearEnd > frameBase) {
+                    Arrays.fill(slab.ref, frameBase, clearEnd, null)
+                }
+                slab.highWaterRef = frameBase
+            } else if (depth == 1 && slab.highWaterRef > frameBase + 64) {
+                val clearEnd = minOf(slab.highWaterRef, slab.ref.size)
+                if (clearEnd > frameBase) {
+                    Arrays.fill(slab.ref, frameBase, clearEnd, null)
+                }
+                slab.highWaterRef = frameBase
+            }
+        }
+    }
+
+    private fun truncateFieldValue(raw: Long, storage: Byte): Long = when (storage) {
+        VmFieldStorage.BYTE -> raw.toInt().toByte().toInt().toLong()
+        VmFieldStorage.SHORT -> raw.toInt().toShort().toInt().toLong()
+        VmFieldStorage.CHAR -> (raw.toInt() and 0xFFFF).toLong()
+        VmFieldStorage.BOOLEAN -> (raw.toInt() and 1).toLong()
+        else -> raw
+    }
+
+    /**
+     * Zero-boxing, zero-allocation fast path for the hottest MIDP Graphics, Image, Math, System,
+     * String, and Random calls executed thousands of times per frame.
+     */
+    private fun tryInvokeFastNative(
+        fastId: Int,
+        prim: LongArray,
+        ref: Array<Any?>,
+        tag: ByteArray,
+        argsStart: Int,
+        sp: Int
+    ): Boolean {
+        when (fastId) {
+            FastNativeId.G_SET_COLOR_1 -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.setColor(prim[argsStart + 1].toInt())
+                return true
+            }
+            FastNativeId.G_SET_COLOR_3 -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.setColor(prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(), prim[argsStart + 3].toInt())
+                return true
+            }
+            FastNativeId.G_SET_ARGB_COLOR -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.setARGBColor(prim[argsStart + 1].toInt())
+                return true
+            }
+            FastNativeId.G_SET_CLIP -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.setClip(
+                    prim[argsStart + 1].toInt(),
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_CLIP_RECT -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.clipRect(
+                    prim[argsStart + 1].toInt(),
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_TRANSLATE -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.translate(prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt())
+                return true
+            }
+            FastNativeId.G_FILL_RECT -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.fillRect(
+                    prim[argsStart + 1].toInt(),
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_DRAW_RECT -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.drawRect(
+                    prim[argsStart + 1].toInt(),
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_DRAW_LINE -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.drawLine(
+                    prim[argsStart + 1].toInt(),
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_DRAW_IMAGE -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                val img = ref[argsStart + 1] as? VmMidpImage
+                if (img != null) {
+                    val x = prim[argsStart + 2].toInt()
+                    val y = prim[argsStart + 3].toInt()
+                    val anchor = prim[argsStart + 4].toInt()
+                    val dx = J2meFramebuffer.resolveAnchorX(x, img.width, anchor)
+                    val dy = J2meFramebuffer.resolveAnchorY(y, img.height, anchor)
+                    g.fb.blitRegion(
+                        img.currentPixels(), img.width, img.height,
+                        0, 0, img.width, img.height,
+                        0, dx, dy, img.isFullyOpaque
+                    )
+                }
+                return true
+            }
+            FastNativeId.DG_DRAW_IMAGE -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                val img = ref[argsStart + 1] as? VmMidpImage
+                if (img != null) {
+                    val x = prim[argsStart + 2].toInt()
+                    val y = prim[argsStart + 3].toInt()
+                    val anchor = prim[argsStart + 4].toInt()
+                    val transform = MidpNativeBridge.nokiaManipulationToTransform(prim[argsStart + 5].toInt())
+                    val swapped = (transform and 4) != 0
+                    val dw = if (swapped) img.height else img.width
+                    val dh = if (swapped) img.width else img.height
+                    val dx = J2meFramebuffer.resolveAnchorX(x, dw, anchor)
+                    val dy = J2meFramebuffer.resolveAnchorY(y, dh, anchor)
+                    g.fb.blitRegion(
+                        img.currentPixels(), img.width, img.height,
+                        0, 0, img.width, img.height,
+                        transform, dx, dy, img.isFullyOpaque
+                    )
+                }
+                return true
+            }
+            FastNativeId.G_DRAW_REGION -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                val img = ref[argsStart + 1] as? VmMidpImage
+                if (img != null) {
+                    val sx = prim[argsStart + 2].toInt()
+                    val sy = prim[argsStart + 3].toInt()
+                    val w = prim[argsStart + 4].toInt()
+                    val h = prim[argsStart + 5].toInt()
+                    val transform = prim[argsStart + 6].toInt()
+                    val xDst = prim[argsStart + 7].toInt()
+                    val yDst = prim[argsStart + 8].toInt()
+                    val anchor = prim[argsStart + 9].toInt()
+                    val swapped = (transform and 4) != 0
+                    val dw = if (swapped) h else w
+                    val dh = if (swapped) w else h
+                    val dx = J2meFramebuffer.resolveAnchorX(xDst, dw, anchor)
+                    val dy = J2meFramebuffer.resolveAnchorY(yDst, dh, anchor)
+                    g.fb.blitRegion(
+                        img.currentPixels(), img.width, img.height,
+                        sx, sy, w, h,
+                        transform, dx, dy, img.isFullyOpaque
+                    )
+                }
+                return true
+            }
+            FastNativeId.G_DRAW_RGB -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                val rgb = ref[argsStart + 1] as? IntArray
+                if (rgb != null) {
+                    g.fb.drawRGB(
+                        rgbData = rgb,
+                        offset = prim[argsStart + 2].toInt(),
+                        scanlength = prim[argsStart + 3].toInt(),
+                        x = prim[argsStart + 4].toInt(),
+                        y = prim[argsStart + 5].toInt(),
+                        w = prim[argsStart + 6].toInt(),
+                        h = prim[argsStart + 7].toInt(),
+                        processAlpha = prim[argsStart + 8].toInt() != 0
+                    )
+                }
+                return true
+            }
+            FastNativeId.G_GET_CLIP_X -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = (g.fb.clipX - g.fb.translateX).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_GET_CLIP_Y -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = (g.fb.clipY - g.fb.translateY).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_GET_CLIP_W -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = g.fb.clipW.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_GET_CLIP_H -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = g.fb.clipH.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_GET_TRANSLATE_X -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = g.fb.translateX.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_GET_TRANSLATE_Y -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = g.fb.translateY.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_FILL_TRIANGLE -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.fillTriangle(
+                    prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
+                    prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.IMG_GET_WIDTH -> {
+                val img = ref[argsStart] as? VmMidpImage ?: return false
+                prim[sp] = img.width.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.IMG_GET_HEIGHT -> {
+                val img = ref[argsStart] as? VmMidpImage ?: return false
+                prim[sp] = img.height.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.SYS_CURRENT_TIME_MILLIS -> {
+                prim[sp] = System.currentTimeMillis(); tag[sp] = VmTypeKind.LONG; return true
+            }
+            FastNativeId.SYS_ARRAYCOPY -> {
+                val src = ref[argsStart]
+                val srcPos = prim[argsStart + 1].toInt()
+                val dst = ref[argsStart + 2]
+                val dstPos = prim[argsStart + 3].toInt()
+                val len = prim[argsStart + 4].toInt()
+                if (src != null && dst != null && len > 0) {
+                    runCatching { System.arraycopy(src, srcPos, dst, dstPos, len) }
+                }
+                return true
+            }
+            FastNativeId.MATH_ABS_I -> {
+                val v = prim[argsStart].toInt()
+                prim[sp] = (if (v < 0) -v else v).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.MATH_MIN_I -> {
+                val a = prim[argsStart].toInt(); val b = prim[argsStart + 1].toInt()
+                prim[sp] = (if (a < b) a else b).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.MATH_MAX_I -> {
+                val a = prim[argsStart].toInt(); val b = prim[argsStart + 1].toInt()
+                prim[sp] = (if (a > b) a else b).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.MATH_ABS_L -> {
+                val v = prim[argsStart]
+                prim[sp] = if (v < 0L) -v else v; tag[sp] = VmTypeKind.LONG; return true
+            }
+            FastNativeId.MATH_MIN_L -> {
+                val a = prim[argsStart]; val b = prim[argsStart + 1]
+                prim[sp] = if (a < b) a else b; tag[sp] = VmTypeKind.LONG; return true
+            }
+            FastNativeId.MATH_MAX_L -> {
+                val a = prim[argsStart]; val b = prim[argsStart + 1]
+                prim[sp] = if (a > b) a else b; tag[sp] = VmTypeKind.LONG; return true
+            }
+            FastNativeId.STR_LENGTH -> {
+                val s = ref[argsStart] as? String ?: return false
+                prim[sp] = s.length.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.STR_CHAR_AT -> {
+                val s = ref[argsStart] as? String ?: return false
+                val idx = prim[argsStart + 1].toInt()
+                prim[sp] = (if (idx in s.indices) s[idx].code else 0).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.RNG_NEXT_INT_0 -> {
+                val rng = (ref[argsStart] as? VmObject)?.getField("__rng") as? java.util.Random ?: return false
+                prim[sp] = rng.nextInt().toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.RNG_NEXT_INT_1 -> {
+                val rng = (ref[argsStart] as? VmObject)?.getField("__rng") as? java.util.Random ?: return false
+                val bound = prim[argsStart + 1].toInt()
+                prim[sp] = rng.nextInt(if (bound > 0) bound else 1).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.THREAD_YIELD -> {
+                Thread.yield()
+                return true
+            }
+            else -> return false
         }
     }
 
@@ -2568,7 +3051,7 @@ class JvmInterpreter(
         unlimitedSteps: Boolean
     ) {
         val calleeLocalsLen = targetMethod.localSlotsNeeded
-        val calleeStackLen = maxOf(24, targetMethod.maxStack + 16)
+        val calleeStackLen = maxOf(6, targetMethod.maxStack + 4)
         slab.ensureCapacity(calleeBase + calleeLocalsLen + calleeStackLen)
 
         val prim = slab.prim
