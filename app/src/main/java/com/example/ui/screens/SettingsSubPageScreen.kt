@@ -71,6 +71,10 @@ import com.example.ui.components.AppAccentPresets
 import com.example.ui.components.ControlBackgroundColorPaletteContent
 import com.example.ui.components.ExpressiveColorPaletteGrid
 import com.example.ui.components.ExpressiveSegmentedButtonRow
+import com.example.ui.components.MaterialCenterMenuButton
+import com.example.ui.components.MaterialDiamondActionCluster
+import com.example.ui.components.MaterialEightWayJoystick
+import com.example.ui.components.MaterialSoftKeyPill
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.components.SegmentedButtonOption
 import com.example.ui.components.rememberResolvedControlTheme
@@ -355,7 +359,7 @@ fun SettingsSubPageScreen(
                                     ambientBlur = settings.ambientBlur,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(108.dp)
+                                        .height(164.dp)
                                         .clip(RoundedCornerShape(20.dp))
                                         .border(
                                             width = 1.dp,
@@ -363,31 +367,112 @@ fun SettingsSubPageScreen(
                                             shape = RoundedCornerShape(20.dp)
                                         )
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = if (settings.liveAmbientTheme) {
-                                                "Live Ambient Extension"
-                                            } else {
-                                                settings.controlPreset.label
-                                            },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.White
-                                        )
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.Black.copy(alpha = 0.45f)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = if (settings.liveAmbientTheme) "LIVE" else "STATIC",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            MaterialSoftKeyPill(
+                                                label = "L",
+                                                theme = previewTheme,
+                                                isPressed = false,
+                                                hapticEnabled = false,
+                                                onPress = {},
+                                                onRelease = {},
+                                                contentDesc = stringResource(R.string.cd_softkey_left),
+                                                testTag = "ambient_preview_soft_left",
+                                                interactive = false,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp)
+                                            )
+                                            MaterialCenterMenuButton(
+                                                theme = previewTheme,
+                                                hapticEnabled = false,
+                                                onClick = {},
+                                                contentDesc = stringResource(R.string.cd_quick_menu),
+                                                testTag = "ambient_preview_menu",
+                                                interactive = false,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            MaterialSoftKeyPill(
+                                                label = "R",
+                                                theme = previewTheme,
+                                                isPressed = false,
+                                                hapticEnabled = false,
+                                                onPress = {},
+                                                onRelease = {},
+                                                contentDesc = stringResource(R.string.cd_softkey_right),
+                                                testTag = "ambient_preview_soft_right",
+                                                interactive = false,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(34.dp)
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f)
+                                                .padding(top = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            MaterialEightWayJoystick(
+                                                theme = previewTheme,
+                                                pressedKeys = emptySet(),
+                                                showHints = false,
+                                                hapticEnabled = false,
+                                                onKeyDown = {},
+                                                onKeyUp = {},
+                                                interactive = false,
+                                                modifier = Modifier.size(96.dp)
+                                            )
+
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.52f)
+                                                ) {
+                                                    Text(
+                                                        text = if (settings.liveAmbientTheme) "LIVE" else "STATIC",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.44f)
+                                                ) {
+                                                    Text(
+                                                        text = settings.controlPreset.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White.copy(alpha = 0.92f),
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            MaterialDiamondActionCluster(
+                                                theme = previewTheme,
+                                                mapping = settings.portraitLayout.actionButtons,
+                                                pressedKeys = emptySet(),
+                                                hapticEnabled = false,
+                                                onKeyDown = {},
+                                                onKeyUp = {},
+                                                buttonSize = 33.dp,
+                                                interactive = false
                                             )
                                         }
                                     }

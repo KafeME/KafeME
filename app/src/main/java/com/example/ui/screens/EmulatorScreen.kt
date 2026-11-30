@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,58 +116,74 @@ fun EmulatorScreen(
             .background(Color.Black)
     ) {
         if (isLandscapeGame) {
-            // 320x240 LANDSCAPE LAYOUT: Left Panel (ambient bleeds edge-to-edge) | 4:3 Game | Right Panel
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LandscapeLeftControlPanel(
-                    theme = resolvedTheme,
-                    settings = settings,
-                    pressedKeys = session.pressedKeyCodes,
-                    onKeyDown = onKeyDown,
-                    onKeyUp = onKeyUp,
-                    edgeBitmap = session.ambientEdgeFrames.leftExtension,
-                    edgeRevision = session.ambientEdgeFrames.revision,
-                    modifier = Modifier.weight(1f)
-                )
+            // 320x240 LANDSCAPE LAYOUT: Symmetric Left Panel ([L][⋮]) | 4:3 Game | Right Panel ([R])
+            // Distributes safe horizontal space equally between both sides regardless of display cutout,
+            // while keeping full edge-to-edge ambient light bleed behind cutouts.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val layoutDir = LocalLayoutDirection.current
+                val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+                val leftInset = safePadding.calculateLeftPadding(layoutDir)
+                val rightInset = safePadding.calculateRightPadding(layoutDir)
+                val safeAvailW = (maxWidth - leftInset - rightInset).coerceAtLeast(160.dp)
+                val naturalGameW = maxHeight * (320f / 240f)
+                val gameW = minOf(naturalGameW, (safeAvailW - 160.dp).coerceAtLeast(160.dp))
+                val usableSideW = ((safeAvailW - gameW) / 2f).coerceAtLeast(0.dp)
+                val leftPanelW = leftInset + usableSideW
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(320f / 240f)
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PixelPerfectLcdViewport(
-                        session = session,
+                    LandscapeLeftControlPanel(
+                        theme = resolvedTheme,
                         settings = settings,
-                        modifier = Modifier.fillMaxSize()
+                        pressedKeys = session.pressedKeyCodes,
+                        onKeyDown = onKeyDown,
+                        onKeyUp = onKeyUp,
+                        onOpenMenu = { showQuickMenu = true },
+                        startInset = leftInset,
+                        edgeBitmap = session.ambientEdgeFrames.leftExtension,
+                        edgeRevision = session.ambientEdgeFrames.revision,
+                        modifier = Modifier.width(leftPanelW)
                     )
 
-                    if (settings.showFpsCounter) {
-                        FpsTelemetryPill(
-                            resolutionLabel = session.game.resolution.label,
-                            inputVendorLabel = session.inputProfile.shortBadge,
-                            fps = session.fps,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(gameW)
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelPerfectLcdViewport(
+                            session = session,
+                            settings = settings,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    }
-                }
 
-                LandscapeRightControlPanel(
-                    theme = resolvedTheme,
-                    settings = settings,
-                    pressedKeys = session.pressedKeyCodes,
-                    onKeyDown = onKeyDown,
-                    onKeyUp = onKeyUp,
-                    onOpenMenu = { showQuickMenu = true },
-                    edgeBitmap = session.ambientEdgeFrames.rightExtension,
-                    edgeRevision = session.ambientEdgeFrames.revision,
-                    modifier = Modifier.weight(1f)
-                )
+                        if (settings.showFpsCounter) {
+                            FpsTelemetryPill(
+                                resolutionLabel = session.game.resolution.label,
+                                inputVendorLabel = session.inputProfile.shortBadge,
+                                fps = session.fps,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                            )
+                        }
+                    }
+
+                    LandscapeRightControlPanel(
+                        theme = resolvedTheme,
+                        settings = settings,
+                        pressedKeys = session.pressedKeyCodes,
+                        onKeyDown = onKeyDown,
+                        onKeyUp = onKeyUp,
+                        endInset = rightInset,
+                        edgeBitmap = session.ambientEdgeFrames.rightExtension,
+                        edgeRevision = session.ambientEdgeFrames.revision,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         } else {
             // 240x320 PORTRAIT LAYOUT: Full-Width Edge-to-Edge 3:4 Screen + Bottom Control Deck (with ⋮ between L and R)

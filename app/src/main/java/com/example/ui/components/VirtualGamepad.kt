@@ -203,7 +203,8 @@ fun PortraitControlDeck(
 
 /**
  * Material 3 Expressive Landscape 320x240 Left Panel:
- * L softkey at top + safe area below holding Joystick (default) or Action Cluster (when swapped).
+ * L softkey + ⋮ menu at top (same combined width as R on the right) + safe area below
+ * holding Joystick (default) or Action Cluster (when swapped).
  */
 @Composable
 fun LandscapeLeftControlPanel(
@@ -212,7 +213,9 @@ fun LandscapeLeftControlPanel(
     pressedKeys: Set<Int>,
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
+    onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    startInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L
 ) {
@@ -232,26 +235,39 @@ fun LandscapeLeftControlPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
-                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .padding(start = startInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            MaterialSoftKeyPill(
-                label = "L",
-                theme = theme,
-                isPressed = J2meKeyCode.KEY_SOFT_LEFT in pressedKeys,
-                hapticEnabled = settings.hapticFeedback,
-                onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_LEFT) },
-                onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_LEFT) },
-                contentDesc = stringResource(R.string.cd_softkey_left),
-                testTag = "btn_soft_left_land",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MaterialSoftKeyPill(
+                    label = "L",
+                    theme = theme,
+                    isPressed = J2meKeyCode.KEY_SOFT_LEFT in pressedKeys,
+                    hapticEnabled = settings.hapticFeedback,
+                    onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_LEFT) },
+                    onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_LEFT) },
+                    contentDesc = stringResource(R.string.cd_softkey_left),
+                    testTag = "btn_soft_left_land",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+                MaterialCenterMenuButton(
+                    theme = theme,
+                    hapticEnabled = settings.hapticFeedback,
+                    onClick = onOpenMenu,
+                    contentDesc = stringResource(R.string.cd_quick_menu),
+                    testTag = "btn_emulator_menu",
+                    modifier = Modifier.size(48.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -298,7 +314,8 @@ fun LandscapeLeftControlPanel(
 
 /**
  * Material 3 Expressive Landscape 320x240 Right Panel:
- * ⋮ menu + R softkey at top + safe area below holding Action Cluster (default) or Joystick (when swapped).
+ * Full-width R softkey at top (exact same size as L + ⋮ combined on the left) + symmetric safe area
+ * below holding Action Cluster (default) or Joystick (when swapped).
  */
 @Composable
 fun LandscapeRightControlPanel(
@@ -307,8 +324,8 @@ fun LandscapeRightControlPanel(
     pressedKeys: Set<Int>,
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
-    onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    endInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L
 ) {
@@ -328,40 +345,25 @@ fun LandscapeRightControlPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical)
-                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .padding(end = endInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MaterialCenterMenuButton(
-                    theme = theme,
-                    hapticEnabled = settings.hapticFeedback,
-                    onClick = onOpenMenu,
-                    contentDesc = stringResource(R.string.cd_quick_menu),
-                    testTag = "btn_emulator_menu",
-                    modifier = Modifier.size(48.dp)
-                )
-                MaterialSoftKeyPill(
-                    label = "R",
-                    theme = theme,
-                    isPressed = J2meKeyCode.KEY_SOFT_RIGHT in pressedKeys,
-                    hapticEnabled = settings.hapticFeedback,
-                    onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_RIGHT) },
-                    onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_RIGHT) },
-                    contentDesc = stringResource(R.string.cd_softkey_right),
-                    testTag = "btn_soft_right_land",
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                )
-            }
+            MaterialSoftKeyPill(
+                label = "R",
+                theme = theme,
+                isPressed = J2meKeyCode.KEY_SOFT_RIGHT in pressedKeys,
+                hapticEnabled = settings.hapticFeedback,
+                onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_RIGHT) },
+                onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_RIGHT) },
+                contentDesc = stringResource(R.string.cd_softkey_right),
+                testTag = "btn_soft_right_land",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -417,7 +419,8 @@ private fun DrawScope.drawPhysical3DKeycap(
     cornerRadius: CornerRadius,
     faceColor: Color,
     outlineColor: Color,
-    pressProgress: Float
+    pressProgress: Float,
+    pressedColor: Color? = null
 ) {
     val p = pressProgress.coerceIn(0f, 1f)
     val maxTravel = 3.8.dp.toPx()
@@ -456,8 +459,13 @@ private fun DrawScope.drawPhysical3DKeycap(
         style = Stroke(width = 1.6.dp.toPx())
     )
 
-    // 3. Keycap top face: raised convex top-lit gradient at rest -> deepened slightly concave shading when pressed
-    val pressedBaseFace = lerp(faceColor, Color.Black, 0.14f * p)
+    // 3. Keycap top face: raised convex top-lit gradient at rest -> deepened concave shading with preset tint when pressed
+    val depressedFace = if (pressedColor != null) {
+        lerp(lerp(faceColor, Color.Black, 0.12f), pressedColor, 0.24f)
+    } else {
+        lerp(faceColor, Color.Black, 0.14f)
+    }
+    val pressedBaseFace = lerp(faceColor, depressedFace, p)
     val raisedTop = lerp(pressedBaseFace, Color.White, 0.12f)
     val raisedBottom = lerp(pressedBaseFace, Color.Black, 0.12f)
     val sunkenTop = lerp(pressedBaseFace, Color.Black, 0.18f)
@@ -575,7 +583,8 @@ internal fun MaterialCenterMenuButton(
                 cornerRadius = CornerRadius(r, r),
                 faceColor = theme.buttonSurface,
                 outlineColor = theme.outline,
-                pressProgress = pressProgress
+                pressProgress = pressProgress,
+                pressedColor = theme.buttonPressed
             )
         }
         Icon(
@@ -644,7 +653,8 @@ internal fun MaterialSoftKeyPill(
                 cornerRadius = CornerRadius(r, r),
                 faceColor = theme.buttonSurface,
                 outlineColor = theme.outline,
-                pressProgress = pressProgress
+                pressProgress = pressProgress,
+                pressedColor = theme.buttonPressed
             )
         }
         Text(
@@ -835,7 +845,8 @@ internal fun MaterialEightWayJoystick(
                     cornerRadius = cornerR,
                     faceColor = theme.buttonSurface,
                     outlineColor = theme.outline,
-                    pressProgress = pressProgress
+                    pressProgress = pressProgress,
+                    pressedColor = theme.buttonPressed
                 )
 
                 val iconCenter = Offset(
@@ -921,12 +932,12 @@ internal fun MaterialEightWayJoystick(
                 if (isDiagLit) {
                     val r = if (showHints) 10.dp.toPx() else 5.dp.toPx()
                     drawCircle(
-                        color = lerp(theme.buttonSurface, Color.Black, 0.25f),
+                        color = lerp(theme.buttonSurface, theme.accent, 0.45f),
                         radius = r,
                         center = Offset(pt.x, pt.y + 1.dp.toPx())
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.35f),
+                        color = theme.accent.copy(alpha = 0.65f),
                         radius = r,
                         center = Offset(pt.x, pt.y + 1.dp.toPx()),
                         style = Stroke(width = 1.dp.toPx())
@@ -1056,7 +1067,7 @@ internal fun MaterialDiamondActionCluster(
             MaterialExpressiveActionButton(
                 label = key.label,
                 theme = theme,
-                isPrimaryAccent = false,
+                isPrimaryAccent = key == DiamondActionKey.FIVE,
                 isPressed = key.keyCode in pressedKeys,
                 hapticEnabled = hapticEnabled,
                 onPress = { onKeyDown(key.keyCode) },
@@ -1140,7 +1151,8 @@ private fun MaterialExpressiveActionButton(
                 cornerRadius = CornerRadius(r, r),
                 faceColor = if (isHighlightedForSwap) lerp(faceColor, highlightColor, 0.34f) else faceColor,
                 outlineColor = if (isHighlightedForSwap) highlightColor else theme.outline,
-                pressProgress = pressProgress
+                pressProgress = pressProgress,
+                pressedColor = theme.buttonPressed
             )
             if (isHighlightedForSwap) {
                 drawCircle(

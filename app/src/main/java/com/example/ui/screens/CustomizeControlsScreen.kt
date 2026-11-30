@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,9 +78,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -273,109 +275,124 @@ fun CustomizeControlsScreen(
             .testTag("customize_controls_screen")
     ) {
         if (isLandscapeMode) {
-            // LANDSCAPE 1:1 CUSTOMIZER: matches EmulatorScreen edge-to-edge Row + full-height 4:3 center + per-side insets
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LandscapeCustomizablePanel(
-                    isLeftPanel = true,
-                    theme = resolvedTheme,
-                    settings = settings,
-                    layout = draftLandscape,
-                    selectedTarget = selectedTarget,
-                    swapSourceSlot = swapSourceSlot,
-                    onSelectTarget = {
-                        selectedTarget = it
-                        if (it != ControlGroupTarget.ACTION_CLUSTER) swapSourceSlot = null
-                    },
-                    onActionSlotTap = ::handleActionSlotTap,
-                    onDraggingChanged = { isDraggingControl = it },
-                    onDraftLayoutChange = { draftLandscape = it },
-                    onCommitLayout = {
-                        draftLandscape = it
-                        onUpdateLandscapeLayout(it)
-                    },
-                    onSafeAreaMeasured = { w, h ->
-                        leftPanelSafeW = w
-                        leftPanelSafeH = h
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+            // LANDSCAPE 1:1 CUSTOMIZER: exact symmetric match to EmulatorScreen so both left and right
+            // panels have identical customization space and R matches L + ⋮ combined width.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val layoutDir = LocalLayoutDirection.current
+                val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+                val leftInset = safePadding.calculateLeftPadding(layoutDir)
+                val rightInset = safePadding.calculateRightPadding(layoutDir)
+                val safeAvailW = (maxWidth - leftInset - rightInset).coerceAtLeast(160.dp)
+                val naturalGameW = maxHeight * (320f / 240f)
+                val gameW = minOf(naturalGameW, (safeAvailW - 160.dp).coerceAtLeast(160.dp))
+                val usableSideW = ((safeAvailW - gameW) / 2f).coerceAtLeast(0.dp)
+                val leftPanelW = leftInset + usableSideW
 
-                // Center 4:3 mock game viewport: identical height/width to EmulatorScreen's 320x240 viewport
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(320f / 240f)
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CustomizerInspectorPanel(
-                        isLandscapeMode = true,
+                    LandscapeCustomizablePanel(
+                        isLeftPanel = true,
+                        sideInset = leftInset,
+                        theme = resolvedTheme,
+                        settings = settings,
+                        layout = draftLandscape,
                         selectedTarget = selectedTarget,
-                        activeScale = activeScale,
-                        controlOpacity = settings.controlOpacity,
-                        showJoystickKeyHints = settings.showJoystickKeyHints,
-                        swapSourceLabel = swapSourceSlot?.let { activeMapping.keyFor(it).label },
-                        landscapeSidesSwapped = draftLandscape.swapSides,
-                        onSwitchOrientationMode = { targetLandscape ->
-                            if (draftPortrait != settings.portraitLayout) onUpdatePortraitLayout(draftPortrait)
-                            if (draftLandscape != settings.landscapeLayout) onUpdateLandscapeLayout(draftLandscape)
-                            onSwitchOrientationMode(targetLandscape)
-                        },
+                        swapSourceSlot = swapSourceSlot,
                         onSelectTarget = {
                             selectedTarget = it
                             if (it != ControlGroupTarget.ACTION_CLUSTER) swapSourceSlot = null
                         },
-                        onScaleChange = ::handleScaleChange,
-                        onScaleChangeFinished = ::commitScaleChange,
-                        onControlOpacityChange = onControlOpacityChange,
-                        onToggleJoystickHints = onToggleJoystickHints,
-                        onCancelSwap = { swapSourceSlot = null },
-                        onToggleLandscapeSwapSides = {
-                            val updated = draftLandscape.copy(swapSides = !draftLandscape.swapSides)
-                            draftLandscape = updated
-                            onUpdateLandscapeLayout(updated)
-                            if (settings.hapticFeedback) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
+                        onActionSlotTap = ::handleActionSlotTap,
+                        onDraggingChanged = { isDraggingControl = it },
+                        onDraftLayoutChange = { draftLandscape = it },
+                        onCommitLayout = {
+                            draftLandscape = it
+                            onUpdateLandscapeLayout(it)
                         },
-                        onReset = {
-                            swapSourceSlot = null
-                            draftLandscape = LandscapeControlLayout()
-                            onResetLandscapeLayout()
+                        onSafeAreaMeasured = { w, h ->
+                            leftPanelSafeW = w
+                            leftPanelSafeH = h
                         },
-                        onClose = ::commitAndClose,
-                        modifier = Modifier.windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)
+                        modifier = Modifier.width(leftPanelW)
+                    )
+
+                    // Center 4:3 mock game viewport: identical height/width to EmulatorScreen's 320x240 viewport
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(gameW)
+                    ) {
+                        CustomizerInspectorPanel(
+                            isLandscapeMode = true,
+                            selectedTarget = selectedTarget,
+                            activeScale = activeScale,
+                            controlOpacity = settings.controlOpacity,
+                            showJoystickKeyHints = settings.showJoystickKeyHints,
+                            swapSourceLabel = swapSourceSlot?.let { activeMapping.keyFor(it).label },
+                            landscapeSidesSwapped = draftLandscape.swapSides,
+                            onSwitchOrientationMode = { targetLandscape ->
+                                if (draftPortrait != settings.portraitLayout) onUpdatePortraitLayout(draftPortrait)
+                                if (draftLandscape != settings.landscapeLayout) onUpdateLandscapeLayout(draftLandscape)
+                                onSwitchOrientationMode(targetLandscape)
+                            },
+                            onSelectTarget = {
+                                selectedTarget = it
+                                if (it != ControlGroupTarget.ACTION_CLUSTER) swapSourceSlot = null
+                            },
+                            onScaleChange = ::handleScaleChange,
+                            onScaleChangeFinished = ::commitScaleChange,
+                            onControlOpacityChange = onControlOpacityChange,
+                            onToggleJoystickHints = onToggleJoystickHints,
+                            onCancelSwap = { swapSourceSlot = null },
+                            onToggleLandscapeSwapSides = {
+                                val updated = draftLandscape.copy(swapSides = !draftLandscape.swapSides)
+                                draftLandscape = updated
+                                onUpdateLandscapeLayout(updated)
+                                if (settings.hapticFeedback) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                            onReset = {
+                                swapSourceSlot = null
+                                draftLandscape = LandscapeControlLayout()
+                                onResetLandscapeLayout()
+                            },
+                            onClose = ::commitAndClose,
+                            modifier = Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)
+                            )
                         )
+                    }
+
+                    LandscapeCustomizablePanel(
+                        isLeftPanel = false,
+                        sideInset = rightInset,
+                        theme = resolvedTheme,
+                        settings = settings,
+                        layout = draftLandscape,
+                        selectedTarget = selectedTarget,
+                        swapSourceSlot = swapSourceSlot,
+                        onSelectTarget = {
+                            selectedTarget = it
+                            if (it != ControlGroupTarget.ACTION_CLUSTER) swapSourceSlot = null
+                        },
+                        onActionSlotTap = ::handleActionSlotTap,
+                        onDraggingChanged = { isDraggingControl = it },
+                        onDraftLayoutChange = { draftLandscape = it },
+                        onCommitLayout = {
+                            draftLandscape = it
+                            onUpdateLandscapeLayout(it)
+                        },
+                        onSafeAreaMeasured = { w, h ->
+                            rightPanelSafeW = w
+                            rightPanelSafeH = h
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-
-                LandscapeCustomizablePanel(
-                    isLeftPanel = false,
-                    theme = resolvedTheme,
-                    settings = settings,
-                    layout = draftLandscape,
-                    selectedTarget = selectedTarget,
-                    swapSourceSlot = swapSourceSlot,
-                    onSelectTarget = {
-                        selectedTarget = it
-                        if (it != ControlGroupTarget.ACTION_CLUSTER) swapSourceSlot = null
-                    },
-                    onActionSlotTap = ::handleActionSlotTap,
-                    onDraggingChanged = { isDraggingControl = it },
-                    onDraftLayoutChange = { draftLandscape = it },
-                    onCommitLayout = {
-                        draftLandscape = it
-                        onUpdateLandscapeLayout(it)
-                    },
-                    onSafeAreaMeasured = { w, h ->
-                        rightPanelSafeW = w
-                        rightPanelSafeH = h
-                    },
-                    modifier = Modifier.weight(1f)
-                )
             }
         } else {
             // PORTRAIT 1:1 CUSTOMIZER: Top 3:4 Inspector Viewport + Bottom Interactive Safe-Area Control Deck
@@ -1011,6 +1028,7 @@ private fun PortraitCustomizableDeck(
 @Composable
 private fun LandscapeCustomizablePanel(
     isLeftPanel: Boolean,
+    sideInset: Dp,
     theme: ResolvedControlTheme,
     settings: EmulatorSettings,
     layout: LandscapeControlLayout,
@@ -1040,12 +1058,6 @@ private fun LandscapeCustomizablePanel(
     }
     val panelTargetRef by rememberUpdatedState(panelTarget)
 
-    val sideInsets = if (isLeftPanel) {
-        WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)
-    } else {
-        WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical)
-    }
-
     AmbientControlBackdrop(
         theme = theme,
         isLiveAmbient = settings.liveAmbientTheme,
@@ -1057,32 +1069,35 @@ private fun LandscapeCustomizablePanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(sideInsets)
+                .then(
+                    if (isLeftPanel) Modifier.padding(start = sideInset)
+                    else Modifier.padding(end = sideInset)
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (isLeftPanel) {
-                MaterialSoftKeyPill(
-                    label = "L",
-                    theme = theme,
-                    isPressed = false,
-                    hapticEnabled = false,
-                    onPress = {},
-                    onRelease = {},
-                    contentDesc = stringResource(R.string.cd_softkey_left),
-                    testTag = "preview_soft_left_land",
-                    interactive = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                )
-            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    MaterialSoftKeyPill(
+                        label = "L",
+                        theme = theme,
+                        isPressed = false,
+                        hapticEnabled = false,
+                        onPress = {},
+                        onRelease = {},
+                        contentDesc = stringResource(R.string.cd_softkey_left),
+                        testTag = "preview_soft_left_land",
+                        interactive = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    )
                     MaterialCenterMenuButton(
                         theme = theme,
                         hapticEnabled = false,
@@ -1092,21 +1107,22 @@ private fun LandscapeCustomizablePanel(
                         interactive = false,
                         modifier = Modifier.size(48.dp)
                     )
-                    MaterialSoftKeyPill(
-                        label = "R",
-                        theme = theme,
-                        isPressed = false,
-                        hapticEnabled = false,
-                        onPress = {},
-                        onRelease = {},
-                        contentDesc = stringResource(R.string.cd_softkey_right),
-                        testTag = "preview_soft_right_land",
-                        interactive = false,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    )
                 }
+            } else {
+                MaterialSoftKeyPill(
+                    label = "R",
+                    theme = theme,
+                    isPressed = false,
+                    hapticEnabled = false,
+                    onPress = {},
+                    onRelease = {},
+                    contentDesc = stringResource(R.string.cd_softkey_right),
+                    testTag = "preview_soft_right_land",
+                    interactive = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))

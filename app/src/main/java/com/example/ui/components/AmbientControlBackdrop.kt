@@ -41,8 +41,8 @@ enum class AmbientEdgeDirection {
 
 /**
  * Material 3 Expressive semantic color set for the virtual J2ME gamepad deck.
- * Harmonizes with the active MaterialTheme.colorScheme and smoothly tints with
- * Live Ambient Theme colors from the running game framebuffer.
+ * Stays cleanly synced with the user's chosen Base Control Deck Style (Tonal / Indigo / Teal / Mono)
+ * in both Live Ambient Mode and Static Custom Background Mode.
  */
 data class ResolvedControlTheme(
     val deckTop: Color,
@@ -68,208 +68,236 @@ fun rememberResolvedControlTheme(
     ambientPalette: AmbientPalette
 ): ResolvedControlTheme {
     val cs = MaterialTheme.colorScheme
-    val isDark = cs.surface.luminance() < 0.5f
+    val appIsDark = cs.surface.luminance() < 0.5f
+
+    val customBg = Color(settings.controlBackgroundColorArgb or 0xFF000000.toInt())
+    val customBgLum = customBg.luminance()
+    // Live Ambient renders over pure OLED black, so dark controls always maximize contrast;
+    // when Live Ambient is off, adapt light/dark polarity to the chosen custom background colour.
+    val useDarkControls = if (settings.liveAmbientTheme) true else (customBgLum < 0.45f)
 
     val base = when (settings.controlPreset) {
-        ControlPalettePreset.MATERIAL_TONAL -> ResolvedControlTheme(
-            deckTop = cs.surfaceContainerLowest,
-            deckBottom = cs.surfaceContainerLow,
-            ambientBloom = cs.primary,
-            padHousing = cs.surfaceContainer,
-            padHub = cs.surfaceContainerLow,
-            buttonSurface = cs.surfaceContainerHigh,
-            buttonPressed = cs.primary,
-            onButton = cs.onSurface,
-            onButtonPressed = cs.onPrimary,
-            primaryActionSurface = cs.primaryContainer,
-            onPrimaryAction = cs.onPrimaryContainer,
-            secondaryActionSurface = cs.secondaryContainer,
-            onSecondaryAction = cs.onSecondaryContainer,
-            outline = cs.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.72f),
-            accent = cs.primary
-        )
-
-        ControlPalettePreset.INDIGO_SURFACE -> if (isDark) {
+        ControlPalettePreset.MATERIAL_TONAL -> if (useDarkControls) {
+            if (appIsDark) {
+                val housing = lerp(cs.surfaceContainer, cs.primaryContainer, 0.24f)
+                val btnFace = lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.34f)
+                val secAction = lerp(cs.surfaceContainerHigh, cs.secondaryContainer, 0.38f)
+                val priAction = lerp(cs.primaryContainer, cs.primary, 0.20f)
+                ResolvedControlTheme(
+                    deckTop = cs.surfaceContainerLowest,
+                    deckBottom = cs.surfaceContainerLow,
+                    ambientBloom = cs.primary,
+                    padHousing = housing,
+                    padHub = lerp(cs.surfaceContainerLowest, cs.primary, 0.08f),
+                    buttonSurface = btnFace,
+                    buttonPressed = cs.primary,
+                    onButton = cs.onSurface,
+                    onButtonPressed = cs.onPrimary,
+                    primaryActionSurface = priAction,
+                    onPrimaryAction = cs.onPrimaryContainer,
+                    secondaryActionSurface = secAction,
+                    onSecondaryAction = cs.onSurface,
+                    outline = lerp(cs.outline, cs.primary, 0.38f).copy(alpha = 0.72f),
+                    accent = cs.primary
+                )
+            } else {
+                // App is in Light theme, but controls sit on a dark/OLED deck: derive dark tonal surfaces from primary
+                val tonalSeed = cs.primary
+                val housing = lerp(Color(0xFF171922), tonalSeed, 0.22f)
+                val btnFace = lerp(Color(0xFF252836), tonalSeed, 0.30f)
+                val secAction = lerp(Color(0xFF282C3B), tonalSeed, 0.34f)
+                val priAction = lerp(Color(0xFF333B54), tonalSeed, 0.46f)
+                ResolvedControlTheme(
+                    deckTop = Color(0xFF0F1118),
+                    deckBottom = Color(0xFF161924),
+                    ambientBloom = tonalSeed,
+                    padHousing = housing,
+                    padHub = lerp(Color(0xFF101219), tonalSeed, 0.14f),
+                    buttonSurface = btnFace,
+                    buttonPressed = lerp(tonalSeed, Color.White, 0.25f),
+                    onButton = Color(0xFFF0F2FA),
+                    onButtonPressed = Color(0xFF10131C),
+                    primaryActionSurface = priAction,
+                    onPrimaryAction = Color(0xFFFFFFFF),
+                    secondaryActionSurface = secAction,
+                    onSecondaryAction = Color(0xFFF0F2FA),
+                    outline = lerp(Color(0xFF6B728A), tonalSeed, 0.45f).copy(alpha = 0.74f),
+                    accent = lerp(tonalSeed, Color.White, 0.22f)
+                )
+            }
+        } else {
+            val tonalSeed = cs.primary
+            val housing = lerp(Color(0xFFE4E6EE), tonalSeed, 0.14f)
+            val btnFace = lerp(Color(0xFFD5D8E4), tonalSeed, 0.22f)
+            val secAction = lerp(Color(0xFFD0D4E2), tonalSeed, 0.25f)
+            val priAction = lerp(Color(0xFFBEC6DF), tonalSeed, 0.38f)
             ResolvedControlTheme(
-                deckTop = Color(0xFF131522),
-                deckBottom = Color(0xFF1A1D2E),
-                ambientBloom = Color(0xFF8FA8FF),
-                padHousing = Color(0xFF1F2336),
-                padHub = Color(0xFF171A29),
-                buttonSurface = Color(0xFF282D45),
-                buttonPressed = Color(0xFF8FA8FF),
-                onButton = Color(0xFFE6E9F8),
-                onButtonPressed = Color(0xFF101936),
-                primaryActionSurface = Color(0xFF334273),
-                onPrimaryAction = Color(0xFFDEE6FF),
-                secondaryActionSurface = Color(0xFF2B304A),
-                onSecondaryAction = Color(0xFFDCE1F5),
-                outline = Color(0xFF454B6B).copy(alpha = 0.65f),
+                deckTop = Color(0xFFF5F6FA),
+                deckBottom = Color(0xFFECEEF5),
+                ambientBloom = tonalSeed,
+                padHousing = housing,
+                padHub = lerp(Color(0xFFEEEFF5), tonalSeed, 0.08f),
+                buttonSurface = btnFace,
+                buttonPressed = tonalSeed,
+                onButton = Color(0xFF161924),
+                onButtonPressed = Color(0xFFFFFFFF),
+                primaryActionSurface = priAction,
+                onPrimaryAction = Color(0xFF101526),
+                secondaryActionSurface = secAction,
+                onSecondaryAction = Color(0xFF161924),
+                outline = lerp(Color(0xFF8B92A6), tonalSeed, 0.35f).copy(alpha = 0.76f),
+                accent = tonalSeed
+            )
+        }
+
+        ControlPalettePreset.INDIGO_SURFACE -> if (useDarkControls) {
+            ResolvedControlTheme(
+                deckTop = Color(0xFF111528),
+                deckBottom = Color(0xFF181E38),
+                ambientBloom = Color(0xFF88A2FF),
+                padHousing = Color(0xFF1D254A),
+                padHub = Color(0xFF121731),
+                buttonSurface = Color(0xFF2D3970),
+                buttonPressed = Color(0xFF7D97FF),
+                onButton = Color(0xFFEDF0FF),
+                onButtonPressed = Color(0xFF0E1638),
+                primaryActionSurface = Color(0xFF4254A6),
+                onPrimaryAction = Color(0xFFFFFFFF),
+                secondaryActionSurface = Color(0xFF313E7A),
+                onSecondaryAction = Color(0xFFEDF0FF),
+                outline = Color(0xFF7A92F5).copy(alpha = 0.72f),
                 accent = Color(0xFF8FA8FF)
             )
         } else {
             ResolvedControlTheme(
-                deckTop = Color(0xFFF3F5FC),
-                deckBottom = Color(0xFFE9EDF9),
+                deckTop = Color(0xFFF2F5FD),
+                deckBottom = Color(0xFFE7ECFA),
                 ambientBloom = Color(0xFF455BB8),
-                padHousing = Color(0xFFE1E6F5),
-                padHub = Color(0xFFECF0FA),
-                buttonSurface = Color(0xFFD5DCF0),
+                padHousing = Color(0xFFD4DCF7),
+                padHub = Color(0xFFE5EAFC),
+                buttonSurface = Color(0xFFC0CDFA),
                 buttonPressed = Color(0xFF455BB8),
-                onButton = Color(0xFF191E33),
+                onButton = Color(0xFF141C3D),
                 onButtonPressed = Color(0xFFFFFFFF),
-                primaryActionSurface = Color(0xFFD6E0FF),
-                onPrimaryAction = Color(0xFF16275E),
-                secondaryActionSurface = Color(0xFFDFE4F5),
-                onSecondaryAction = Color(0xFF1E243B),
-                outline = Color(0xFFBAC2DA),
+                primaryActionSurface = Color(0xFF9EB1F5),
+                onPrimaryAction = Color(0xFF0E1638),
+                secondaryActionSurface = Color(0xFFBAC7F7),
+                onSecondaryAction = Color(0xFF141C3D),
+                outline = Color(0xFF687ED4).copy(alpha = 0.76f),
                 accent = Color(0xFF455BB8)
             )
         }
 
-        ControlPalettePreset.TEAL_SURFACE -> if (isDark) {
+        ControlPalettePreset.TEAL_SURFACE -> if (useDarkControls) {
             ResolvedControlTheme(
-                deckTop = Color(0xFF10191B),
-                deckBottom = Color(0xFF162225),
-                ambientBloom = Color(0xFF66D9CE),
-                padHousing = Color(0xFF1B292D),
-                padHub = Color(0xFF131E21),
-                buttonSurface = Color(0xFF23353A),
-                buttonPressed = Color(0xFF66D9CE),
-                onButton = Color(0xFFE2F1F0),
-                onButtonPressed = Color(0xFF072B28),
-                primaryActionSurface = Color(0xFF1F4D49),
-                onPrimaryAction = Color(0xFFCFF7F2),
-                secondaryActionSurface = Color(0xFF25383D),
-                onSecondaryAction = Color(0xFFD8EBE9),
-                outline = Color(0xFF3D565C).copy(alpha = 0.65f),
+                deckTop = Color(0xFF0D1B1E),
+                deckBottom = Color(0xFF13262A),
+                ambientBloom = Color(0xFF5CE0D4),
+                padHousing = Color(0xFF133238),
+                padHub = Color(0xFF0B2024),
+                buttonSurface = Color(0xFF1E4E56),
+                buttonPressed = Color(0xFF5CE0D4),
+                onButton = Color(0xFFE5FAF8),
+                onButtonPressed = Color(0xFF062926),
+                primaryActionSurface = Color(0xFF286F76),
+                onPrimaryAction = Color(0xFFFFFFFF),
+                secondaryActionSurface = Color(0xFF21555E),
+                onSecondaryAction = Color(0xFFE5FAF8),
+                outline = Color(0xFF5DD4C8).copy(alpha = 0.72f),
                 accent = Color(0xFF66D9CE)
             )
         } else {
             ResolvedControlTheme(
-                deckTop = Color(0xFFF1F8F7),
-                deckBottom = Color(0xFFE5F2F0),
-                ambientBloom = Color(0xFF1F7A72),
-                padHousing = Color(0xFFDCECE9),
-                padHub = Color(0xFFEAF4F2),
-                buttonSurface = Color(0xFFCEE3DF),
-                buttonPressed = Color(0xFF1F7A72),
-                onButton = Color(0xFF122624),
+                deckTop = Color(0xFFF0F9F8),
+                deckBottom = Color(0xFFE2F2F0),
+                ambientBloom = Color(0xFF1B7A72),
+                padHousing = Color(0xFFCBEBE7),
+                padHub = Color(0xFFDEF4F1),
+                buttonSurface = Color(0xFFB1E0DA),
+                buttonPressed = Color(0xFF1B7A72),
+                onButton = Color(0xFF0B2A27),
                 onButtonPressed = Color(0xFFFFFFFF),
-                primaryActionSurface = Color(0xFFC1ECE6),
-                onPrimaryAction = Color(0xFF0A3834),
-                secondaryActionSurface = Color(0xFFD5E6E3),
-                onSecondaryAction = Color(0xFF162B29),
-                outline = Color(0xFFB0CCC7),
-                accent = Color(0xFF1F7A72)
+                primaryActionSurface = Color(0xFF8BD0C7),
+                onPrimaryAction = Color(0xFF07211E),
+                secondaryActionSurface = Color(0xFFA8DBD4),
+                onSecondaryAction = Color(0xFF0B2A27),
+                outline = Color(0xFF43A69B).copy(alpha = 0.76f),
+                accent = Color(0xFF1B7A72)
             )
         }
 
-        ControlPalettePreset.MONOCHROME -> if (isDark) {
+        ControlPalettePreset.MONOCHROME -> if (useDarkControls) {
             ResolvedControlTheme(
-                deckTop = Color(0xFF121214),
-                deckBottom = Color(0xFF18181B),
+                deckTop = Color(0xFF101012),
+                deckBottom = Color(0xFF16161A),
                 ambientBloom = Color(0xFFD4D4DC),
-                padHousing = Color(0xFF1F1F24),
-                padHub = Color(0xFF16161A),
-                buttonSurface = Color(0xFF2A2A30),
-                buttonPressed = Color(0xFFE6E6EE),
-                onButton = Color(0xFFF0F0F5),
-                onButtonPressed = Color(0xFF141418),
-                primaryActionSurface = Color(0xFF3A3A44),
-                onPrimaryAction = Color(0xFFF5F5FA),
-                secondaryActionSurface = Color(0xFF2B2B32),
-                onSecondaryAction = Color(0xFFE8E8F0),
-                outline = Color(0xFF474752).copy(alpha = 0.6f),
-                accent = Color(0xFFD8D8E2)
+                padHousing = Color(0xFF1A1A1E),
+                padHub = Color(0xFF101013),
+                buttonSurface = Color(0xFF2C2C32),
+                buttonPressed = Color(0xFFEAEAF0),
+                onButton = Color(0xFFF5F5F8),
+                onButtonPressed = Color(0xFF121216),
+                primaryActionSurface = Color(0xFF3E3E46),
+                onPrimaryAction = Color(0xFFFFFFFF),
+                secondaryActionSurface = Color(0xFF303036),
+                onSecondaryAction = Color(0xFFF5F5F8),
+                outline = Color(0xFF7D7D88).copy(alpha = 0.68f),
+                accent = Color(0xFFE0E0E8)
             )
         } else {
             ResolvedControlTheme(
-                deckTop = Color(0xFFF6F6F8),
-                deckBottom = Color(0xFFECECF0),
-                ambientBloom = Color(0xFF42424A),
-                padHousing = Color(0xFFE4E4EA),
-                padHub = Color(0xFFF0F0F4),
-                buttonSurface = Color(0xFFD8D8E0),
-                buttonPressed = Color(0xFF2C2C33),
-                onButton = Color(0xFF19191E),
+                deckTop = Color(0xFFF5F5F7),
+                deckBottom = Color(0xFFEBEBEF),
+                ambientBloom = Color(0xFF3E3E46),
+                padHousing = Color(0xFFE0E0E5),
+                padHub = Color(0xFFEEEEF2),
+                buttonSurface = Color(0xFFCFD0D7),
+                buttonPressed = Color(0xFF24242A),
+                onButton = Color(0xFF141418),
                 onButtonPressed = Color(0xFFFFFFFF),
-                primaryActionSurface = Color(0xFFCBCBD6),
-                onPrimaryAction = Color(0xFF141418),
-                secondaryActionSurface = Color(0xFFDDDDE4),
-                onSecondaryAction = Color(0xFF1D1D22),
-                outline = Color(0xFFBDBDC7),
-                accent = Color(0xFF3E3E48)
+                primaryActionSurface = Color(0xFFBABBC4),
+                onPrimaryAction = Color(0xFF0E0E12),
+                secondaryActionSurface = Color(0xFFC9CAD2),
+                onSecondaryAction = Color(0xFF141418),
+                outline = Color(0xFF8A8A95).copy(alpha = 0.74f),
+                accent = Color(0xFF34343C)
             )
         }
     }
 
-    // When Live Ambient Theme is off, apply the user's chosen Controls Background Colour (default pure black)
-    // and derive harmonious, high-contrast 3D button surfaces for both dark and light backgrounds.
-    val customBg = Color(settings.controlBackgroundColorArgb or 0xFF000000.toInt())
-    val customBgLum = customBg.luminance()
-    val customBgIsLight = customBgLum >= 0.45f
-
+    // When Live Ambient Theme is off, apply the user's chosen Controls Background Colour to the deck
+    // while keeping the selected Base Control Deck Style (Tonal / Indigo / Teal / Mono) in full sync.
     val staticTheme = if (!settings.liveAmbientTheme) {
-        if (customBgIsLight) {
-            val housing = lerp(customBg, Color.Black, 0.11f)
-            val hub = lerp(customBg, Color.Black, 0.17f)
-            val btnFace = if (customBgLum > 0.88f) {
-                Color(0xFFE7E9F0)
-            } else {
-                lerp(customBg, Color.White, 0.34f)
-            }
-            val outlineColor = lerp(customBg, Color.Black, 0.34f).copy(alpha = 0.72f)
-            base.copy(
-                deckTop = customBg,
-                deckBottom = customBg,
-                ambientBloom = customBg,
-                padHousing = housing,
-                padHub = hub,
-                buttonSurface = btnFace,
-                buttonPressed = lerp(btnFace, Color.Black, 0.18f),
-                onButton = Color(0xFF151720),
-                onButtonPressed = Color(0xFF0E1016),
-                primaryActionSurface = btnFace,
-                onPrimaryAction = Color(0xFF151720),
-                secondaryActionSurface = btnFace,
-                onSecondaryAction = Color(0xFF151720),
-                outline = outlineColor,
-                accent = cs.primary
-            )
-        } else {
-            val housing = lerp(Color(0xFF161820), customBg, 0.30f)
-            val hub = lerp(Color(0xFF0D0F14), customBg, 0.45f)
-            val btnFace = lerp(Color(0xFF242732), customBg, 0.25f)
-            val outlineColor = lerp(Color(0xFF565B6E), Color.White, 0.10f).copy(alpha = 0.62f)
-            base.copy(
-                deckTop = customBg,
-                deckBottom = customBg,
-                ambientBloom = customBg,
-                padHousing = housing,
-                padHub = hub,
-                buttonSurface = btnFace,
-                buttonPressed = lerp(btnFace, Color.White, 0.14f),
-                onButton = Color(0xFFF2F4F8),
-                onButtonPressed = Color(0xFFFFFFFF),
-                primaryActionSurface = btnFace,
-                onPrimaryAction = Color(0xFFF2F4F8),
-                secondaryActionSurface = btnFace,
-                onSecondaryAction = Color(0xFFF2F4F8),
-                outline = outlineColor,
-                accent = cs.primary
-            )
-        }
+        val housingTint = if (settings.controlPreset == ControlPalettePreset.MONOCHROME) 0f else 0.10f
+        base.copy(
+            deckTop = customBg,
+            deckBottom = customBg,
+            ambientBloom = customBg,
+            padHousing = lerp(base.padHousing, customBg, housingTint),
+            padHub = lerp(base.padHub, customBg, housingTint * 1.4f)
+        )
     } else {
         base
     }
 
-    // Subtle Material You-style tonal tinting from the running game's framebuffer when Live Ambient is active
+    // Harmonize controls smoothly with ONE unified scene tint when Live Ambient is active,
+    // respecting each preset's identity (Tonal adapts expressively; Indigo/Teal stay unmistakable; Mono stays pure grayscale).
     val intensity = if (settings.liveAmbientTheme) settings.ambientIntensity.coerceIn(0f, 1f) else 0f
-    val deckBlend = intensity * (if (isDark) 0.42f else 0.24f)
-    val housingBlend = intensity * (if (isDark) 0.30f else 0.18f)
-    val buttonBlend = intensity * (if (isDark) 0.26f else 0.16f)
-    val primaryBlend = intensity * (if (isDark) 0.45f else 0.28f)
+    val unifiedSceneTint = lerp(ambientPalette.topColor, ambientPalette.bottomColor, 0.5f)
+    val controlTintStrength = when (settings.controlPreset) {
+        ControlPalettePreset.MATERIAL_TONAL -> 0.22f
+        ControlPalettePreset.INDIGO_SURFACE -> 0.07f
+        ControlPalettePreset.TEAL_SURFACE -> 0.07f
+        ControlPalettePreset.MONOCHROME -> 0.0f
+    }
+    val deckBlend = intensity * 0.36f
+    val surfaceBlend = intensity * controlTintStrength
+    val accentBlend = when (settings.controlPreset) {
+        ControlPalettePreset.MATERIAL_TONAL -> intensity * 0.32f
+        ControlPalettePreset.INDIGO_SURFACE -> intensity * 0.10f
+        ControlPalettePreset.TEAL_SURFACE -> intensity * 0.10f
+        ControlPalettePreset.MONOCHROME -> 0.0f
+    }
 
     val targetTop = if (settings.liveAmbientTheme) {
         lerp(base.deckTop, ambientPalette.topColor, deckBlend)
@@ -280,37 +308,42 @@ fun rememberResolvedControlTheme(
     } else staticTheme.deckBottom
 
     val targetBloom = if (settings.liveAmbientTheme) {
-        lerp(base.ambientBloom, ambientPalette.dockHighlight, intensity * 0.85f)
+        lerp(base.ambientBloom, ambientPalette.dockHighlight, intensity * 0.80f)
     } else staticTheme.ambientBloom
 
-    val targetHousing = if (settings.liveAmbientTheme) {
-        lerp(base.padHousing, ambientPalette.bottomColor, housingBlend)
+    val targetHousing = if (settings.liveAmbientTheme && surfaceBlend > 0f) {
+        lerp(base.padHousing, unifiedSceneTint, surfaceBlend)
     } else staticTheme.padHousing
 
-    val targetButton = if (settings.liveAmbientTheme) {
-        lerp(base.buttonSurface, ambientPalette.topColor, buttonBlend)
+    val targetButton = if (settings.liveAmbientTheme && surfaceBlend > 0f) {
+        lerp(base.buttonSurface, unifiedSceneTint, surfaceBlend)
     } else staticTheme.buttonSurface
 
-    val targetPrimaryAction = if (settings.liveAmbientTheme) {
-        lerp(base.primaryActionSurface, ambientPalette.dockHighlight, primaryBlend)
+    val targetPrimaryAction = if (settings.liveAmbientTheme && accentBlend > 0f) {
+        lerp(base.primaryActionSurface, ambientPalette.dockHighlight, accentBlend)
     } else staticTheme.primaryActionSurface
 
-    val targetSecondaryAction = if (settings.liveAmbientTheme) {
-        lerp(base.secondaryActionSurface, ambientPalette.bottomColor, buttonBlend)
+    val targetSecondaryAction = if (settings.liveAmbientTheme && surfaceBlend > 0f) {
+        lerp(base.secondaryActionSurface, unifiedSceneTint, surfaceBlend)
     } else staticTheme.secondaryActionSurface
 
-    val targetAccent = if (settings.liveAmbientTheme) {
-        lerp(base.accent, ambientPalette.dockHighlight, intensity * 0.72f)
+    val targetAccent = if (settings.liveAmbientTheme && accentBlend > 0f) {
+        lerp(base.accent, ambientPalette.dockHighlight, accentBlend)
     } else staticTheme.accent
 
-    val animTop by animateColorAsState(targetTop, tween(420), label = "m3_deck_top")
-    val animBottom by animateColorAsState(targetBottom, tween(420), label = "m3_deck_bottom")
-    val animBloom by animateColorAsState(targetBloom, tween(420), label = "m3_deck_bloom")
-    val animHousing by animateColorAsState(targetHousing, tween(420), label = "m3_pad_housing")
-    val animButton by animateColorAsState(targetButton, tween(420), label = "m3_btn_surface")
-    val animPrimaryAction by animateColorAsState(targetPrimaryAction, tween(420), label = "m3_primary_action")
-    val animSecondaryAction by animateColorAsState(targetSecondaryAction, tween(420), label = "m3_secondary_action")
-    val animAccent by animateColorAsState(targetAccent, tween(420), label = "m3_accent")
+    val targetOutline = if (settings.liveAmbientTheme && surfaceBlend > 0f) {
+        lerp(base.outline, unifiedSceneTint.copy(alpha = base.outline.alpha), surfaceBlend)
+    } else staticTheme.outline
+
+    val animTop by animateColorAsState(targetTop, tween(280), label = "m3_deck_top")
+    val animBottom by animateColorAsState(targetBottom, tween(280), label = "m3_deck_bottom")
+    val animBloom by animateColorAsState(targetBloom, tween(280), label = "m3_deck_bloom")
+    val animHousing by animateColorAsState(targetHousing, tween(280), label = "m3_pad_housing")
+    val animButton by animateColorAsState(targetButton, tween(280), label = "m3_btn_surface")
+    val animPrimaryAction by animateColorAsState(targetPrimaryAction, tween(280), label = "m3_primary_action")
+    val animSecondaryAction by animateColorAsState(targetSecondaryAction, tween(280), label = "m3_secondary_action")
+    val animAccent by animateColorAsState(targetAccent, tween(280), label = "m3_accent")
+    val animOutline by animateColorAsState(targetOutline, tween(280), label = "m3_outline")
 
     return staticTheme.copy(
         deckTop = animTop,
@@ -320,15 +353,17 @@ fun rememberResolvedControlTheme(
         buttonSurface = animButton,
         primaryActionSurface = animPrimaryAction,
         secondaryActionSurface = animSecondaryAction,
-        accent = animAccent
+        accent = animAccent,
+        outline = animOutline
     )
 }
 
 /**
  * YouTube-style Ambient Mode backdrop for the virtual control deck:
- * - When Live Ambient is ON: extends the blurred, mirrored edge of the running game framebuffer
- *   outward from the seam (downward in Portrait, leftward/rightward in Landscape) over a pure
- *   OLED black base with heavy optical blur and smooth exponential cinema falloff into black.
+ * - When Live Ambient is ON: extends the mirrored edge of the running game framebuffer outward from
+ *   the seam (downward in Portrait, leftward/rightward in Landscape) over a pure OLED black base.
+ *   At Light blur = 0% it reflects at exact native pixel resolution with zero blur or patches;
+ *   as Light blur increases (1%..100%) it smoothly diffuses via hardware GPU blur into cinema glow.
  * - When Live Ambient is OFF: renders the user's chosen Controls Background Colour (default black).
  */
 @Composable
@@ -345,7 +380,8 @@ fun AmbientControlBackdrop(
 ) {
     val glowAlpha = ambientIntensity.coerceIn(0f, 1.0f)
     val clampedBlur = ambientBlur.coerceIn(0f, 1.0f)
-    val gpuBlurRadius = (clampedBlur * 52f).dp
+    val isUnblurred = clampedBlur <= 0.01f
+    val gpuBlurRadius = (clampedBlur * 48f).dp
 
     Box(
         modifier = modifier
@@ -354,16 +390,16 @@ fun AmbientControlBackdrop(
     ) {
         if (isLiveAmbient) {
             if (glowAlpha > 0.005f) {
-                // Layer 1: Extended mirrored game edge; at Light blur = 0% skips GPU blur so
-                // game shapes remain recognizable, and scales smoothly up to 52.dp optical diffusion
+                // Layer 1: Native mirrored game edge; at blur = 0% skips GPU blur and draws 1:1 pixel-crisp
+                // without downsampling patches, scaling smoothly up to 48.dp optical diffusion at 100%.
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (clampedBlur > 0.01f) {
+                            if (!isUnblurred) {
                                 Modifier.blur(
                                     radius = gpuBlurRadius,
-                                    edgeTreatment = BlurredEdgeTreatment.Unbounded
+                                    edgeTreatment = BlurredEdgeTreatment.Rectangle
                                 )
                             } else {
                                 Modifier
@@ -382,7 +418,7 @@ fun AmbientControlBackdrop(
                                 size.width.toInt().coerceAtLeast(1),
                                 size.height.toInt().coerceAtLeast(1)
                             ),
-                            filterQuality = if (clampedBlur <= 0.01f) FilterQuality.Medium else FilterQuality.High
+                            filterQuality = if (isUnblurred) FilterQuality.None else FilterQuality.Low
                         )
                     } else {
                         val previewColors = listOf(theme.ambientBloom, theme.deckTop, theme.accent)
@@ -396,14 +432,15 @@ fun AmbientControlBackdrop(
                 }
             }
 
-            // Layer 2: YouTube-style smooth exponential cinema falloff melting into pure OLED black
+            // Layer 2: Smooth exponential cinema falloff melting cleanly into pure OLED black
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val seamAlpha = if (isUnblurred) 0.02f else 0.08f
                 val falloffBrush = when (edgeDirection) {
                     AmbientEdgeDirection.TOP_SEAM -> Brush.verticalGradient(
-                        0.00f to Color.Black.copy(alpha = 0.08f),
-                        0.18f to Color.Black.copy(alpha = 0.24f),
-                        0.44f to Color.Black.copy(alpha = 0.58f),
-                        0.74f to Color.Black.copy(alpha = 0.86f),
+                        0.00f to Color.Black.copy(alpha = seamAlpha),
+                        0.18f to Color.Black.copy(alpha = 0.22f),
+                        0.46f to Color.Black.copy(alpha = 0.56f),
+                        0.76f to Color.Black.copy(alpha = 0.85f),
                         1.00f to Color.Black.copy(alpha = 0.98f),
                         startY = 0f,
                         endY = size.height
@@ -411,19 +448,19 @@ fun AmbientControlBackdrop(
 
                     AmbientEdgeDirection.RIGHT_SEAM -> Brush.horizontalGradient(
                         0.00f to Color.Black.copy(alpha = 0.98f),
-                        0.26f to Color.Black.copy(alpha = 0.86f),
-                        0.56f to Color.Black.copy(alpha = 0.58f),
-                        0.82f to Color.Black.copy(alpha = 0.24f),
-                        1.00f to Color.Black.copy(alpha = 0.08f),
+                        0.24f to Color.Black.copy(alpha = 0.85f),
+                        0.54f to Color.Black.copy(alpha = 0.56f),
+                        0.82f to Color.Black.copy(alpha = 0.22f),
+                        1.00f to Color.Black.copy(alpha = seamAlpha),
                         startX = 0f,
                         endX = size.width
                     )
 
                     AmbientEdgeDirection.LEFT_SEAM -> Brush.horizontalGradient(
-                        0.00f to Color.Black.copy(alpha = 0.08f),
-                        0.18f to Color.Black.copy(alpha = 0.24f),
-                        0.44f to Color.Black.copy(alpha = 0.58f),
-                        0.74f to Color.Black.copy(alpha = 0.86f),
+                        0.00f to Color.Black.copy(alpha = seamAlpha),
+                        0.18f to Color.Black.copy(alpha = 0.22f),
+                        0.46f to Color.Black.copy(alpha = 0.56f),
+                        0.76f to Color.Black.copy(alpha = 0.85f),
                         1.00f to Color.Black.copy(alpha = 0.98f),
                         startX = 0f,
                         endX = size.width
@@ -431,20 +468,20 @@ fun AmbientControlBackdrop(
                 }
                 drawRect(brush = falloffBrush)
 
-                // Soft perpendicular atmospheric edge vignette so light feels organic across the deck
+                val vignetteAlpha = if (isUnblurred) 0.10f else 0.18f
                 val sideVignette = when (edgeDirection) {
                     AmbientEdgeDirection.TOP_SEAM -> Brush.horizontalGradient(
-                        0.00f to Color.Black.copy(alpha = 0.18f),
-                        0.14f to Color.Transparent,
-                        0.86f to Color.Transparent,
-                        1.00f to Color.Black.copy(alpha = 0.18f)
+                        0.00f to Color.Black.copy(alpha = vignetteAlpha),
+                        0.12f to Color.Transparent,
+                        0.88f to Color.Transparent,
+                        1.00f to Color.Black.copy(alpha = vignetteAlpha)
                     )
 
                     AmbientEdgeDirection.RIGHT_SEAM, AmbientEdgeDirection.LEFT_SEAM -> Brush.verticalGradient(
-                        0.00f to Color.Black.copy(alpha = 0.18f),
-                        0.14f to Color.Transparent,
-                        0.86f to Color.Transparent,
-                        1.00f to Color.Black.copy(alpha = 0.18f)
+                        0.00f to Color.Black.copy(alpha = vignetteAlpha),
+                        0.12f to Color.Transparent,
+                        0.88f to Color.Transparent,
+                        1.00f to Color.Black.copy(alpha = vignetteAlpha)
                     )
                 }
                 drawRect(brush = sideVignette)

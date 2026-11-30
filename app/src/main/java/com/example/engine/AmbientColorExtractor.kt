@@ -32,62 +32,72 @@ data class AmbientEdgeFrames(
 )
 
 /**
- * Zero-allocation, double-buffered YouTube / Morphe Enhanced Ambient Mode edge sampler:
- * - Higher-resolution 96x48 (portrait) / 48x96 (landscape) mirrored edge capture so Light blur = 0%
- *   genuinely preserves recognizable game shapes right next to the viewport
+ * Zero-allocation, double-buffered Ambient Mode edge sampler:
+ * - Native 1:1 mirrored resolution (240x160 portrait, 120x240 landscape) so Light blur = 0%
+ *   produces a crisp, patch-free, pixel-aligned mirror reflection of the game screen
  * - Frame-rate-independent exponential Light smoothing: alpha = 1 - exp(-dt / tau), with 0s = instant tracking
- * - Continuous Light blur (0%..100%): 0 passes at 0% scaling smoothly up to multi-pass separable Gaussian blur
+ * - On Android 12+ (API 31+), hardware-accelerated GPU RenderEffect blur handles Light blur smoothly
+ *   at full native resolution with zero CPU blur overhead; on Android 11 (API 30), uses a fast
+ *   area-averaged multi-pass separable Gaussian blur fallback when blur > 0%.
  */
 class AmbientEdgeSampler {
 
     companion object {
-        private const val PORTRAIT_W = 96
-        private const val PORTRAIT_H = 48
-        private const val LAND_W = 48
-        private const val LAND_H = 96
-        private const val EDGE_DEPTH_FRACTION = 0.48f
-        private const val MAX_BLUR_PASSES = 6
+        // Native 1:1 resolution matching 240x320 (portrait) and 320x240 (landscape) framebuffers
+        private const val PORTRAIT_NATIVE_W = 240
+        private const val PORTRAIT_NATIVE_H = 160
+        private const val LAND_NATIVE_W = 120
+        private const val LAND_NATIVE_H = 240
+
+        // Compact CPU-blur buffers used only on Android 11 (API 30) when blur > 0%
+        private const val PORTRAIT_CPU_BLUR_W = 96
+        private const val PORTRAIT_CPU_BLUR_H = 64
+        private const val LAND_CPU_BLUR_W = 48
+        private const val LAND_CPU_BLUR_H = 96
+
+        private const val MAX_CPU_BLUR_PASSES = 9
 
         /**
-         * Generates a vivid preview edge bitmap containing distinct geometric color zones
-         * so the Ambient mode settings preview demonstrates Light blur (sharp shapes at 0% -> creamy glow at 100%)
-         * and Light strength in real time.
+         * Generates a crisp, high-resolution preview edge bitmap containing distinct geometric
+         * color zones so the Ambient mode settings preview demonstrates Light blur (razor-clean
+         * reflection at 0% -> creamy cinema glow at 100%) and Light strength in real time.
          */
         fun createPreviewEdgeBitmap(blurAmount: Float): Bitmap {
-            val w = 72
-            val h = 36
+            val clampedBlur = blurAmount.coerceIn(0f, 1f)
+            val useCpuBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && clampedBlur > 0.01f
+            val w = if (useCpuBlur) 96 else 240
+            val h = if (useCpuBlur) 48 else 120
             val bufA = FloatArray(w * h * 3)
             val bufB = FloatArray(w * h * 3)
             val pixels = IntArray(w * h)
 
             var idx = 0
             for (y in 0 until h) {
-                val ny = y.toFloat() / (h - 1)
+                val ny = y.toFloat() / max(1, h - 1)
                 for (x in 0 until w) {
-                    val nx = x.toFloat() / (w - 1)
-                    // Distinct scene shapes mimicking a live colorful J2ME game bottom edge
+                    val nx = x.toFloat() / max(1, w - 1)
                     val r: Float
                     val g: Float
                     val b: Float
                     when {
-                        // Left glowing cyan/emerald crystal zone
-                        nx < 0.30f && ny < 0.65f -> {
-                            r = 22f; g = 215f; b = 235f
+                        // Left cyan/emerald crystal zone
+                        nx < 0.30f && ny < 0.72f -> {
+                            r = 24f; g = 212f; b = 235f
                         }
-                        // Center-left warm sunset / fire burst shape
-                        nx in 0.30f..0.56f && ((nx - 0.43f) * (nx - 0.43f) + (ny - 0.25f) * (ny - 0.25f) < 0.09f) -> {
-                            r = 255f; g = 148f; b = 36f
+                        // Center-left warm amber/coral burst
+                        nx in 0.30f..0.58f && ((nx - 0.44f) * (nx - 0.44f) + (ny - 0.30f) * (ny - 0.30f) < 0.09f) -> {
+                            r = 255f; g = 148f; b = 42f
                         }
-                        // Center deep indigo night sky backdrop
+                        // Center deep indigo backdrop
                         nx in 0.30f..0.68f -> {
-                            r = 68f; g = 74f; b = 225f
+                            r = 72f; g = 82f; b = 228f
                         }
-                        // Right neon magenta / crimson pillar
-                        nx > 0.68f && ny < 0.78f -> {
-                            r = 242f; g = 48f; b = 148f
+                        // Right magenta/rose pillar
+                        nx > 0.68f && ny < 0.80f -> {
+                            r = 240f; g = 52f; b = 148f
                         }
                         else -> {
-                            r = 28f; g = 40f; b = 92f
+                            r = 26f; g = 38f; b = 88f
                         }
                     }
                     bufA[idx] = r
@@ -97,7 +107,9 @@ class AmbientEdgeSampler {
                 }
             }
 
-            applyContinuousBlur(bufA, bufB, w, h, blurAmount.coerceIn(0f, 1f))
+            if (useCpuBlur) {
+                applyContinuousBlur(bufA, bufB, w, h, clampedBlur)
+            }
 
             var p3 = 0
             for (i in 0 until w * h) {
@@ -120,12 +132,7 @@ class AmbientEdgeSampler {
             outH: Int,
             blurAmount: Float
         ) {
-            val maxPasses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MAX_BLUR_PASSES
-            } else {
-                MAX_BLUR_PASSES + 4
-            }
-            val scaledPasses = blurAmount.coerceIn(0f, 1f) * maxPasses
+            val scaledPasses = blurAmount.coerceIn(0f, 1f) * MAX_CPU_BLUR_PASSES
             if (scaledPasses <= 0.001f) return
             val wholePasses = floor(scaledPasses).toInt()
             val frac = scaledPasses - wholePasses
@@ -135,7 +142,6 @@ class AmbientEdgeSampler {
             }
             if (frac > 0.01f) {
                 val totalFloats = outW * outH * 3
-                // Snapshot pre-pass into bufB via a temporary blend using a single step
                 val pre = bufA.copyOf(totalFloats)
                 runSingleBlurPass(bufA, bufB, outW, outH, step = if (wholePasses >= 3) 2 else 1)
                 val invFrac = 1f - frac
@@ -183,32 +189,57 @@ class AmbientEdgeSampler {
         }
     }
 
-    private val portraitBitmaps = arrayOf(
-        Bitmap.createBitmap(PORTRAIT_W, PORTRAIT_H, Bitmap.Config.ARGB_8888),
-        Bitmap.createBitmap(PORTRAIT_W, PORTRAIT_H, Bitmap.Config.ARGB_8888)
+    // Native 1:1 mirrored double-buffered bitmaps (zero downsampling patches)
+    private val portraitNativeBitmaps = arrayOf(
+        Bitmap.createBitmap(PORTRAIT_NATIVE_W, PORTRAIT_NATIVE_H, Bitmap.Config.ARGB_8888),
+        Bitmap.createBitmap(PORTRAIT_NATIVE_W, PORTRAIT_NATIVE_H, Bitmap.Config.ARGB_8888)
     )
-    private val leftBitmaps = arrayOf(
-        Bitmap.createBitmap(LAND_W, LAND_H, Bitmap.Config.ARGB_8888),
-        Bitmap.createBitmap(LAND_W, LAND_H, Bitmap.Config.ARGB_8888)
+    private val leftNativeBitmaps = arrayOf(
+        Bitmap.createBitmap(LAND_NATIVE_W, LAND_NATIVE_H, Bitmap.Config.ARGB_8888),
+        Bitmap.createBitmap(LAND_NATIVE_W, LAND_NATIVE_H, Bitmap.Config.ARGB_8888)
     )
-    private val rightBitmaps = arrayOf(
-        Bitmap.createBitmap(LAND_W, LAND_H, Bitmap.Config.ARGB_8888),
-        Bitmap.createBitmap(LAND_W, LAND_H, Bitmap.Config.ARGB_8888)
+    private val rightNativeBitmaps = arrayOf(
+        Bitmap.createBitmap(LAND_NATIVE_W, LAND_NATIVE_H, Bitmap.Config.ARGB_8888),
+        Bitmap.createBitmap(LAND_NATIVE_W, LAND_NATIVE_H, Bitmap.Config.ARGB_8888)
     )
 
-    // Smoothed float RGB buffers (3 floats per cell)
-    private val portraitSmooth = FloatArray(PORTRAIT_W * PORTRAIT_H * 3)
-    private val leftSmooth = FloatArray(LAND_W * LAND_H * 3)
-    private val rightSmooth = FloatArray(LAND_W * LAND_H * 3)
+    // Smoothed float RGB buffers for native 1:1 mode
+    private val portraitNativeSmooth = FloatArray(PORTRAIT_NATIVE_W * PORTRAIT_NATIVE_H * 3)
+    private val leftNativeSmooth = FloatArray(LAND_NATIVE_W * LAND_NATIVE_H * 3)
+    private val rightNativeSmooth = FloatArray(LAND_NATIVE_W * LAND_NATIVE_H * 3)
+    private val nativeArgbScratch = IntArray(max(PORTRAIT_NATIVE_W * PORTRAIT_NATIVE_H, LAND_NATIVE_W * LAND_NATIVE_H))
 
-    // Reusable scratch buffers for multi-pass separable blur
-    private val maxCells = max(PORTRAIT_W * PORTRAIT_H, LAND_W * LAND_H)
-    private val blurA = FloatArray(maxCells * 3)
-    private val blurB = FloatArray(maxCells * 3)
-    private val argbScratch = IntArray(maxCells)
+    // API 30 CPU-blur fallback buffers (allocated lazily only on Android 11)
+    private val portraitCpuBlurBitmaps by lazy {
+        arrayOf(
+            Bitmap.createBitmap(PORTRAIT_CPU_BLUR_W, PORTRAIT_CPU_BLUR_H, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(PORTRAIT_CPU_BLUR_W, PORTRAIT_CPU_BLUR_H, Bitmap.Config.ARGB_8888)
+        )
+    }
+    private val leftCpuBlurBitmaps by lazy {
+        arrayOf(
+            Bitmap.createBitmap(LAND_CPU_BLUR_W, LAND_CPU_BLUR_H, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(LAND_CPU_BLUR_W, LAND_CPU_BLUR_H, Bitmap.Config.ARGB_8888)
+        )
+    }
+    private val rightCpuBlurBitmaps by lazy {
+        arrayOf(
+            Bitmap.createBitmap(LAND_CPU_BLUR_W, LAND_CPU_BLUR_H, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(LAND_CPU_BLUR_W, LAND_CPU_BLUR_H, Bitmap.Config.ARGB_8888)
+        )
+    }
+    private val portraitCpuBlurSmooth by lazy { FloatArray(PORTRAIT_CPU_BLUR_W * PORTRAIT_CPU_BLUR_H * 3) }
+    private val leftCpuBlurSmooth by lazy { FloatArray(LAND_CPU_BLUR_W * LAND_CPU_BLUR_H * 3) }
+    private val rightCpuBlurSmooth by lazy { FloatArray(LAND_CPU_BLUR_W * LAND_CPU_BLUR_H * 3) }
+    private val cpuBlurMaxCells = max(PORTRAIT_CPU_BLUR_W * PORTRAIT_CPU_BLUR_H, LAND_CPU_BLUR_W * LAND_CPU_BLUR_H)
+    private val cpuBlurA by lazy { FloatArray(cpuBlurMaxCells * 3) }
+    private val cpuBlurB by lazy { FloatArray(cpuBlurMaxCells * 3) }
+    private val cpuBlurArgbScratch by lazy { IntArray(cpuBlurMaxCells) }
 
     private var portraitInitialized = false
     private var landscapeInitialized = false
+    private var lastPortraitUsedCpuBlur = false
+    private var lastLandscapeUsedCpuBlur = false
     private var swapIndex = 0
     private var revision = 0L
 
@@ -224,7 +255,7 @@ class AmbientEdgeSampler {
         revision++
 
         // Frame-rate-independent exponential smoothing:
-        // smoothingSeconds == 0 -> alpha = 1f (follows the game closely with zero lag)
+        // smoothingSeconds == 0 -> alpha = 1f (instant zero-lag tracking)
         // smoothingSeconds > 0  -> alpha = 1 - exp(-dt / tau)
         val clampedSmoothing = smoothingSeconds.coerceIn(0f, 2.0f)
         val computedAlpha = if (clampedSmoothing <= 0.005f) {
@@ -235,85 +266,125 @@ class AmbientEdgeSampler {
                 .coerceIn(0.015f, 1f)
         }
         val clampedBlur = blurAmount.coerceIn(0f, 1f)
+        val useCpuBlur = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && clampedBlur > 0.01f
 
         return if (isLandscape) {
-            val alpha = if (immediate || !landscapeInitialized) 1f else computedAlpha
+            val modeChanged = useCpuBlur != lastLandscapeUsedCpuBlur
+            val alpha = if (immediate || !landscapeInitialized || modeChanged) 1f else computedAlpha
             landscapeInitialized = true
+            lastLandscapeUsedCpuBlur = useCpuBlur
 
-            // Left extension: left 48% of game mirrored horizontally so rightmost col touches x=0 seamlessly
-            sampleRegion(
-                fb = framebuffer,
-                outW = LAND_W,
-                outH = LAND_H,
-                smoothBuf = leftSmooth,
-                temporalAlpha = alpha,
-                blurAmount = clampedBlur,
-                targetBitmap = leftBitmaps[swapIndex],
-                srcXMapper = { gx, gw, srcW ->
-                    val distFromSeam = (gw - 1 - gx).toFloat() / max(1, gw - 1).toFloat()
-                    (distFromSeam * EDGE_DEPTH_FRACTION * (srcW - 1)).toInt()
-                },
-                srcYMapper = { gy, gh, srcH ->
-                    (gy.toFloat() / max(1, gh - 1).toFloat() * (srcH - 1)).toInt()
-                }
-            )
-
-            // Right extension: right 48% of game mirrored horizontally so leftmost col touches x=w-1 seamlessly
-            sampleRegion(
-                fb = framebuffer,
-                outW = LAND_W,
-                outH = LAND_H,
-                smoothBuf = rightSmooth,
-                temporalAlpha = alpha,
-                blurAmount = clampedBlur,
-                targetBitmap = rightBitmaps[swapIndex],
-                srcXMapper = { gx, gw, srcW ->
-                    val distFromSeam = gx.toFloat() / max(1, gw - 1).toFloat()
-                    ((1f - distFromSeam * EDGE_DEPTH_FRACTION) * (srcW - 1)).toInt()
-                },
-                srcYMapper = { gy, gh, srcH ->
-                    (gy.toFloat() / max(1, gh - 1).toFloat() * (srcH - 1)).toInt()
-                }
-            )
-
-            AmbientEdgeFrames(
-                bottomExtension = null,
-                leftExtension = leftBitmaps[swapIndex],
-                rightExtension = rightBitmaps[swapIndex],
-                revision = revision
-            )
+            if (useCpuBlur) {
+                sampleCpuBlurredRegion(
+                    fb = framebuffer,
+                    outW = LAND_CPU_BLUR_W,
+                    outH = LAND_CPU_BLUR_H,
+                    smoothBuf = leftCpuBlurSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = leftCpuBlurBitmaps[swapIndex],
+                    isPortraitBottom = false,
+                    isLandscapeLeft = true
+                )
+                sampleCpuBlurredRegion(
+                    fb = framebuffer,
+                    outW = LAND_CPU_BLUR_W,
+                    outH = LAND_CPU_BLUR_H,
+                    smoothBuf = rightCpuBlurSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = rightCpuBlurBitmaps[swapIndex],
+                    isPortraitBottom = false,
+                    isLandscapeLeft = false
+                )
+                AmbientEdgeFrames(
+                    bottomExtension = null,
+                    leftExtension = leftCpuBlurBitmaps[swapIndex],
+                    rightExtension = rightCpuBlurBitmaps[swapIndex],
+                    revision = revision
+                )
+            } else {
+                sampleNativeRegion(
+                    fb = framebuffer,
+                    outW = LAND_NATIVE_W,
+                    outH = LAND_NATIVE_H,
+                    smoothBuf = leftNativeSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = leftNativeBitmaps[swapIndex],
+                    isPortraitBottom = false,
+                    isLandscapeLeft = true
+                )
+                sampleNativeRegion(
+                    fb = framebuffer,
+                    outW = LAND_NATIVE_W,
+                    outH = LAND_NATIVE_H,
+                    smoothBuf = rightNativeSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = rightNativeBitmaps[swapIndex],
+                    isPortraitBottom = false,
+                    isLandscapeLeft = false
+                )
+                AmbientEdgeFrames(
+                    bottomExtension = null,
+                    leftExtension = leftNativeBitmaps[swapIndex],
+                    rightExtension = rightNativeBitmaps[swapIndex],
+                    revision = revision
+                )
+            }
         } else {
-            val alpha = if (immediate || !portraitInitialized) 1f else computedAlpha
+            val modeChanged = useCpuBlur != lastPortraitUsedCpuBlur
+            val alpha = if (immediate || !portraitInitialized || modeChanged) 1f else computedAlpha
             portraitInitialized = true
+            lastPortraitUsedCpuBlur = useCpuBlur
 
-            // Bottom extension: bottom 48% of game mirrored vertically so row 0 touches y=h-1 seamlessly
-            sampleRegion(
-                fb = framebuffer,
-                outW = PORTRAIT_W,
-                outH = PORTRAIT_H,
-                smoothBuf = portraitSmooth,
-                temporalAlpha = alpha,
-                blurAmount = clampedBlur,
-                targetBitmap = portraitBitmaps[swapIndex],
-                srcXMapper = { gx, gw, srcW ->
-                    (gx.toFloat() / max(1, gw - 1).toFloat() * (srcW - 1)).toInt()
-                },
-                srcYMapper = { gy, gh, srcH ->
-                    val distFromSeam = gy.toFloat() / max(1, gh - 1).toFloat()
-                    ((1f - distFromSeam * EDGE_DEPTH_FRACTION) * (srcH - 1)).toInt()
-                }
-            )
-
-            AmbientEdgeFrames(
-                bottomExtension = portraitBitmaps[swapIndex],
-                leftExtension = null,
-                rightExtension = null,
-                revision = revision
-            )
+            if (useCpuBlur) {
+                sampleCpuBlurredRegion(
+                    fb = framebuffer,
+                    outW = PORTRAIT_CPU_BLUR_W,
+                    outH = PORTRAIT_CPU_BLUR_H,
+                    smoothBuf = portraitCpuBlurSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = portraitCpuBlurBitmaps[swapIndex],
+                    isPortraitBottom = true,
+                    isLandscapeLeft = false
+                )
+                AmbientEdgeFrames(
+                    bottomExtension = portraitCpuBlurBitmaps[swapIndex],
+                    leftExtension = null,
+                    rightExtension = null,
+                    revision = revision
+                )
+            } else {
+                sampleNativeRegion(
+                    fb = framebuffer,
+                    outW = PORTRAIT_NATIVE_W,
+                    outH = PORTRAIT_NATIVE_H,
+                    smoothBuf = portraitNativeSmooth,
+                    temporalAlpha = alpha,
+                    blurAmount = clampedBlur,
+                    targetBitmap = portraitNativeBitmaps[swapIndex],
+                    isPortraitBottom = true,
+                    isLandscapeLeft = false
+                )
+                AmbientEdgeFrames(
+                    bottomExtension = portraitNativeBitmaps[swapIndex],
+                    leftExtension = null,
+                    rightExtension = null,
+                    revision = revision
+                )
+            }
         }
     }
 
-    private inline fun sampleRegion(
+    /**
+     * Exact 1:1 native pixel mirror capture (240x160 portrait / 120x240 landscape).
+     * Eliminates low-res downsampling patches completely when Light blur = 0%, and provides
+     * clean full-resolution input to the GPU RenderEffect blur when Light blur > 0%.
+     */
+    private fun sampleNativeRegion(
         fb: J2meFramebuffer,
         outW: Int,
         outH: Int,
@@ -321,42 +392,185 @@ class AmbientEdgeSampler {
         temporalAlpha: Float,
         blurAmount: Float,
         targetBitmap: Bitmap,
-        srcXMapper: (gx: Int, gw: Int, srcW: Int) -> Int,
-        srcYMapper: (gy: Int, gh: Int, srcH: Int) -> Int
+        isPortraitBottom: Boolean,
+        isLandscapeLeft: Boolean
+    ) {
+        val pixels = fb.pixels
+        val srcW = fb.width
+        val srcH = fb.height
+        val instant = temporalAlpha >= 0.999f
+        val unblurred = blurAmount <= 0.01f
+        val invAlpha = 1f - temporalAlpha
+
+        // At blur = 0%, preserve exact original game colors (zero saturation/exposure patch distortion).
+        // As blur rises toward 100%, gently lift vibrance so heavily diffused ambient glow stays vivid.
+        val satBoost = if (unblurred) 1.0f else (1.0f + 0.24f * blurAmount)
+        val expBoost = if (unblurred) 1.0f else (1.0f + 0.08f * blurAmount)
+
+        // Ultra-fast direct 1:1 copy when instant tracking + unblurred reflection
+        if (instant && unblurred) {
+            var dstIdx = 0
+            if (isPortraitBottom) {
+                for (gy in 0 until outH) {
+                    val sy = (srcH - 1 - gy).coerceIn(0, srcH - 1)
+                    val rowOff = sy * srcW
+                    if (srcW == outW) {
+                        for (gx in 0 until outW) {
+                            val argb = pixels[rowOff + gx] or (0xFF shl 24)
+                            nativeArgbScratch[dstIdx] = argb
+                            val s3 = dstIdx * 3
+                            smoothBuf[s3] = ((argb ushr 16) and 0xFF).toFloat()
+                            smoothBuf[s3 + 1] = ((argb ushr 8) and 0xFF).toFloat()
+                            smoothBuf[s3 + 2] = (argb and 0xFF).toFloat()
+                            dstIdx++
+                        }
+                    } else {
+                        for (gx in 0 until outW) {
+                            val sx = (gx * (srcW - 1) / max(1, outW - 1)).coerceIn(0, srcW - 1)
+                            val argb = pixels[rowOff + sx] or (0xFF shl 24)
+                            nativeArgbScratch[dstIdx] = argb
+                            val s3 = dstIdx * 3
+                            smoothBuf[s3] = ((argb ushr 16) and 0xFF).toFloat()
+                            smoothBuf[s3 + 1] = ((argb ushr 8) and 0xFF).toFloat()
+                            smoothBuf[s3 + 2] = (argb and 0xFF).toFloat()
+                            dstIdx++
+                        }
+                    }
+                }
+            } else {
+                for (gy in 0 until outH) {
+                    val sy = if (srcH == outH) gy else (gy * (srcH - 1) / max(1, outH - 1)).coerceIn(0, srcH - 1)
+                    val rowOff = sy * srcW
+                    for (gx in 0 until outW) {
+                        val sx = if (isLandscapeLeft) {
+                            (outW - 1 - gx).coerceIn(0, srcW - 1)
+                        } else {
+                            (srcW - 1 - gx).coerceIn(0, srcW - 1)
+                        }
+                        val argb = pixels[rowOff + sx] or (0xFF shl 24)
+                        nativeArgbScratch[dstIdx] = argb
+                        val s3 = dstIdx * 3
+                        smoothBuf[s3] = ((argb ushr 16) and 0xFF).toFloat()
+                        smoothBuf[s3 + 1] = ((argb ushr 8) and 0xFF).toFloat()
+                        smoothBuf[s3 + 2] = (argb and 0xFF).toFloat()
+                        dstIdx++
+                    }
+                }
+            }
+            targetBitmap.setPixels(nativeArgbScratch, 0, outW, 0, 0, outW, outH)
+            return
+        }
+
+        // General native 1:1 path (supports temporal smoothing and optional blur vibrance lift)
+        var dstIdx = 0
+        var idx3 = 0
+        for (gy in 0 until outH) {
+            val sy = if (isPortraitBottom) {
+                (srcH - 1 - gy).coerceIn(0, srcH - 1)
+            } else {
+                if (srcH == outH) gy else (gy * (srcH - 1) / max(1, outH - 1)).coerceIn(0, srcH - 1)
+            }
+            val rowOff = sy * srcW
+            for (gx in 0 until outW) {
+                val sx = when {
+                    isPortraitBottom -> if (srcW == outW) gx else (gx * (srcW - 1) / max(1, outW - 1)).coerceIn(0, srcW - 1)
+                    isLandscapeLeft -> (outW - 1 - gx).coerceIn(0, srcW - 1)
+                    else -> (srcW - 1 - gx).coerceIn(0, srcW - 1)
+                }
+                val px = pixels[rowOff + sx]
+                val sr = ((px ushr 16) and 0xFF).toFloat()
+                val sg = ((px ushr 8) and 0xFF).toFloat()
+                val sb = (px and 0xFF).toFloat()
+
+                val r: Float
+                val g: Float
+                val b: Float
+                if (instant) {
+                    r = sr; g = sg; b = sb
+                    smoothBuf[idx3] = r
+                    smoothBuf[idx3 + 1] = g
+                    smoothBuf[idx3 + 2] = b
+                } else {
+                    r = smoothBuf[idx3] * invAlpha + sr * temporalAlpha
+                    g = smoothBuf[idx3 + 1] * invAlpha + sg * temporalAlpha
+                    b = smoothBuf[idx3 + 2] * invAlpha + sb * temporalAlpha
+                    smoothBuf[idx3] = r
+                    smoothBuf[idx3 + 1] = g
+                    smoothBuf[idx3 + 2] = b
+                }
+
+                if (unblurred) {
+                    val nr = r.toInt().coerceIn(0, 255)
+                    val ng = g.toInt().coerceIn(0, 255)
+                    val nb = b.toInt().coerceIn(0, 255)
+                    nativeArgbScratch[dstIdx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+                } else {
+                    val lum = r * 0.299f + g * 0.587f + b * 0.114f
+                    val nr = ((lum + (r - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
+                    val ng = ((lum + (g - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
+                    val nb = ((lum + (b - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
+                    nativeArgbScratch[dstIdx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+                }
+                dstIdx++
+                idx3 += 3
+            }
+        }
+        targetBitmap.setPixels(nativeArgbScratch, 0, outW, 0, 0, outW, outH)
+    }
+
+    /**
+     * Android 11 (API 30) fallback for Light blur > 0%: area-averages the mirrored edge region
+     * cleanly into a compact buffer and applies continuous separable Gaussian blur.
+     */
+    private fun sampleCpuBlurredRegion(
+        fb: J2meFramebuffer,
+        outW: Int,
+        outH: Int,
+        smoothBuf: FloatArray,
+        temporalAlpha: Float,
+        blurAmount: Float,
+        targetBitmap: Bitmap,
+        isPortraitBottom: Boolean,
+        isLandscapeLeft: Boolean
     ) {
         val pixels = fb.pixels
         val srcW = fb.width
         val srcH = fb.height
         val invAlpha = 1f - temporalAlpha
-        val crispCapture = blurAmount <= 0.04f
+        val depthFraction = if (isPortraitBottom) 0.50f else 0.375f
 
-        // 1. Sample mirrored edge pixels (direct crisp sampling at blur=0, 2x2 area average otherwise)
         var idx3 = 0
         for (gy in 0 until outH) {
-            val cy = srcYMapper(gy, outH, srcH).coerceIn(0, srcH - 1)
+            val cy = if (isPortraitBottom) {
+                val dist = gy.toFloat() / max(1, outH - 1).toFloat()
+                ((1f - dist * depthFraction) * (srcH - 1)).toInt().coerceIn(0, srcH - 1)
+            } else {
+                (gy.toFloat() / max(1, outH - 1).toFloat() * (srcH - 1)).toInt().coerceIn(0, srcH - 1)
+            }
             val cy2 = (cy + 1).coerceAtMost(srcH - 1)
             val rowOff = cy * srcW
             val rowOff2 = cy2 * srcW
+
             for (gx in 0 until outW) {
-                val cx = srcXMapper(gx, outW, srcW).coerceIn(0, srcW - 1)
-                val r: Float
-                val g: Float
-                val b: Float
-                if (crispCapture) {
-                    val px = pixels[rowOff + cx]
-                    r = ((px ushr 16) and 0xFF).toFloat()
-                    g = ((px ushr 8) and 0xFF).toFloat()
-                    b = (px and 0xFF).toFloat()
-                } else {
-                    val cx2 = (cx + 1).coerceAtMost(srcW - 1)
-                    val p0 = pixels[rowOff + cx]
-                    val p1 = pixels[rowOff + cx2]
-                    val p2 = pixels[rowOff2 + cx]
-                    val p3 = pixels[rowOff2 + cx2]
-                    r = (((p0 ushr 16) and 0xFF) + ((p1 ushr 16) and 0xFF) + ((p2 ushr 16) and 0xFF) + ((p3 ushr 16) and 0xFF)) * 0.25f
-                    g = (((p0 ushr 8) and 0xFF) + ((p1 ushr 8) and 0xFF) + ((p2 ushr 8) and 0xFF) + ((p3 ushr 8) and 0xFF)) * 0.25f
-                    b = ((p0 and 0xFF) + (p1 and 0xFF) + (p2 and 0xFF) + (p3 and 0xFF)) * 0.25f
+                val cx = when {
+                    isPortraitBottom -> (gx.toFloat() / max(1, outW - 1).toFloat() * (srcW - 1)).toInt().coerceIn(0, srcW - 1)
+                    isLandscapeLeft -> {
+                        val dist = (outW - 1 - gx).toFloat() / max(1, outW - 1).toFloat()
+                        (dist * depthFraction * (srcW - 1)).toInt().coerceIn(0, srcW - 1)
+                    }
+                    else -> {
+                        val dist = gx.toFloat() / max(1, outW - 1).toFloat()
+                        ((1f - dist * depthFraction) * (srcW - 1)).toInt().coerceIn(0, srcW - 1)
+                    }
                 }
+                val cx2 = (cx + 1).coerceAtMost(srcW - 1)
+                val p0 = pixels[rowOff + cx]
+                val p1 = pixels[rowOff + cx2]
+                val p2 = pixels[rowOff2 + cx]
+                val p3 = pixels[rowOff2 + cx2]
+                val r = (((p0 ushr 16) and 0xFF) + ((p1 ushr 16) and 0xFF) + ((p2 ushr 16) and 0xFF) + ((p3 ushr 16) and 0xFF)) * 0.25f
+                val g = (((p0 ushr 8) and 0xFF) + ((p1 ushr 8) and 0xFF) + ((p2 ushr 8) and 0xFF) + ((p3 ushr 8) and 0xFF)) * 0.25f
+                val b = ((p0 and 0xFF) + (p1 and 0xFF) + (p2 and 0xFF) + (p3 and 0xFF)) * 0.25f
 
                 if (temporalAlpha >= 0.999f) {
                     smoothBuf[idx3] = r
@@ -371,29 +585,27 @@ class AmbientEdgeSampler {
             }
         }
 
-        // 2. Copy smoothed buffer to blurA and apply continuous separable Gaussian blur proportional to blurAmount
         val totalFloats = outW * outH * 3
-        System.arraycopy(smoothBuf, 0, blurA, 0, totalFloats)
-        applyContinuousBlur(blurA, blurB, outW, outH, blurAmount)
+        System.arraycopy(smoothBuf, 0, cpuBlurA, 0, totalFloats)
+        applyContinuousBlur(cpuBlurA, cpuBlurB, outW, outH, blurAmount)
 
-        // 3. Apply YouTube-style cinema vibrance & natural exposure (keeps dark scenes genuinely dark)
         val totalPixels = outW * outH
-        val satBoost = 1.12f + 0.22f * blurAmount
-        val expBoost = 1.04f + 0.08f * blurAmount
+        val satBoost = 1.0f + 0.24f * blurAmount
+        val expBoost = 1.0f + 0.08f * blurAmount
         var p3 = 0
         for (i in 0 until totalPixels) {
-            val r = blurA[p3]
-            val g = blurA[p3 + 1]
-            val b = blurA[p3 + 2]
+            val r = cpuBlurA[p3]
+            val g = cpuBlurA[p3 + 1]
+            val b = cpuBlurA[p3 + 2]
             val lum = r * 0.299f + g * 0.587f + b * 0.114f
             val nr = ((lum + (r - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
             val ng = ((lum + (g - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
             val nb = ((lum + (b - lum) * satBoost) * expBoost).toInt().coerceIn(0, 255)
-            argbScratch[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            cpuBlurArgbScratch[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
             p3 += 3
         }
 
-        targetBitmap.setPixels(argbScratch, 0, outW, 0, 0, outW, outH)
+        targetBitmap.setPixels(cpuBlurArgbScratch, 0, outW, 0, 0, outW, outH)
     }
 }
 
