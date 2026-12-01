@@ -1700,7 +1700,7 @@ class MidpNativeBridge(
             "getClipY" -> return true to (fb.clipY - fb.translateY)
             "getClipWidth" -> return true to fb.clipW
             "getClipHeight" -> return true to fb.clipH
-            "fillRect", "fillRoundRect" -> {
+            "fillRect" -> {
                 val rx = intArg(args, 1); val ry = intArg(args, 2)
                 val rw = intArg(args, 3); val rh = intArg(args, 4)
                 if (vm.probeMode && isScreenFb) {
@@ -1708,7 +1708,18 @@ class MidpNativeBridge(
                 }
                 fb.fillRect(rx, ry, rw, rh)
             }
-            "drawRect", "drawRoundRect" -> fb.drawRect(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4))
+            "fillRoundRect" -> {
+                val rx = intArg(args, 1); val ry = intArg(args, 2)
+                val rw = intArg(args, 3); val rh = intArg(args, 4)
+                if (vm.probeMode && isScreenFb) {
+                    vm.probeRecorder?.recordClipOrFill(rx + fb.translateX, ry + fb.translateY, rw, rh)
+                }
+                fb.fillRoundRect(rx, ry, rw, rh, intArg(args, 5), intArg(args, 6))
+            }
+            "drawRect" -> fb.drawRect(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4))
+            "drawRoundRect" -> fb.drawRoundRect(
+                intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4), intArg(args, 5), intArg(args, 6)
+            )
             "drawLine" -> fb.drawLine(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4))
             "copyArea" -> {
                 fb.copyArea(
@@ -1722,14 +1733,18 @@ class MidpNativeBridge(
                 )
             }
             "fillArc" -> {
-                val x = intArg(args, 1); val y = intArg(args, 2)
-                val w = intArg(args, 3); val h = intArg(args, 4)
-                fb.fillCircle(x + w / 2, y + h / 2, min(w, h) / 2)
+                fb.fillArc(
+                    intArg(args, 1), intArg(args, 2),
+                    intArg(args, 3), intArg(args, 4),
+                    intArg(args, 5), intArg(args, 6)
+                )
             }
             "drawArc" -> {
-                val x = intArg(args, 1); val y = intArg(args, 2)
-                val w = intArg(args, 3); val h = intArg(args, 4)
-                fb.drawCircle(x + w / 2, y + h / 2, min(w, h) / 2)
+                fb.drawArc(
+                    intArg(args, 1), intArg(args, 2),
+                    intArg(args, 3), intArg(args, 4),
+                    intArg(args, 5), intArg(args, 6)
+                )
             }
             "fillTriangle" -> {
                 val col = if (args.size >= 8) intArg(args, 7) else fb.currentColor
@@ -1757,12 +1772,7 @@ class MidpNativeBridge(
                 val n = intArg(args, 5)
                 if (xs != null && ys != null && n >= 2) {
                     val col = if (args.size >= 7) intArg(args, 6) else fb.currentColor
-                    for (i in 0 until n) {
-                        val next = (i + 1) % n
-                        if (xOff + i < xs.size && yOff + i < ys.size && xOff + next < xs.size && yOff + next < ys.size) {
-                            fb.drawLine(xs[xOff + i], ys[yOff + i], xs[xOff + next], ys[yOff + next], col)
-                        }
-                    }
+                    fb.drawPolygon(xs, xOff, ys, yOff, n, col)
                 }
             }
             "fillPolygon" -> {
@@ -1773,11 +1783,7 @@ class MidpNativeBridge(
                 val n = intArg(args, 5)
                 if (xs != null && ys != null && n >= 3) {
                     val col = if (args.size >= 7) intArg(args, 6) else fb.currentColor
-                    for (i in 1 until n - 1) {
-                        if (xOff + i + 1 < xs.size && yOff + i + 1 < ys.size) {
-                            fb.fillTriangle(xs[xOff], ys[yOff], xs[xOff + i], ys[yOff + i], xs[xOff + i + 1], ys[yOff + i + 1], col)
-                        }
-                    }
+                    fb.fillPolygon(xs, xOff, ys, yOff, n, col)
                 }
             }
             "drawString" -> {
@@ -1820,7 +1826,7 @@ class MidpNativeBridge(
                     if (vm.probeMode && isScreenFb) {
                         vm.probeRecorder?.recordDrawExtent(dx + fb.translateX, dy + fb.translateY, dw, dh)
                     }
-                    fb.blitRegion(img.currentPixels(), img.width, img.height, 0, 0, img.width, img.height, transform, dx, dy, img.isFullyOpaque)
+                    img.blitTo(fb, 0, 0, img.width, img.height, transform, dx, dy)
                 }
             }
             "drawRegion" -> {
@@ -1842,7 +1848,7 @@ class MidpNativeBridge(
                     if (vm.probeMode && isScreenFb) {
                         vm.probeRecorder?.recordDrawExtent(dx + fb.translateX, dy + fb.translateY, dw, dh)
                     }
-                    fb.blitRegion(img.currentPixels(), img.width, img.height, sx, sy, w, h, transform, dx, dy, img.isFullyOpaque)
+                    img.blitTo(fb, sx, sy, w, h, transform, dx, dy)
                 }
             }
             "drawRGB" -> {

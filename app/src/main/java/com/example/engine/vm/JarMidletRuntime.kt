@@ -8,17 +8,11 @@ import com.example.engine.J2meFramebuffer
 import com.example.engine.RetroToneSynth
 import com.example.engine.games.J2meMidletGame
 import java.io.File
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Runs a resolution-verified (240x320 or 320x240) J2ME .jar MIDlet inside KafeME's
- * full pure-Kotlin CLDC 1.1 / MIDP 2.0 virtual machine.
- *
- * Uses a single dedicated 4MB-stack MIDP Event/Repaint thread (matching real MIDP spec) that:
- * - Processes all queued keyPressed / keyReleased events FIRST with sub-millisecond wakeup latency
- * - Drains Display.callSerially / showNotify / sizeChanged runnables
- * - Services coalesced Canvas.repaint() requests without blocking UI or Dispatchers.Default
+ * J2ME-Loader-architected engine (native Skia Bitmap/Canvas pipeline + serialized MIDP
+ * [J2meEventQueue] + pre-decoded Wordcode IR VM).
  */
 class JarMidletRuntime(
     private val game: J2meGame,
@@ -26,8 +20,6 @@ class JarMidletRuntime(
     private val synth: RetroToneSynth,
     private val haptics: GameHapticsController? = null
 ) : J2meMidletGame {
-
-    private data class QueuedKeyEvent(val keyCode: Int, val pressed: Boolean)
 
     override val resolution: ResolutionProfile = game.resolution
     override var softKeyLeftLabel: String = "L"
@@ -39,9 +31,10 @@ class JarMidletRuntime(
 
     @Volatile
     private var interpreter: JvmInterpreter? = null
-    private var eventThread: Thread? = null
-    private val eventLoopRunning = AtomicBoolean(false)
-    private val keyQueue = ConcurrentLinkedQueue<QueuedKeyEvent>()
+
+    @Volatile
+    private var eventQueue: J2meEventQueue? = null
+
     private var elapsed = 0f
 
     @Volatile
@@ -65,7 +58,6 @@ class JarMidletRuntime(
     override fun startApp() {
         destroyApp()
         hasRequestedExit = false
-        keyQueue.clear()
         val path = game.jarLocalPath ?: return
         val file = File(path)
         if (!file.exists()) return
@@ -89,64 +81,14 @@ class JarMidletRuntime(
                 inputProfile = detected
             }
         )
+        val eq = J2meEventQueue(
+            threadName = "KafeME-EventQueue-${game.id}",
+            vm = vm
+        )
+        vm.attachEventQueue(eq)
         interpreter = vm
-        eventLoopRunning.set(true)
-
-        // Single dedicated 4MB-stack MIDP Event/Boot/Repaint thread:
-        // Never runs heavy game bytecode on Dispatchers.Default, preventing stack overflow / ANR crashes.
-        eventThread = Thread(
-            null,
-            {
-                try {
-                    vm.loadAndStart(game.midletClass)
-                } catch (_: Throwable) {
-                    // Isolate uncaught VM errors/OOM during heavy game boot
-                }
-
-                while (eventLoopRunning.get() && vm.isRunning()) {
-                    var didWork = false
-
-                    // 1. Drain ALL queued input events FIRST so controls are never starved behind repaints
-                    var inputCount = 0
-                    while (inputCount++ < 32 && eventLoopRunning.get() && vm.isRunning()) {
-                        val ev = keyQueue.poll() ?: break
-                        didWork = true
-                        try {
-                            if (ev.pressed) {
-                                vm.dispatchKeyPressed(ev.keyCode)
-                            } else {
-                                vm.dispatchKeyReleased(ev.keyCode)
-                            }
-                        } catch (_: Throwable) {
-                        }
-                    }
-
-                    // 2. Drain Display.callSerially / lifecycle callbacks
-                    if (eventLoopRunning.get() && vm.isRunning()) {
-                        vm.drainSerialQueue()
-                    }
-
-                    // 3. Service coalesced Canvas.repaint() requests
-                    if (eventLoopRunning.get() && vm.isRunning() && vm.hasPendingWork()) {
-                        didWork = true
-                        try {
-                            vm.tickHost()
-                        } catch (_: Throwable) {
-                        }
-                    }
-
-                    if (!didWork && keyQueue.isEmpty() && eventLoopRunning.get() && vm.isRunning()) {
-                        vm.awaitEventSignal(20L)
-                    }
-                }
-            },
-            "KafeME-Event-${game.id}",
-            4L * 1024L * 1024L
-        ).apply {
-            isDaemon = true
-            setUncaughtExceptionHandler { _, _ -> }
-            start()
-        }
+        eventQueue = eq
+        eq.start(game.midletClass)
     }
 
     override fun reset() {
@@ -155,15 +97,11 @@ class JarMidletRuntime(
     }
 
     override fun keyPressed(keyCode: Int) {
-        val vm = interpreter ?: return
-        keyQueue.offer(QueuedKeyEvent(keyCode, pressed = true))
-        vm.notifyEventLoop()
+        eventQueue?.postKeyPressed(keyCode)
     }
 
     override fun keyReleased(keyCode: Int) {
-        val vm = interpreter ?: return
-        keyQueue.offer(QueuedKeyEvent(keyCode, pressed = false))
-        vm.notifyEventLoop()
+        eventQueue?.postKeyReleased(keyCode)
     }
 
     /**
@@ -218,6 +156,7 @@ class JarMidletRuntime(
     }
 
     override fun onPauseLifecycle() {
+        eventQueue?.clearHeldKeys()
         interpreter?.gracefulSaveAndPause()
     }
 
@@ -235,12 +174,11 @@ class JarMidletRuntime(
     }
 
     override fun destroyApp() {
-        eventLoopRunning.set(false)
-        keyQueue.clear()
+        val eq = eventQueue
+        eventQueue = null
+        eq?.stop()
         val vm = interpreter
         interpreter = null
         vm?.gracefulDestroyAndSave()
-        eventThread?.interrupt()
-        eventThread = null
     }
 }

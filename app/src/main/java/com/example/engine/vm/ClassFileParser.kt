@@ -87,6 +87,22 @@ object FastNativeId {
     const val RNG_NEXT_INT_0 = 33
     const val RNG_NEXT_INT_1 = 34
     const val THREAD_YIELD = 35
+    const val G_GET_COLOR = 36
+    const val G_DRAW_ARC = 37
+    const val G_FILL_ARC = 38
+    const val G_DRAW_ROUND_RECT = 39
+    const val G_FILL_ROUND_RECT = 40
+    const val G_DRAW_STRING = 41
+    const val STR_EQUALS = 42
+    const val STR_SUBSTRING_1 = 43
+    const val STR_SUBSTRING_2 = 44
+    const val DIS_READ_BYTE = 45
+    const val DIS_READ_UBYTE = 46
+    const val DIS_READ_SHORT = 47
+    const val DIS_READ_USHORT = 48
+    const val DIS_READ_INT = 49
+    const val DIS_READ_BOOL = 50
+    const val BAIS_READ_0 = 51
 
     fun resolve(owner: String, name: String, desc: String): Int = when (owner) {
         "javax/microedition/lcdui/Graphics", "com/nokia/mid/ui/DirectGraphics" -> when (name) {
@@ -95,13 +111,19 @@ object FastNativeId {
                 "(III)V" -> G_SET_COLOR_3
                 else -> NONE
             }
+            "getColor" -> if (desc == "()I") G_GET_COLOR else NONE
             "setARGBColor" -> if (desc == "(I)V") G_SET_ARGB_COLOR else NONE
             "setClip" -> if (desc == "(IIII)V") G_SET_CLIP else NONE
             "clipRect" -> if (desc == "(IIII)V") G_CLIP_RECT else NONE
             "translate" -> if (desc == "(II)V") G_TRANSLATE else NONE
             "fillRect" -> if (desc == "(IIII)V") G_FILL_RECT else NONE
             "drawRect" -> if (desc == "(IIII)V") G_DRAW_RECT else NONE
+            "drawRoundRect" -> if (desc == "(IIIIII)V") G_DRAW_ROUND_RECT else NONE
+            "fillRoundRect" -> if (desc == "(IIIIII)V") G_FILL_ROUND_RECT else NONE
+            "drawArc" -> if (desc == "(IIIIII)V") G_DRAW_ARC else NONE
+            "fillArc" -> if (desc == "(IIIIII)V") G_FILL_ARC else NONE
             "drawLine" -> if (desc == "(IIII)V") G_DRAW_LINE else NONE
+            "drawString" -> if (desc == "(Ljava/lang/String;III)V") G_DRAW_STRING else NONE
             "drawImage" -> when (desc) {
                 "(Ljavax/microedition/lcdui/Image;III)V" -> G_DRAW_IMAGE
                 "(Ljavax/microedition/lcdui/Image;IIII)V" -> DG_DRAW_IMAGE
@@ -149,6 +171,25 @@ object FastNativeId {
         "java/lang/String" -> when (name) {
             "length" -> if (desc == "()I") STR_LENGTH else NONE
             "charAt" -> if (desc == "(I)C") STR_CHAR_AT else NONE
+            "equals" -> if (desc == "(Ljava/lang/Object;)Z") STR_EQUALS else NONE
+            "substring" -> when (desc) {
+                "(I)Ljava/lang/String;" -> STR_SUBSTRING_1
+                "(II)Ljava/lang/String;" -> STR_SUBSTRING_2
+                else -> NONE
+            }
+            else -> NONE
+        }
+        "java/io/DataInputStream" -> when (name) {
+            "readByte" -> if (desc == "()B") DIS_READ_BYTE else NONE
+            "readUnsignedByte" -> if (desc == "()I") DIS_READ_UBYTE else NONE
+            "readShort" -> if (desc == "()S") DIS_READ_SHORT else NONE
+            "readUnsignedShort" -> if (desc == "()I") DIS_READ_USHORT else NONE
+            "readInt" -> if (desc == "()I") DIS_READ_INT else NONE
+            "readBoolean" -> if (desc == "()Z") DIS_READ_BOOL else NONE
+            else -> NONE
+        }
+        "java/io/ByteArrayInputStream", "java/io/InputStream" -> when (name) {
+            "read" -> if (desc == "()I") BAIS_READ_0 else NONE
             else -> NONE
         }
         "java/util/Random" -> when (name) {
@@ -452,6 +493,9 @@ data class ParsedMethod(
         maxLocals + 2,
         (if (isStatic) 0 else 1) + paramKinds.sumOf { if (VmTypeKind.isCategory2(it)) 2 else 1 } + 2
     )
+
+    @Volatile
+    internal var compiledIr: CompiledMethodIr? = null
 }
 
 internal fun parseMethodParamTypes(desc: String): List<Char> {

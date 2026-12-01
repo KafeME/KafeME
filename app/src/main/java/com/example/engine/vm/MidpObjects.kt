@@ -67,42 +67,111 @@ class VmMidpImage(
     val height: Int,
     val pixels: IntArray,
     val mutableFb: J2meFramebuffer? = null,
-    val isFullyOpaque: Boolean = false
+    val isFullyOpaque: Boolean = false,
+    private var nativeBitmap: Bitmap? = null
 ) : VmObject("javax/microedition/lcdui/Image") {
 
     val isMutable: Boolean get() = mutableFb != null
 
-    fun currentPixels(): IntArray = mutableFb?.pixels ?: pixels
+    @Volatile
+    private var bitmapCreationAttempted: Boolean = nativeBitmap != null
+
+    fun currentPixels(): IntArray {
+        val fb = mutableFb
+        if (fb != null) {
+            fb.syncPixelsFromSkia()
+            return fb.pixels
+        }
+        return pixels
+    }
+
+    fun currentBitmap(): Bitmap? {
+        val fb = mutableFb
+        if (fb != null) {
+            fb.syncSkiaFromPixels()
+            return fb.backingBitmap
+        }
+        val existing = nativeBitmap
+        if (existing != null && !existing.isRecycled) return existing
+        if (!bitmapCreationAttempted && width > 0 && height > 0 && pixels.size >= width * height) {
+            bitmapCreationAttempted = true
+            nativeBitmap = runCatching {
+                Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+            }.getOrNull()
+        }
+        return nativeBitmap
+    }
+
+    /**
+     * J2ME-Loader-style hardware/Skia region blit with automatic software IntArray fallback.
+     */
+    fun blitTo(
+        fb: J2meFramebuffer,
+        srcX: Int,
+        srcY: Int,
+        regionW: Int,
+        regionH: Int,
+        transform: Int,
+        dstX: Int,
+        dstY: Int
+    ) {
+        if (fb.useSkia) {
+            val bmp = currentBitmap()
+            if (bmp != null && fb.blitBitmapRegion(bmp, srcX, srcY, regionW, regionH, transform, dstX, dstY, isFullyOpaque)) {
+                return
+            }
+        }
+        fb.blitRegion(
+            srcPixels = currentPixels(),
+            srcFullW = width,
+            srcFullH = height,
+            srcX = srcX,
+            srcY = srcY,
+            regionW = regionW,
+            regionH = regionH,
+            transform = transform,
+            dstX = dstX,
+            dstY = dstY,
+            srcOpaque = isFullyOpaque
+        )
+    }
 
     companion object {
         fun fromBitmap(bitmap: Bitmap): VmMidpImage {
             val w = bitmap.width
             val h = bitmap.height
             val px = IntArray(w * h)
-            try {
-                bitmap.getPixels(px, 0, w, 0, 0, w, h)
-            } finally {
-                if (!bitmap.isRecycled) {
+            bitmap.getPixels(px, 0, w, 0, 0, w, h)
+            var opaque = !bitmap.hasAlpha()
+            if (!opaque) {
+                opaque = true
+                var i = 0
+                val n = px.size
+                while (i < n) {
+                    if ((px[i] ushr 24) != 0xFF) {
+                        opaque = false
+                        break
+                    }
+                    i++
+                }
+            }
+            // Keep the native Android Bitmap alive (J2ME-Loader style) for zero-copy Skia blitting!
+            val keptBitmap = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+                bitmap
+            } else {
+                val converted = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                if (converted != null && converted !== bitmap && !bitmap.isRecycled) {
                     bitmap.recycle()
                 }
+                converted ?: bitmap
             }
-            var opaque = true
-            var i = 0
-            val n = px.size
-            while (i < n) {
-                if ((px[i] ushr 24) != 0xFF) {
-                    opaque = false
-                    break
-                }
-                i++
-            }
-            return VmMidpImage(w, h, px, null, isFullyOpaque = opaque)
+            return VmMidpImage(w, h, px, null, isFullyOpaque = opaque, nativeBitmap = keptBitmap)
         }
 
         fun createMutable(width: Int, height: Int, fillArgb: Int = 0xFFFFFFFF.toInt()): VmMidpImage {
             val fb = J2meFramebuffer.createOffscreen(width, height)
             fb.clearRaw(fillArgb)
-            return VmMidpImage(fb.width, fb.height, fb.pixels, fb, isFullyOpaque = false)
+            return VmMidpImage(fb.width, fb.height, fb.pixels, fb, isFullyOpaque = false, nativeBitmap = fb.backingBitmap)
         }
     }
 }
@@ -368,18 +437,15 @@ class VmSprite(
         val cols = maxOf(1, image.width / maxOf(1, frameWidth))
         val sx = (rawIdx % cols) * frameWidth
         val sy = (rawIdx / cols) * frameHeight
-        fb.blitRegion(
-            srcPixels = image.currentPixels(),
-            srcFullW = image.width,
-            srcFullH = image.height,
+        image.blitTo(
+            fb = fb,
             srcX = sx,
             srcY = sy,
             regionW = frameWidth,
             regionH = frameHeight,
             transform = transform,
             dstX = x,
-            dstY = y,
-            srcOpaque = image.isFullyOpaque
+            dstY = y
         )
     }
 }
@@ -428,7 +494,6 @@ class VmTiledLayer(
     fun paintTo(fb: J2meFramebuffer) {
         if (!visible) return
         val colsInSheet = maxOf(1, image.width / maxOf(1, tileWidth))
-        val px = image.currentPixels()
         for (r in 0 until rows) {
             for (c in 0 until columns) {
                 var tile = cells[r * columns + c]
@@ -437,18 +502,15 @@ class VmTiledLayer(
                 val zeroIdx = tile - 1
                 val sx = (zeroIdx % colsInSheet) * tileWidth
                 val sy = (zeroIdx / colsInSheet) * tileHeight
-                fb.blitRegion(
-                    srcPixels = px,
-                    srcFullW = image.width,
-                    srcFullH = image.height,
+                image.blitTo(
+                    fb = fb,
                     srcX = sx,
                     srcY = sy,
                     regionW = tileWidth,
                     regionH = tileHeight,
                     transform = 0,
                     dstX = x + c * tileWidth,
-                    dstY = y + r * tileHeight,
-                    srcOpaque = image.isFullyOpaque
+                    dstY = y + r * tileHeight
                 )
             }
         }

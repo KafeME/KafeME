@@ -251,6 +251,7 @@ class AmbientEdgeSampler {
         blurAmount: Float = 0.25f,
         immediate: Boolean = false
     ): AmbientEdgeFrames {
+        framebuffer.syncPixelsFromSkia()
         swapIndex = 1 - swapIndex
         revision++
 
@@ -616,6 +617,7 @@ class AmbientEdgeSampler {
 object AmbientColorExtractor {
 
     fun extract(framebuffer: J2meFramebuffer): AmbientPalette {
+        framebuffer.syncPixelsFromSkia()
         val pixels = framebuffer.pixels
         val w = framebuffer.width
         val h = framebuffer.height

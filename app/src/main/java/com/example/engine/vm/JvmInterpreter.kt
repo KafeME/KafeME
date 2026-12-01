@@ -70,6 +70,7 @@ class ResolutionProbeRecorder(
     }
 
     fun recordPaintedFrame(fb: J2meFramebuffer, sentinelArgb: Int) {
+        fb.syncPixelsFromSkia()
         paintFrames.incrementAndGet()
         val px = fb.pixels
         val w = fb.width
@@ -232,6 +233,13 @@ class JvmInterpreter(
     // Event loop wakeup monitor (signaled on repaint, callSerially, key input, stop)
     internal val eventSignal = Object()
 
+    @Volatile
+    private var attachedEventQueue: J2meEventQueue? = null
+
+    fun attachEventQueue(eq: J2meEventQueue?) {
+        attachedEventQueue = eq
+    }
+
     // Partial repaint dirty region (protected by dirtyLock)
     private val dirtyLock = Any()
     private var dirtyFull = true
@@ -340,6 +348,10 @@ class JvmInterpreter(
     }
 
     fun currentFrameGeneration(): Long = frameGeneration.get()
+
+    fun hasPendingRepaint(): Boolean = repaintRequested.get()
+
+    fun hasPendingSerialWork(): Boolean = serialQueue.isNotEmpty()
 
     fun hasPendingWork(): Boolean = repaintRequested.get() || serialQueue.isNotEmpty()
 
@@ -582,6 +594,7 @@ class JvmInterpreter(
     ) {
         if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 || pixels.isEmpty()) return
         synchronized(bufferLock) {
+            frontBuffer.syncPixelsFromSkia()
             val dstPx = frontBuffer.pixels
             val fw = frontBuffer.width
             val fh = frontBuffer.height
@@ -617,6 +630,7 @@ class JvmInterpreter(
                     }
                 }
             }
+            frontBuffer.markPixelsModified()
             hasPaintedOnce.set(true)
             frameGeneration.incrementAndGet()
         }
@@ -693,7 +707,18 @@ class JvmInterpreter(
         notifyEventLoop()
     }
 
+    fun serviceRepaintFromEventQueue() {
+        if (repaintRequested.getAndSet(false)) {
+            serviceRepaintNow()
+        }
+    }
+
     fun servicePendingRepaint() {
+        val eq = attachedEventQueue
+        if (eq != null) {
+            eq.serviceRepaintsBarrier()
+            return
+        }
         if (repaintRequested.getAndSet(false)) {
             serviceRepaintNow()
         } else {
@@ -863,6 +888,19 @@ class JvmInterpreter(
             }
             // Note: Real MIDP Canvas does NOT auto-repaint on keyPressed; forcing an out-of-cycle
             // paint() causes black flicker mid-state-transition in games like Gangstar Crime City.
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun dispatchKeyRepeated(keyCode: Int) {
+        try {
+            val disp = canvasObject ?: return
+            if (!isHighLevelDisplayable(disp)) {
+                val deviceKeyCode = inputProfile.translateControlKey(keyCode)
+                if (resolveMethod(disp.className, "keyRepeated", "(I)V") != null) {
+                    invokeVirtual(disp, "keyRepeated", "(I)V", arrayOf(disp, deviceKeyCode), unlimitedSteps = !probeMode)
+                }
+            }
         } catch (_: Throwable) {
         }
     }
@@ -1588,8 +1626,14 @@ class JvmInterpreter(
         depth: Int,
         unlimitedSteps: Boolean
     ) {
-        val code = method.code
-        if (code == null || depth > MAX_CALL_DEPTH || !running.get()) {
+        if (depth > MAX_CALL_DEPTH || !running.get()) {
+            slab.retPrim = 0L
+            slab.retRef = null
+            slab.retTag = method.returnKind
+            return
+        }
+        val ir = method.compiledIr ?: BytecodeIrCompiler.compile(cls, method)?.also { method.compiledIr = it }
+        if (ir == null) {
             slab.retPrim = 0L
             slab.retRef = null
             slab.retTag = method.returnKind
@@ -1607,12 +1651,19 @@ class JvmInterpreter(
         var tag = slab.tag
         var sp = stackBase
 
-        val resolvedMembers = cls.resolvedMembers
-        val resolvedClassNames = cls.resolvedClassNames
-        val resolvedLdcs = cls.resolvedLdcs
-        val resolvedLdcKinds = cls.resolvedLdcKinds
-        val hasExHandlers = method.exceptionHandlers.isNotEmpty()
-        val codeLen = code.size
+        val ops = ir.ops
+        val argA = ir.argA
+        val argB = ir.argB
+        val argC = ir.argC
+        val objs = ir.objs
+        val longConsts = ir.longConsts
+        val irLen = ops.size
+        val exStartIp = ir.exStartIp
+        val exEndIp = ir.exEndIp
+        val exHandlerIp = ir.exHandlerIp
+        val exCatchType = ir.exCatchType
+        val exCount = exStartIp.size
+        val hasExHandlers = exCount > 0
 
         var pc = 0
         var steps = 0L
@@ -1623,110 +1674,241 @@ class JvmInterpreter(
         }
 
         try {
-            while (pc in 0 until codeLen && steps < maxSteps) {
+            while (pc in 0 until irLen && steps < maxSteps) {
                 try {
-                    while (pc in 0 until codeLen && steps < maxSteps) {
+                    while (pc in 0 until irLen && steps < maxSteps) {
                         steps++
                         if ((steps and 0xFFFFL) == 0L) {
                             if (!running.get() || Thread.currentThread().isInterrupted) break
                         }
 
-                        val op = code[pc].toInt() and 0xFF
+                        val op = ops[pc].toInt() and 0xFF
                         when (op) {
-                        0x00 -> pc++ // nop
-                        0x01 -> { ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++; pc++ } // aconst_null
-                        0x02 -> { prim[sp] = -1L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x03 -> { prim[sp] = 0L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x04 -> { prim[sp] = 1L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x05 -> { prim[sp] = 2L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x06 -> { prim[sp] = 3L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x07 -> { prim[sp] = 4L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x08 -> { prim[sp] = 5L; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x09 -> { prim[sp] = 0L; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x0A -> { prim[sp] = 1L; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x0B -> { prim[sp] = FLOAT_ZERO_BITS; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x0C -> { prim[sp] = FLOAT_ONE_BITS; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x0D -> { prim[sp] = FLOAT_TWO_BITS; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x0E -> { prim[sp] = DOUBLE_ZERO_BITS; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x0F -> { prim[sp] = DOUBLE_ONE_BITS; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x10 -> { // bipush
-                            prim[sp] = code[pc + 1].toInt().toLong()
-                            tag[sp] = VmTypeKind.INT
-                            sp++
-                            pc += 2
+                        // Fused superinstructions (hot Gameloft / J2ME inner loops)
+                        IrOp.PUSH_INT -> { prim[sp] = argA[pc].toLong(); tag[sp] = VmTypeKind.INT; sp++; pc++ }
+                        IrOp.PUSH_FLOAT -> { prim[sp] = argA[pc].toLong(); tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
+                        IrOp.PUSH_REF -> { ref[sp] = objs[pc]; tag[sp] = VmTypeKind.REF; sp++; pc++ }
+                        IrOp.PUSH_LONG -> { prim[sp] = longConsts[argA[pc]]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
+                        IrOp.PUSH_DOUBLE -> { prim[sp] = longConsts[argA[pc]]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
+                        IrOp.ALOAD0_GETFIELD -> {
+                            val m = objs[pc] as? ResolvedMember
+                            val target = ref[frameBase] as? VmObject
+                            if (m != null) {
+                                val fk = m.fieldKind
+                                if (target != null) {
+                                    val slot = m.cachedFieldSlot ?: resolveInstanceFieldSlot(m)
+                                    if (slot != null) {
+                                        if (slot.isPrimitive) {
+                                            prim[sp] = if (slot.index < target.primFields.size) target.primFields[slot.index] else 0L
+                                        } else {
+                                            ref[sp] = if (slot.index < target.refFields.size) target.refFields[slot.index] else null
+                                        }
+                                    } else {
+                                        val key = m.cachedFieldKeyResolved ?: resolveFieldKey(m.owner, m.name, m.descriptor).also {
+                                            m.cachedFieldKeyResolved = it
+                                        }
+                                        val v = target.getField(key)
+                                        when (fk) {
+                                            VmTypeKind.INT -> prim[sp] = asInt(v).toLong()
+                                            VmTypeKind.FLOAT -> prim[sp] = java.lang.Float.floatToRawIntBits(asFloat(v)).toLong()
+                                            VmTypeKind.LONG -> prim[sp] = asLong(v)
+                                            VmTypeKind.DOUBLE -> prim[sp] = java.lang.Double.doubleToRawLongBits(asDouble(v))
+                                            else -> ref[sp] = v
+                                        }
+                                    }
+                                    tag[sp] = fk
+                                } else if (hasExHandlers) {
+                                    throw npe()
+                                } else {
+                                    prim[sp] = 0L; ref[sp] = null; tag[sp] = fk
+                                }
+                                sp++
+                            } else {
+                                ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++
+                            }
+                            pc++
                         }
-                        0x11 -> { // sipush
-                            prim[sp] = ((code[pc + 1].toInt() shl 8) or (code[pc + 2].toInt() and 0xFF)).toLong()
-                            tag[sp] = VmTypeKind.INT
-                            sp++
-                            pc += 3
+                        IrOp.ALOAD_ILOAD_IALOAD -> {
+                            val arr = ref[frameBase + argA[pc]] as? IntArray
+                            val idx = prim[frameBase + argB[pc]].toInt()
+                            if (arr != null) {
+                                prim[sp] = if (idx in arr.indices) arr[idx].toLong() else if (hasExHandlers) throw arrayOob() else 0L
+                            } else if (hasExHandlers) throw npe() else prim[sp] = 0L
+                            tag[sp] = VmTypeKind.INT; sp++; pc++
                         }
-                        0x12 -> { // ldc
-                            val idx = code[pc + 1].toInt() and 0xFF
-                            if (idx < resolvedLdcs.size) {
-                                val k = resolvedLdcKinds[idx]
-                                val v = resolvedLdcs[idx]
-                                when (k) {
-                                    VmTypeKind.INT -> { prim[sp] = (v as Int).toLong(); tag[sp] = VmTypeKind.INT }
-                                    VmTypeKind.FLOAT -> { prim[sp] = java.lang.Float.floatToRawIntBits(v as Float).toLong(); tag[sp] = VmTypeKind.FLOAT }
-                                    VmTypeKind.LONG -> { prim[sp] = v as Long; tag[sp] = VmTypeKind.LONG }
-                                    VmTypeKind.DOUBLE -> { prim[sp] = java.lang.Double.doubleToRawLongBits(v as Double); tag[sp] = VmTypeKind.DOUBLE }
-                                    else -> { ref[sp] = v; tag[sp] = VmTypeKind.REF }
+                        IrOp.ALOAD_ILOAD_BALOAD -> {
+                            val idx = prim[frameBase + argB[pc]].toInt()
+                            when (val arr = ref[frameBase + argA[pc]]) {
+                                is ByteArray -> prim[sp] = if (idx in arr.indices) arr[idx].toInt().toLong() else if (hasExHandlers) throw arrayOob() else 0L
+                                is BooleanArray -> prim[sp] = if (idx in arr.indices) (if (arr[idx]) 1L else 0L) else if (hasExHandlers) throw arrayOob() else 0L
+                                null -> if (hasExHandlers) throw npe() else prim[sp] = 0L
+                                else -> prim[sp] = 0L
+                            }
+                            tag[sp] = VmTypeKind.INT; sp++; pc++
+                        }
+                        IrOp.ALOAD_ILOAD_SALOAD -> {
+                            val arr = ref[frameBase + argA[pc]] as? ShortArray
+                            val idx = prim[frameBase + argB[pc]].toInt()
+                            if (arr != null) {
+                                prim[sp] = if (idx in arr.indices) arr[idx].toInt().toLong() else if (hasExHandlers) throw arrayOob() else 0L
+                            } else if (hasExHandlers) throw npe() else prim[sp] = 0L
+                            tag[sp] = VmTypeKind.INT; sp++; pc++
+                        }
+                        IrOp.GETSTATIC_ILOAD_IALOAD -> {
+                            val m = objs[pc] as? ResolvedMember
+                            if (m != null) {
+                                if (!m.ownerInitialized) {
+                                    ensureClassInitialized(m.owner)
+                                    m.ownerInitialized = true
+                                    prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                }
+                                var cell = m.cachedStaticCell
+                                if (cell == null) {
+                                    cell = resolveStaticCell(m)
+                                    prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                }
+                                val idx = prim[frameBase + argB[pc]].toInt()
+                                val arr = cell.refVal as? IntArray
+                                if (arr != null) {
+                                    prim[sp] = if (idx in arr.indices) arr[idx].toLong() else if (hasExHandlers) throw arrayOob() else 0L
+                                } else if (hasExHandlers) throw npe() else prim[sp] = 0L
+                            } else {
+                                prim[sp] = 0L
+                            }
+                            tag[sp] = VmTypeKind.INT; sp++; pc++
+                        }
+                        IrOp.GETSTATIC_ILOAD_BALOAD -> {
+                            val m = objs[pc] as? ResolvedMember
+                            if (m != null) {
+                                if (!m.ownerInitialized) {
+                                    ensureClassInitialized(m.owner)
+                                    m.ownerInitialized = true
+                                    prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                }
+                                var cell = m.cachedStaticCell
+                                if (cell == null) {
+                                    cell = resolveStaticCell(m)
+                                    prim = slab.prim; ref = slab.ref; tag = slab.tag
+                                }
+                                val idx = prim[frameBase + argB[pc]].toInt()
+                                when (val arr = cell.refVal) {
+                                    is ByteArray -> prim[sp] = if (idx in arr.indices) arr[idx].toInt().toLong() else if (hasExHandlers) throw arrayOob() else 0L
+                                    is BooleanArray -> prim[sp] = if (idx in arr.indices) (if (arr[idx]) 1L else 0L) else if (hasExHandlers) throw arrayOob() else 0L
+                                    null -> if (hasExHandlers) throw npe() else prim[sp] = 0L
+                                    else -> prim[sp] = 0L
                                 }
                             } else {
-                                prim[sp] = 0L; tag[sp] = VmTypeKind.INT
+                                prim[sp] = 0L
                             }
-                            sp++
-                            pc += 2
+                            tag[sp] = VmTypeKind.INT; sp++; pc++
                         }
-                        0x13, 0x14 -> { // ldc_w / ldc2_w
-                            val idx = ((code[pc + 1].toInt() and 0xFF) shl 8) or (code[pc + 2].toInt() and 0xFF)
-                            if (idx < resolvedLdcs.size) {
-                                val k = resolvedLdcKinds[idx]
-                                val v = resolvedLdcs[idx]
-                                when (k) {
-                                    VmTypeKind.INT -> { prim[sp] = (v as Int).toLong(); tag[sp] = VmTypeKind.INT }
-                                    VmTypeKind.FLOAT -> { prim[sp] = java.lang.Float.floatToRawIntBits(v as Float).toLong(); tag[sp] = VmTypeKind.FLOAT }
-                                    VmTypeKind.LONG -> { prim[sp] = v as Long; tag[sp] = VmTypeKind.LONG }
-                                    VmTypeKind.DOUBLE -> { prim[sp] = java.lang.Double.doubleToRawLongBits(v as Double); tag[sp] = VmTypeKind.DOUBLE }
-                                    else -> { ref[sp] = v; tag[sp] = VmTypeKind.REF }
-                                }
-                            } else {
-                                prim[sp] = 0L; tag[sp] = VmTypeKind.INT
+                        IrOp.ILOAD_ILOAD_IF_ICMP -> {
+                            val a = prim[frameBase + argA[pc]].toInt()
+                            val packed = argB[pc]
+                            val b = prim[frameBase + (packed and 0xFFFF)].toInt()
+                            val cond = when (packed ushr 16) {
+                                IrOp.CMP_EQ -> a == b
+                                IrOp.CMP_NE -> a != b
+                                IrOp.CMP_LT -> a < b
+                                IrOp.CMP_GE -> a >= b
+                                IrOp.CMP_GT -> a > b
+                                else -> a <= b
                             }
+                            pc = if (cond) argC[pc] else pc + 1
+                        }
+                        IrOp.ILOAD_CONST_IF_ICMP -> {
+                            val packed = argA[pc]
+                            val a = prim[frameBase + (packed and 0xFFFF)].toInt()
+                            val b = argB[pc]
+                            val cond = when (packed ushr 16) {
+                                IrOp.CMP_EQ -> a == b
+                                IrOp.CMP_NE -> a != b
+                                IrOp.CMP_LT -> a < b
+                                IrOp.CMP_GE -> a >= b
+                                IrOp.CMP_GT -> a > b
+                                else -> a <= b
+                            }
+                            pc = if (cond) argC[pc] else pc + 1
+                        }
+                        IrOp.IINC_GOTO -> {
+                            val slot = frameBase + argA[pc]
+                            prim[slot] = (prim[slot].toInt() + argB[pc]).toLong()
+                            pc = argC[pc]
+                        }
+                        IrOp.CONST_ISTORE -> {
+                            val slot = frameBase + argA[pc]
+                            prim[slot] = argB[pc].toLong()
+                            tag[slot] = VmTypeKind.INT
+                            pc++
+                        }
+                        IrOp.ILOAD_CONST_IADD -> {
+                            prim[sp] = (prim[frameBase + argA[pc]].toInt() + argB[pc]).toLong()
+                            tag[sp] = VmTypeKind.INT
                             sp++
-                            pc += 3
+                            pc++
+                        }
+                        IrOp.ILOAD_ILOAD_IADD -> {
+                            prim[sp] = (prim[frameBase + argA[pc]].toInt() + prim[frameBase + argB[pc]].toInt()).toLong()
+                            tag[sp] = VmTypeKind.INT
+                            sp++
+                            pc++
+                        }
+                        IrOp.ALOAD0_ILOAD_PUTFIELD -> {
+                            val m = objs[pc] as? ResolvedMember
+                            val target = ref[frameBase] as? VmObject
+                            val rawVal = prim[frameBase + argA[pc]]
+                            if (m != null && target != null) {
+                                val slot = m.cachedFieldSlot ?: resolveInstanceFieldSlot(m)
+                                val truncVal = if (m.fieldStorage != VmFieldStorage.OTHER) {
+                                    truncateFieldValue(rawVal, m.fieldStorage)
+                                } else rawVal
+                                if (slot != null) {
+                                    if (slot.isPrimitive && slot.index < target.primFields.size) {
+                                        target.primFields[slot.index] = truncVal
+                                    }
+                                } else {
+                                    val key = m.cachedFieldKeyResolved ?: resolveFieldKey(m.owner, m.name, m.descriptor).also {
+                                        m.cachedFieldKeyResolved = it
+                                    }
+                                    target.setField(key, truncVal.toInt())
+                                }
+                            } else if (target == null && hasExHandlers) {
+                                throw npe()
+                            }
+                            pc++
+                        }
+                        IrOp.ILOAD_IF_ZERO -> {
+                            val packed = argA[pc]
+                            val v = prim[frameBase + (packed and 0xFFFF)].toInt()
+                            val cond = when (packed ushr 16) {
+                                IrOp.CMP_EQ -> v == 0
+                                IrOp.CMP_NE -> v != 0
+                                IrOp.CMP_LT -> v < 0
+                                IrOp.CMP_GE -> v >= 0
+                                IrOp.CMP_GT -> v > 0
+                                else -> v <= 0
+                            }
+                            pc = if (cond) argC[pc] else pc + 1
+                        }
+                        IrOp.ILOAD_ISTORE -> {
+                            val dst = frameBase + argB[pc]
+                            prim[dst] = prim[frameBase + argA[pc]]
+                            tag[dst] = VmTypeKind.INT
+                            pc++
                         }
 
-                        // Local loads (zero boxing!)
-                        0x15 -> { prim[sp] = prim[frameBase + (code[pc + 1].toInt() and 0xFF)]; tag[sp] = VmTypeKind.INT; sp++; pc += 2 }
-                        0x16 -> { prim[sp] = prim[frameBase + (code[pc + 1].toInt() and 0xFF)]; tag[sp] = VmTypeKind.LONG; sp++; pc += 2 }
-                        0x17 -> { prim[sp] = prim[frameBase + (code[pc + 1].toInt() and 0xFF)]; tag[sp] = VmTypeKind.FLOAT; sp++; pc += 2 }
-                        0x18 -> { prim[sp] = prim[frameBase + (code[pc + 1].toInt() and 0xFF)]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc += 2 }
+                        0x00 -> pc++ // nop
+                        0x01 -> { ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++; pc++ } // aconst_null
+
+                        // Normalized local loads (zero boxing!)
+                        0x15 -> { prim[sp] = prim[frameBase + argA[pc]]; tag[sp] = VmTypeKind.INT; sp++; pc++ }
+                        0x16 -> { prim[sp] = prim[frameBase + argA[pc]]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
+                        0x17 -> { prim[sp] = prim[frameBase + argA[pc]]; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
+                        0x18 -> { prim[sp] = prim[frameBase + argA[pc]]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
                         0x19 -> {
-                            val s = frameBase + (code[pc + 1].toInt() and 0xFF)
-                            ref[sp] = ref[s]; prim[sp] = prim[s]; tag[sp] = VmTypeKind.REF; sp++; pc += 2
+                            val s = frameBase + argA[pc]
+                            ref[sp] = ref[s]; prim[sp] = prim[s]; tag[sp] = VmTypeKind.REF; sp++; pc++
                         }
-                        0x1A -> { prim[sp] = prim[frameBase]; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x1B -> { prim[sp] = prim[frameBase + 1]; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x1C -> { prim[sp] = prim[frameBase + 2]; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x1D -> { prim[sp] = prim[frameBase + 3]; tag[sp] = VmTypeKind.INT; sp++; pc++ }
-                        0x1E -> { prim[sp] = prim[frameBase]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x1F -> { prim[sp] = prim[frameBase + 1]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x20 -> { prim[sp] = prim[frameBase + 2]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x21 -> { prim[sp] = prim[frameBase + 3]; tag[sp] = VmTypeKind.LONG; sp++; pc++ }
-                        0x22 -> { prim[sp] = prim[frameBase]; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x23 -> { prim[sp] = prim[frameBase + 1]; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x24 -> { prim[sp] = prim[frameBase + 2]; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x25 -> { prim[sp] = prim[frameBase + 3]; tag[sp] = VmTypeKind.FLOAT; sp++; pc++ }
-                        0x26 -> { prim[sp] = prim[frameBase]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x27 -> { prim[sp] = prim[frameBase + 1]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x28 -> { prim[sp] = prim[frameBase + 2]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x29 -> { prim[sp] = prim[frameBase + 3]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc++ }
-                        0x2A -> { ref[sp] = ref[frameBase]; prim[sp] = prim[frameBase]; tag[sp] = VmTypeKind.REF; sp++; pc++ }
-                        0x2B -> { ref[sp] = ref[frameBase + 1]; prim[sp] = prim[frameBase + 1]; tag[sp] = VmTypeKind.REF; sp++; pc++ }
-                        0x2C -> { ref[sp] = ref[frameBase + 2]; prim[sp] = prim[frameBase + 2]; tag[sp] = VmTypeKind.REF; sp++; pc++ }
-                        0x2D -> { ref[sp] = ref[frameBase + 3]; prim[sp] = prim[frameBase + 3]; tag[sp] = VmTypeKind.REF; sp++; pc++ }
 
                         // Typed array loads (direct array cast, zero boxing)
                         0x2E -> { // iaload
@@ -1798,27 +1980,19 @@ class JvmInterpreter(
                             tag[sp] = VmTypeKind.INT; sp++; pc++
                         }
 
-                        // Local stores
+                        // Normalized local stores
                         0x36, 0x37, 0x38, 0x39 -> {
-                            val d = frameBase + (code[pc + 1].toInt() and 0xFF)
+                            val d = frameBase + argA[pc]
                             --sp
                             prim[d] = prim[sp]; tag[d] = tag[sp]
-                            pc += 2
+                            pc++
                         }
                         0x3A -> { // astore (preserves prim too for jsr/ret returnAddress)
-                            val d = frameBase + (code[pc + 1].toInt() and 0xFF)
+                            val d = frameBase + argA[pc]
                             --sp
                             ref[d] = ref[sp]; prim[d] = prim[sp]; tag[d] = tag[sp]
-                            pc += 2
+                            pc++
                         }
-                        0x3B, 0x3F, 0x43, 0x47 -> { --sp; prim[frameBase] = prim[sp]; tag[frameBase] = tag[sp]; pc++ }
-                        0x3C, 0x40, 0x44, 0x48 -> { --sp; prim[frameBase + 1] = prim[sp]; tag[frameBase + 1] = tag[sp]; pc++ }
-                        0x3D, 0x41, 0x45, 0x49 -> { --sp; prim[frameBase + 2] = prim[sp]; tag[frameBase + 2] = tag[sp]; pc++ }
-                        0x3E, 0x42, 0x46, 0x4A -> { --sp; prim[frameBase + 3] = prim[sp]; tag[frameBase + 3] = tag[sp]; pc++ }
-                        0x4B -> { --sp; ref[frameBase] = ref[sp]; prim[frameBase] = prim[sp]; tag[frameBase] = tag[sp]; pc++ }
-                        0x4C -> { --sp; ref[frameBase + 1] = ref[sp]; prim[frameBase + 1] = prim[sp]; tag[frameBase + 1] = tag[sp]; pc++ }
-                        0x4D -> { --sp; ref[frameBase + 2] = ref[sp]; prim[frameBase + 2] = prim[sp]; tag[frameBase + 2] = tag[sp]; pc++ }
-                        0x4E -> { --sp; ref[frameBase + 3] = ref[sp]; prim[frameBase + 3] = prim[sp]; tag[frameBase + 3] = tag[sp]; pc++ }
 
                         // Typed array stores
                         0x4F -> { // iastore
@@ -2013,10 +2187,9 @@ class JvmInterpreter(
                         0x80 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); prim[sp] = (a or b).toLong(); tag[sp] = VmTypeKind.INT; sp++; pc++ }
                         0x82 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); prim[sp] = (a xor b).toLong(); tag[sp] = VmTypeKind.INT; sp++; pc++ }
                         0x84 -> { // iinc
-                            val slot = frameBase + (code[pc + 1].toInt() and 0xFF)
-                            val inc = code[pc + 2].toInt()
-                            prim[slot] = (prim[slot].toInt() + inc).toLong()
-                            pc += 3
+                            val slot = frameBase + argA[pc]
+                            prim[slot] = (prim[slot].toInt() + argB[pc]).toLong()
+                            pc++
                         }
 
                         // Arithmetic: long
@@ -2137,59 +2310,48 @@ class JvmInterpreter(
                             tag[sp] = VmTypeKind.INT; sp++; pc++
                         }
 
-                        // Branches
-                        0x99 -> { pc += if (prim[--sp].toInt() == 0) readS2(code, pc + 1) else 3 }
-                        0x9A -> { pc += if (prim[--sp].toInt() != 0) readS2(code, pc + 1) else 3 }
-                        0x9B -> { pc += if (prim[--sp].toInt() < 0) readS2(code, pc + 1) else 3 }
-                        0x9C -> { pc += if (prim[--sp].toInt() >= 0) readS2(code, pc + 1) else 3 }
-                        0x9D -> { pc += if (prim[--sp].toInt() > 0) readS2(code, pc + 1) else 3 }
-                        0x9E -> { pc += if (prim[--sp].toInt() <= 0) readS2(code, pc + 1) else 3 }
-                        0x9F -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a == b) readS2(code, pc + 1) else 3 }
-                        0xA0 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a != b) readS2(code, pc + 1) else 3 }
-                        0xA1 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a < b) readS2(code, pc + 1) else 3 }
-                        0xA2 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a >= b) readS2(code, pc + 1) else 3 }
-                        0xA3 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a > b) readS2(code, pc + 1) else 3 }
-                        0xA4 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc += if (a <= b) readS2(code, pc + 1) else 3 }
-                        0xA5 -> { val b = ref[--sp]; val a = ref[--sp]; pc += if (a === b) readS2(code, pc + 1) else 3 }
-                        0xA6 -> { val b = ref[--sp]; val a = ref[--sp]; pc += if (a !== b) readS2(code, pc + 1) else 3 }
-                        0xA7 -> { pc += readS2(code, pc + 1) } // goto
-                        0xC8 -> { pc += readS4(code, pc + 1) } // goto_w
-                        0xA8 -> { // jsr
-                            prim[sp] = (pc + 3).toLong(); ref[sp] = null; tag[sp] = VmTypeKind.INT; sp++
-                            pc += readS2(code, pc + 1)
+                        // Branches (pre-resolved IP targets!)
+                        0x99 -> { pc = if (prim[--sp].toInt() == 0) argA[pc] else pc + 1 }
+                        0x9A -> { pc = if (prim[--sp].toInt() != 0) argA[pc] else pc + 1 }
+                        0x9B -> { pc = if (prim[--sp].toInt() < 0) argA[pc] else pc + 1 }
+                        0x9C -> { pc = if (prim[--sp].toInt() >= 0) argA[pc] else pc + 1 }
+                        0x9D -> { pc = if (prim[--sp].toInt() > 0) argA[pc] else pc + 1 }
+                        0x9E -> { pc = if (prim[--sp].toInt() <= 0) argA[pc] else pc + 1 }
+                        0x9F -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a == b) argA[pc] else pc + 1 }
+                        0xA0 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a != b) argA[pc] else pc + 1 }
+                        0xA1 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a < b) argA[pc] else pc + 1 }
+                        0xA2 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a >= b) argA[pc] else pc + 1 }
+                        0xA3 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a > b) argA[pc] else pc + 1 }
+                        0xA4 -> { val b = prim[--sp].toInt(); val a = prim[--sp].toInt(); pc = if (a <= b) argA[pc] else pc + 1 }
+                        0xA5 -> { val b = ref[--sp]; val a = ref[--sp]; pc = if (a === b) argA[pc] else pc + 1 }
+                        0xA6 -> { val b = ref[--sp]; val a = ref[--sp]; pc = if (a !== b) argA[pc] else pc + 1 }
+                        0xA7 -> { pc = argA[pc] } // goto / goto_w
+                        0xA8 -> { // jsr / jsr_w
+                            prim[sp] = argB[pc].toLong(); ref[sp] = null; tag[sp] = VmTypeKind.INT; sp++
+                            pc = argA[pc]
                         }
-                        0xC9 -> { // jsr_w
-                            prim[sp] = (pc + 5).toLong(); ref[sp] = null; tag[sp] = VmTypeKind.INT; sp++
-                            pc += readS4(code, pc + 1)
-                        }
-                        0xA9 -> { pc = prim[frameBase + (code[pc + 1].toInt() and 0xFF)].toInt() } // ret
+                        0xA9 -> { pc = prim[frameBase + argA[pc]].toInt() } // ret
 
-                        // tableswitch
+                        // tableswitch (pre-decoded IP jump table)
                         0xAA -> {
                             val key = prim[--sp].toInt()
-                            val pad = (4 - ((pc + 1) and 3)) and 3
-                            val base = pc + 1 + pad
-                            val defaultOff = readS4(code, base)
-                            val low = readS4(code, base + 4)
-                            val high = readS4(code, base + 8)
-                            pc += if (key in low..high) readS4(code, base + 12 + (key - low) * 4) else defaultOff
+                            val sw = objs[pc] as IrTableSwitch
+                            pc = if (key in sw.low..sw.high) sw.targets[key - sw.low] else sw.defaultIp
                         }
 
-                        // lookupswitch
+                        // lookupswitch (pre-decoded keys & IP targets)
                         0xAB -> {
                             val key = prim[--sp].toInt()
-                            val pad = (4 - ((pc + 1) and 3)) and 3
-                            val base = pc + 1 + pad
-                            val defaultOff = readS4(code, base)
-                            val npairs = readS4(code, base + 4)
-                            var jump = defaultOff
+                            val sw = objs[pc] as IrLookupSwitch
+                            val keys = sw.keys
+                            var jump = sw.defaultIp
                             var lo = 0
-                            var hi = npairs - 1
+                            var hi = keys.size - 1
                             while (lo <= hi) {
                                 val mid = (lo + hi) ushr 1
-                                val pairKey = readS4(code, base + 8 + mid * 8)
+                                val pairKey = keys[mid]
                                 if (pairKey == key) {
-                                    jump = readS4(code, base + 12 + mid * 8)
+                                    jump = sw.targets[mid]
                                     break
                                 } else if (pairKey < key) {
                                     lo = mid + 1
@@ -2197,7 +2359,7 @@ class JvmInterpreter(
                                     hi = mid - 1
                                 }
                             }
-                            pc += jump
+                            pc = jump
                         }
 
                         // Returns (zero boxing via slab return registers!)
@@ -2240,7 +2402,7 @@ class JvmInterpreter(
 
                         // Static & Instance Fields (cached flat slots / StaticFieldCell — zero boxing, zero String alloc)
                         0xB2 -> { // getstatic
-                            val m = resolvedMembers[readU2(code, pc + 1)]
+                            val m = objs[pc] as? ResolvedMember
                             if (m != null) {
                                 if (!m.ownerInitialized) {
                                     ensureClassInitialized(m.owner)
@@ -2263,10 +2425,10 @@ class JvmInterpreter(
                             } else {
                                 ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++
                             }
-                            pc += 3
+                            pc++
                         }
                         0xB3 -> { // putstatic
-                            val m = resolvedMembers[readU2(code, pc + 1)]
+                            val m = objs[pc] as? ResolvedMember
                             val valIdx = --sp
                             if (m != null) {
                                 val cell = m.cachedStaticCell
@@ -2294,10 +2456,10 @@ class JvmInterpreter(
                                     if (resolvedCell.kind == VmTypeKind.REF) resolvedCell.refVal = savedR else resolvedCell.primVal = savedP
                                 }
                             }
-                            pc += 3
+                            pc++
                         }
                         0xB4 -> { // getfield
-                            val m = resolvedMembers[readU2(code, pc + 1)]
+                            val m = objs[pc] as? ResolvedMember
                             val target = ref[--sp] as? VmObject
                             if (m != null) {
                                 val fk = m.fieldKind
@@ -2332,10 +2494,10 @@ class JvmInterpreter(
                             } else {
                                 ref[sp] = null; tag[sp] = VmTypeKind.REF; sp++
                             }
-                            pc += 3
+                            pc++
                         }
                         0xB5 -> { // putfield
-                            val m = resolvedMembers[readU2(code, pc + 1)]
+                            val m = objs[pc] as? ResolvedMember
                             val valIdx = --sp
                             val target = ref[--sp] as? VmObject
                             if (m != null && target != null) {
@@ -2370,13 +2532,13 @@ class JvmInterpreter(
                             } else if (target == null && hasExHandlers) {
                                 throw npe()
                             }
-                            pc += 3
+                            pc++
                         }
 
                         // Method invocations (zero-boxing bytecode->bytecode + fast native + 2-entry polymorphic IC!)
                         0xB6, 0xB7, 0xB8, 0xB9 -> {
-                            val m = resolvedMembers[readU2(code, pc + 1)]
-                            val nextPc = pc + if (op == 0xB9) 5 else 3
+                            val m = objs[pc] as? ResolvedMember
+                            val nextPc = pc + 1
                             if (m != null) {
                                 val isStatic = op == 0xB8
                                 val isSpecial = op == 0xB7
@@ -2448,8 +2610,13 @@ class JvmInterpreter(
                                         }
                                     } else if (recv is VmObject) {
                                         val fastId = m.fastNativeId
+                                        val rCls = recv.className
                                         if (!probeMode && fastId != FastNativeId.NONE &&
-                                            (recv is VmGraphics || recv is VmMidpImage || recv.className == "java/util/Random") &&
+                                            (recv is VmGraphics || recv is VmMidpImage ||
+                                                rCls == "java/util/Random" ||
+                                                rCls == "java/io/DataInputStream" ||
+                                                rCls == "java/io/ByteArrayInputStream" ||
+                                                rCls == "java/io/InputStream") &&
                                             tryInvokeFastNative(fastId, prim, ref, tag, argsStart, sp)
                                         ) {
                                             if (!m.isVoidReturn) sp++
@@ -2565,18 +2732,18 @@ class JvmInterpreter(
 
                         // Object & Array creation (with OOM protection so heavy games never crash Android!)
                         0xBB -> { // new
-                            val clsName = resolvedClassNames[readU2(code, pc + 1)] ?: "java/lang/Object"
+                            val clsName = (objs[pc] as? String) ?: "java/lang/Object"
                             ensureClassInitialized(clsName)
                             prim = slab.prim; ref = slab.ref; tag = slab.tag
                             ref[sp] = newVmObject(clsName)
                             tag[sp] = VmTypeKind.REF
                             sp++
-                            pc += 3
+                            pc++
                         }
                         0xBC -> { // newarray
                             val rawLen = prim[--sp].toInt()
                             if (rawLen < 0) throw VmThrowable(VmObject("java/lang/NegativeArraySizeException"))
-                            val atype = code[pc + 1].toInt() and 0xFF
+                            val atype = argA[pc]
                             val maxCap = if (atype == 8) 8_388_608 else 2_097_152
                             val len = rawLen.coerceAtMost(maxCap)
                             ref[sp] = try {
@@ -2596,7 +2763,7 @@ class JvmInterpreter(
                             }
                             tag[sp] = VmTypeKind.REF
                             sp++
-                            pc += 2
+                            pc++
                         }
                         0xBD -> { // anewarray
                             val rawLen = prim[--sp].toInt()
@@ -2609,7 +2776,7 @@ class JvmInterpreter(
                             }
                             tag[sp] = VmTypeKind.REF
                             sp++
-                            pc += 3
+                            pc++
                         }
                         0xBE -> { // arraylength
                             val len = when (val arr = ref[--sp]) {
@@ -2636,10 +2803,10 @@ class JvmInterpreter(
                             throw VmThrowable(vmEx)
                         }
                         0xC0 -> { // checkcast
-                            pc += 3
+                            pc++
                         }
                         0xC1 -> { // instanceof
-                            val targetType = resolvedClassNames[readU2(code, pc + 1)] ?: "java/lang/Object"
+                            val targetType = (objs[pc] as? String) ?: "java/lang/Object"
                             val obj = ref[--sp]
                             val matches = when (obj) {
                                 null -> false
@@ -2659,32 +2826,12 @@ class JvmInterpreter(
                             prim[sp] = if (matches) 1L else 0L
                             tag[sp] = VmTypeKind.INT
                             sp++
-                            pc += 3
+                            pc++
                         }
                         0xC2, 0xC3 -> { if (sp > stackBase) sp--; pc++ } // monitorenter / monitorexit
-                        0xC4 -> { // wide
-                            val subOp = code[pc + 1].toInt() and 0xFF
-                            val idx = readU2(code, pc + 2)
-                            val slot = frameBase + idx
-                            when (subOp) {
-                                0x15 -> { prim[sp] = prim[slot]; tag[sp] = VmTypeKind.INT; sp++; pc += 4 }
-                                0x16 -> { prim[sp] = prim[slot]; tag[sp] = VmTypeKind.LONG; sp++; pc += 4 }
-                                0x17 -> { prim[sp] = prim[slot]; tag[sp] = VmTypeKind.FLOAT; sp++; pc += 4 }
-                                0x18 -> { prim[sp] = prim[slot]; tag[sp] = VmTypeKind.DOUBLE; sp++; pc += 4 }
-                                0x19 -> { ref[sp] = ref[slot]; prim[sp] = prim[slot]; tag[sp] = VmTypeKind.REF; sp++; pc += 4 }
-                                0x36, 0x37, 0x38, 0x39 -> { --sp; prim[slot] = prim[sp]; tag[slot] = tag[sp]; pc += 4 }
-                                0x3A -> { --sp; ref[slot] = ref[sp]; prim[slot] = prim[sp]; tag[slot] = tag[sp]; pc += 4 }
-                                0x84 -> {
-                                    val inc = readS2(code, pc + 4)
-                                    prim[slot] = (prim[slot].toInt() + inc).toLong()
-                                    pc += 6
-                                }
-                                else -> pc += 4
-                            }
-                        }
                         0xC5 -> { // multianewarray
-                            val typeName = resolvedClassNames[readU2(code, pc + 1)] ?: "[Ljava/lang/Object;"
-                            val dims = code[pc + 3].toInt() and 0xFF
+                            val typeName = (objs[pc] as? String) ?: "[Ljava/lang/Object;"
+                            val dims = argA[pc]
                             val counts = IntArray(dims)
                             for (d in dims - 1 downTo 0) counts[d] = prim[--sp].toInt().coerceIn(0, 131072)
                             ref[sp] = try {
@@ -2694,27 +2841,32 @@ class JvmInterpreter(
                             }
                             tag[sp] = VmTypeKind.REF
                             sp++
-                            pc += 4
+                            pc++
                         }
-                        0xC6 -> { pc += if (ref[--sp] == null) readS2(code, pc + 1) else 3 }
-                        0xC7 -> { pc += if (ref[--sp] != null) readS2(code, pc + 1) else 3 }
+                        0xC6 -> { pc = if (ref[--sp] == null) argA[pc] else pc + 1 }
+                        0xC7 -> { pc = if (ref[--sp] != null) argA[pc] else pc + 1 }
                         else -> pc++
                         }
                     }
                     break
                 } catch (ex: VmThrowable) {
                     prim = slab.prim; ref = slab.ref; tag = slab.tag
-                    val handler = if (hasExHandlers) {
-                        method.exceptionHandlers.firstOrNull { h ->
-                            pc >= h.startPc && pc < h.endPc && isExceptionMatch(ex.vmObj.className, h.catchType)
+                    var matchedHandler = -1
+                    if (hasExHandlers) {
+                        val exCls = ex.vmObj.className
+                        for (h in 0 until exCount) {
+                            if (pc >= exStartIp[h] && pc < exEndIp[h] && isExceptionMatch(exCls, exCatchType[h])) {
+                                matchedHandler = exHandlerIp[h]
+                                break
+                            }
                         }
-                    } else null
-                    if (handler != null) {
+                    }
+                    if (matchedHandler >= 0) {
                         sp = stackBase
                         ref[sp] = ex.vmObj
                         tag[sp] = VmTypeKind.REF
                         sp++
-                        pc = handler.handlerPc
+                        pc = matchedHandler
                     } else {
                         throw ex
                     }
@@ -2841,11 +2993,7 @@ class JvmInterpreter(
                     val anchor = prim[argsStart + 4].toInt()
                     val dx = J2meFramebuffer.resolveAnchorX(x, img.width, anchor)
                     val dy = J2meFramebuffer.resolveAnchorY(y, img.height, anchor)
-                    g.fb.blitRegion(
-                        img.currentPixels(), img.width, img.height,
-                        0, 0, img.width, img.height,
-                        0, dx, dy, img.isFullyOpaque
-                    )
+                    img.blitTo(g.fb, 0, 0, img.width, img.height, 0, dx, dy)
                 }
                 return true
             }
@@ -2862,11 +3010,7 @@ class JvmInterpreter(
                     val dh = if (swapped) img.width else img.height
                     val dx = J2meFramebuffer.resolveAnchorX(x, dw, anchor)
                     val dy = J2meFramebuffer.resolveAnchorY(y, dh, anchor)
-                    g.fb.blitRegion(
-                        img.currentPixels(), img.width, img.height,
-                        0, 0, img.width, img.height,
-                        transform, dx, dy, img.isFullyOpaque
-                    )
+                    img.blitTo(g.fb, 0, 0, img.width, img.height, transform, dx, dy)
                 }
                 return true
             }
@@ -2887,11 +3031,7 @@ class JvmInterpreter(
                     val dh = if (swapped) w else h
                     val dx = J2meFramebuffer.resolveAnchorX(xDst, dw, anchor)
                     val dy = J2meFramebuffer.resolveAnchorY(yDst, dh, anchor)
-                    g.fb.blitRegion(
-                        img.currentPixels(), img.width, img.height,
-                        sx, sy, w, h,
-                        transform, dx, dy, img.isFullyOpaque
-                    )
+                    img.blitTo(g.fb, sx, sy, w, h, transform, dx, dy)
                 }
                 return true
             }
@@ -2942,6 +3082,58 @@ class JvmInterpreter(
                     prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
                     prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
                     prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_GET_COLOR -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                prim[sp] = (g.fb.currentColor and 0x00FFFFFF).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.G_DRAW_ARC -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.drawArc(
+                    prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
+                    prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_FILL_ARC -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.fillArc(
+                    prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
+                    prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_DRAW_ROUND_RECT -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.drawRoundRect(
+                    prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
+                    prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_FILL_ROUND_RECT -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                g.fb.fillRoundRect(
+                    prim[argsStart + 1].toInt(), prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(), prim[argsStart + 4].toInt(),
+                    prim[argsStart + 5].toInt(), prim[argsStart + 6].toInt()
+                )
+                return true
+            }
+            FastNativeId.G_DRAW_STRING -> {
+                val g = ref[argsStart] as? VmGraphics ?: return false
+                val str = (ref[argsStart + 1] as? String) ?: return false
+                g.fb.drawTextAnchored(
+                    str,
+                    prim[argsStart + 2].toInt(),
+                    prim[argsStart + 3].toInt(),
+                    prim[argsStart + 4].toInt(),
+                    g.font.scale
                 )
                 return true
             }
@@ -2999,6 +3191,57 @@ class JvmInterpreter(
                 val s = ref[argsStart] as? String ?: return false
                 val idx = prim[argsStart + 1].toInt()
                 prim[sp] = (if (idx in s.indices) s[idx].code else 0).toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.STR_EQUALS -> {
+                val s = ref[argsStart] as? String ?: return false
+                val other = ref[argsStart + 1]
+                prim[sp] = if (s == other) 1L else 0L; tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.STR_SUBSTRING_1 -> {
+                val s = ref[argsStart] as? String ?: return false
+                val start = prim[argsStart + 1].toInt().coerceIn(0, s.length)
+                ref[sp] = s.substring(start); tag[sp] = VmTypeKind.REF; return true
+            }
+            FastNativeId.STR_SUBSTRING_2 -> {
+                val s = ref[argsStart] as? String ?: return false
+                val start = prim[argsStart + 1].toInt().coerceIn(0, s.length)
+                val end = prim[argsStart + 2].toInt().coerceIn(start, s.length)
+                ref[sp] = s.substring(start, end); tag[sp] = VmTypeKind.REF; return true
+            }
+            FastNativeId.DIS_READ_BYTE -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val b = try { dis.readByte().toInt() } catch (_: Throwable) { return false }
+                prim[sp] = b.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.DIS_READ_UBYTE -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val b = try { dis.readUnsignedByte() } catch (_: Throwable) { return false }
+                prim[sp] = b.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.DIS_READ_SHORT -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val s = try { dis.readShort().toInt() } catch (_: Throwable) { return false }
+                prim[sp] = s.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.DIS_READ_USHORT -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val s = try { dis.readUnsignedShort() } catch (_: Throwable) { return false }
+                prim[sp] = s.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.DIS_READ_INT -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val v = try { dis.readInt() } catch (_: Throwable) { return false }
+                prim[sp] = v.toLong(); tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.DIS_READ_BOOL -> {
+                val dis = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.DataInputStream ?: return false
+                val v = try { if (dis.readBoolean()) 1L else 0L } catch (_: Throwable) { return false }
+                prim[sp] = v; tag[sp] = VmTypeKind.INT; return true
+            }
+            FastNativeId.BAIS_READ_0 -> {
+                val ins = (ref[argsStart] as? VmObject)?.getField("__stream") as? java.io.InputStream ?: return false
+                val v = try { ins.read() } catch (_: Throwable) { return false }
+                prim[sp] = v.toLong(); tag[sp] = VmTypeKind.INT; return true
             }
             FastNativeId.RNG_NEXT_INT_0 -> {
                 val rng = (ref[argsStart] as? VmObject)?.getField("__rng") as? java.util.Random ?: return false
@@ -3178,18 +3421,6 @@ class JvmInterpreter(
 
     private fun arrayOob(): VmThrowable = VmThrowable(VmObject("java/lang/ArrayIndexOutOfBoundsException"))
     private fun npe(): VmThrowable = VmThrowable(VmObject("java/lang/NullPointerException"))
-
-    private fun readU2(code: ByteArray, offset: Int): Int =
-        ((code[offset].toInt() and 0xFF) shl 8) or (code[offset + 1].toInt() and 0xFF)
-
-    private fun readS2(code: ByteArray, offset: Int): Int =
-        (code[offset].toInt() shl 8) or (code[offset + 1].toInt() and 0xFF)
-
-    private fun readS4(code: ByteArray, offset: Int): Int =
-        ((code[offset].toInt() and 0xFF) shl 24) or
-            ((code[offset + 1].toInt() and 0xFF) shl 16) or
-            ((code[offset + 2].toInt() and 0xFF) shl 8) or
-            (code[offset + 3].toInt() and 0xFF)
 
     private fun buildNativeOwnerCandidates(startClass: String, declaredOwner: String): List<String> {
         val list = ArrayList<String>(4)

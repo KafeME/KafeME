@@ -1,5 +1,9 @@
 package com.example.engine
 
+import com.example.engine.vm.BytecodeIrCompiler
+import com.example.engine.vm.ClassFileParser
+import com.example.engine.vm.IrOp
+import com.example.engine.vm.J2meEventQueue
 import com.example.engine.vm.JvmInterpreter
 import com.example.engine.vm.MidpNativeBridge
 import com.example.engine.vm.VmGraphics
@@ -478,6 +482,156 @@ class JvmInterpreterTest {
         }
     }
 
+    @Test
+    fun bytecodeIrSuperinstructionsAndExceptionRangesExecuteAccurately() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_ir_test_${System.nanoTime()}").apply { mkdirs() }
+        val jarFile = File(tempDir, "IrLoop.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+        try {
+            val cp = ConstantPoolBuilder()
+            val clsRef = cp.classRef("IrBench")
+            val superRef = cp.classRef("javax/microedition/midlet/MIDlet")
+            val superInit = cp.methodRef("javax/microedition/midlet/MIDlet", "<init>", "()V")
+            val oobCls = cp.classRef("java/lang/ArrayIndexOutOfBoundsException")
+            val codeAttr = cp.utf8("Code")
+
+            // sumLoop(int[] arr): local0=this, local1=arr, local2=sum, local3=i
+            //   0: 0x03 (iconst_0); 1: 0x3D (istore_2)       -> CONST_ISTORE
+            //   2: 0x03 (iconst_0); 3: 0x3E (istore_3)       -> CONST_ISTORE
+            //   4: 0x1D (iload_3); 5: 0x08 (iconst_5); 6: 0xA2 +15 (if_icmpge -> 21) -> ILOAD_CONST_IF_ICMP
+            //   9: 0x1C (iload_2)
+            //  10: 0x2B (aload_1); 11: 0x1D (iload_3); 12: 0x2E (iaload) -> ALOAD_ILOAD_IALOAD
+            //  13: 0x60 (iadd); 14: 0x3D (istore_2)
+            //  15: 0x84 3 1 (iinc 3,+1); 18: 0xA7 -14 (goto -> 4)        -> IINC_GOTO
+            //  21: 0x1C (iload_2); 22: 0xAC (ireturn)
+            val sumCode = byteArrayOf(
+                0x03, 0x3D,
+                0x03, 0x3E,
+                0x1D, 0x08, 0xA2.toByte(), 0x00, 0x0F,
+                0x1C,
+                0x2B, 0x1D, 0x2E,
+                0x60, 0x3D,
+                0x84.toByte(), 0x03, 0x01,
+                0xA7.toByte(), 0xFF.toByte(), 0xF2.toByte(),
+                0x1C, 0xAC.toByte()
+            )
+
+            // caughtOob(int[] arr): reads arr[99] inside try/catch(ArrayIndexOutOfBoundsException) -> returns 777
+            val oobCode = byteArrayOf(
+                0x2B, 0x10, 99, 0x2E, 0xAC.toByte(),
+                0x57, 0x11, 0x03, 0x09, 0xAC.toByte()
+            )
+
+            val clsBytes = assembleClassFile(
+                cp = cp,
+                thisClass = clsRef,
+                superClass = superRef,
+                interfaces = emptyList(),
+                methods = listOf(
+                    MethodDef(
+                        cp.utf8("<init>"), cp.utf8("()V"), codeAttr, 2, 1,
+                        byteArrayOf(0x2A, 0xB7.toByte(), (superInit shr 8).toByte(), (superInit and 0xFF).toByte(), 0xB1.toByte())
+                    ),
+                    MethodDef(cp.utf8("startApp"), cp.utf8("()V"), codeAttr, 1, 1, byteArrayOf(0xB1.toByte())),
+                    MethodDef(cp.utf8("sumLoop"), cp.utf8("([I)I"), codeAttr, 4, 4, sumCode),
+                    MethodDef(
+                        cp.utf8("caughtOob"), cp.utf8("([I)I"), codeAttr, 3, 2, oobCode,
+                        exceptions = listOf(ExHandlerDef(0, 5, 5, oobCls))
+                    )
+                )
+            )
+
+            // Verify BytecodeIrCompiler fused all 4 loop superinstructions
+            val parsed = ClassFileParser.parse(clsBytes)!!
+            val sumMethod = parsed.methods.first { it.name == "sumLoop" }
+            val compiled = BytecodeIrCompiler.compile(parsed, sumMethod)
+            assertNotNull(compiled)
+            val opsList = compiled!!.ops.map { it.toInt() and 0xFF }
+            assertTrue("Expected CONST_ISTORE fusion", IrOp.CONST_ISTORE in opsList)
+            assertTrue("Expected ILOAD_CONST_IF_ICMP fusion", IrOp.ILOAD_CONST_IF_ICMP in opsList)
+            assertTrue("Expected ALOAD_ILOAD_IALOAD fusion", IrOp.ALOAD_ILOAD_IALOAD in opsList)
+            assertTrue("Expected IINC_GOTO fusion", IrOp.IINC_GOTO in opsList)
+
+            // Execute inside JvmInterpreter and verify exact results
+            ZipOutputStream(FileOutputStream(jarFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+                zos.write("Manifest-Version: 1.0\nMIDlet-Name: IrBench\nMIDlet-1: IrBench, , IrBench\n".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("IrBench.class"))
+                zos.write(clsBytes)
+                zos.closeEntry()
+            }
+
+            val vm = JvmInterpreter(jarFile, 240, 320, RetroToneSynth().apply { enabled = false }, rmsDir)
+            assertTrue(vm.loadAndStart("IrBench"))
+            val inst = vm.newVmObject("IrBench")
+            val sumRes = vm.invokeVirtual(inst, "sumLoop", "([I)I", arrayOf(inst, intArrayOf(10, 20, 30, 40, 50)))
+            assertEquals(150, sumRes)
+            val oobRes = vm.invokeVirtual(inst, "caughtOob", "([I)I", arrayOf(inst, intArrayOf(1, 2)))
+            assertEquals(777, oobRes)
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun eventQueueSerializesKeysAutoRepeatsAndSynchronizesServiceRepaints() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_eq_test_${System.nanoTime()}").apply { mkdirs() }
+        val jarFile = File(tempDir, "EqGame_240x320.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+        try {
+            buildSyntheticMidletJar(jarFile)
+            val vm = JvmInterpreter(jarFile, 240, 320, RetroToneSynth().apply { enabled = false }, rmsDir)
+            val eq = J2meEventQueue("KafeME-Test-EQ", vm)
+            vm.attachEventQueue(eq)
+            eq.start("TestMidlet")
+
+            // Wait for EventQueue boot + initial paint
+            val deadline = System.currentTimeMillis() + 1500L
+            while (!vm.hasRenderedFrame() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertTrue("EventQueue should boot MIDlet and paint initial frame", vm.hasRenderedFrame())
+
+            // Post key 53 via EventQueue and verify serviceRepaintsBarrier completes a fresh paint
+            eq.postKeyPressed(53)
+            Thread.sleep(60)
+            val genBefore = vm.currentFrameGeneration()
+            vm.requestRepaint()
+            eq.serviceRepaintsBarrier()
+            assertTrue("serviceRepaintsBarrier should advance frame generation", vm.currentFrameGeneration() > genBefore)
+
+            val fb = J2meFramebuffer(240, 320)
+            vm.copyFrontBufferTo(fb)
+            assertEquals("Key 53 dispatched through EventQueue should switch background to 0xFF00FF88", 0xFF00FF88.toInt(), fb.pixels[0])
+
+            eq.postKeyReleased(53)
+            eq.stop()
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun framebufferSoftwareFallbackDrawsRoundRectArcAndPolygon() {
+        val fb = J2meFramebuffer.createOffscreen(64, 64)
+        fb.clear(0xFF000000.toInt())
+
+        fb.setColor(0x00FF00)
+        fb.fillRoundRect(4, 4, 20, 16, 6, 6)
+        assertEquals(0xFF00FF00.toInt(), fb.pixels[10 * 64 + 12])
+
+        fb.setColor(0x0000FF)
+        fb.fillArc(32, 4, 24, 24, 0, 360)
+        assertEquals(0xFF0000FF.toInt(), fb.pixels[16 * 64 + 44])
+
+        fb.setColor(0xFF0000)
+        fb.fillPolygon(intArrayOf(10, 30, 20), 0, intArrayOf(40, 40, 58), 0, 3, 0xFFFF0000.toInt())
+        assertEquals(0xFFFF0000.toInt(), fb.pixels[46 * 64 + 20])
+    }
+
     /**
      * MIDlet whose startApp() writes byte[] { 0x42 } to RecordStore "GameSave",
      * closes the store, and immediately invokes this.notifyDestroyed() (simulating in-game Exit).
@@ -951,13 +1105,21 @@ class JvmInterpreterTest {
         )
     }
 
+    private data class ExHandlerDef(
+        val startPc: Int,
+        val endPc: Int,
+        val handlerPc: Int,
+        val catchTypeIdx: Int
+    )
+
     private data class MethodDef(
         val nameIdx: Int,
         val descIdx: Int,
         val codeAttrIdx: Int,
         val maxStack: Int,
         val maxLocals: Int,
-        val code: ByteArray
+        val code: ByteArray,
+        val exceptions: List<ExHandlerDef> = emptyList()
     )
 
     private class ConstantPoolBuilder {
@@ -1089,13 +1251,19 @@ class JvmInterpreterTest {
                 out.writeShort(m.descIdx)
                 out.writeShort(1) // attributes_count (Code)
                 out.writeShort(m.codeAttrIdx)
-                val attrLen = 2 + 2 + 4 + m.code.size + 2 + 2
+                val attrLen = 2 + 2 + 4 + m.code.size + 2 + m.exceptions.size * 8 + 2
                 out.writeInt(attrLen)
                 out.writeShort(m.maxStack)
                 out.writeShort(m.maxLocals)
                 out.writeInt(m.code.size)
                 out.write(m.code)
-                out.writeShort(0) // exception_table_length
+                out.writeShort(m.exceptions.size) // exception_table_length
+                for (ex in m.exceptions) {
+                    out.writeShort(ex.startPc)
+                    out.writeShort(ex.endPc)
+                    out.writeShort(ex.handlerPc)
+                    out.writeShort(ex.catchTypeIdx)
+                }
                 out.writeShort(0) // code attributes_count
             }
             out.writeShort(0) // class attributes_count
