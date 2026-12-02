@@ -632,6 +632,152 @@ class JvmInterpreterTest {
         assertEquals(0xFFFF0000.toInt(), fb.pixels[46 * 64 + 20])
     }
 
+    @Test
+    fun callSeriallyLoopNeverStarvesKeysAndGameCanvasLatchesShortTaps() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_serial_loop_${System.nanoTime()}").apply { mkdirs() }
+        val jarFile = File(tempDir, "SerialLoop_240x320.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+        try {
+            // MIDlet whose callSerially(canvas) runs an infinite while(true) loop calling repaint()+serviceRepaints()+sleep(15)
+            ZipOutputStream(FileOutputStream(jarFile)).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+                zos.write("Manifest-Version: 1.0\nMIDlet-Name: SerialLoop\nMIDlet-1: SerialLoop, , LoopMidlet\n".toByteArray())
+                zos.closeEntry()
+
+                val cpA = ConstantPoolBuilder()
+                val clsA = cpA.classRef("LoopMidlet")
+                val superA = cpA.classRef("javax/microedition/midlet/MIDlet")
+                val clsB = cpA.classRef("LoopCanvas")
+                val superInitA = cpA.methodRef("javax/microedition/midlet/MIDlet", "<init>", "()V")
+                val initB = cpA.methodRef("LoopCanvas", "<init>", "()V")
+                val getDisp = cpA.methodRef("javax/microedition/lcdui/Display", "getDisplay", "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;")
+                val setCur = cpA.methodRef("javax/microedition/lcdui/Display", "setCurrent", "(Ljavax/microedition/lcdui/Displayable;)V")
+                val callSer = cpA.methodRef("javax/microedition/lcdui/Display", "callSerially", "(Ljava/lang/Runnable;)V")
+                val codeA = cpA.utf8("Code")
+                val startA = ByteArrayOutputStream().apply {
+                    write(0xBB); write(clsB shr 8); write(clsB and 0xFF)
+                    write(0x59)
+                    write(0xB7); write(initB shr 8); write(initB and 0xFF)
+                    write(0x4C)
+                    write(0x2A); write(0xB8); write(getDisp shr 8); write(getDisp and 0xFF); write(0x4D)
+                    write(0x2C); write(0x2B); write(0xB6); write(setCur shr 8); write(setCur and 0xFF)
+                    write(0x2C); write(0x2B); write(0xB6); write(callSer shr 8); write(callSer and 0xFF)
+                    write(0xB1)
+                }.toByteArray()
+                zos.putNextEntry(ZipEntry("LoopMidlet.class"))
+                zos.write(
+                    assembleClassFile(
+                        cpA, clsA, superA, emptyList(),
+                        listOf(
+                            MethodDef(cpA.utf8("<init>"), cpA.utf8("()V"), codeA, 2, 1, byteArrayOf(0x2A, 0xB7.toByte(), (superInitA shr 8).toByte(), (superInitA and 0xFF).toByte(), 0xB1.toByte())),
+                            MethodDef(cpA.utf8("startApp"), cpA.utf8("()V"), codeA, 4, 3, startA)
+                        )
+                    )
+                )
+                zos.closeEntry()
+
+                val cpB = ConstantPoolBuilder()
+                val thisB = cpB.classRef("LoopCanvas")
+                val superB = cpB.classRef("javax/microedition/lcdui/Canvas")
+                val runIf = cpB.classRef("java/lang/Runnable")
+                val superInitB = cpB.methodRef("javax/microedition/lcdui/Canvas", "<init>", "()V")
+                val pressedFld = cpB.fieldRef("LoopCanvas", "pressed", "I")
+                val repaintRef = cpB.methodRef("LoopCanvas", "repaint", "()V")
+                val serviceRef = cpB.methodRef("LoopCanvas", "serviceRepaints", "()V")
+                val sleepRef = cpB.methodRef("java/lang/Thread", "sleep", "(J)V")
+                val setColorRef = cpB.methodRef("javax/microedition/lcdui/Graphics", "setColor", "(I)V")
+                val fillRectRef = cpB.methodRef("javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V")
+                val colIdle = cpB.intConst(0x112233)
+                val colActive = cpB.intConst(0x22EE66)
+                val codeB = cpB.utf8("Code")
+
+                // run(): while (true) { this.repaint(); this.serviceRepaints(); Thread.sleep(10L); }
+                val runB = ByteArrayOutputStream().apply {
+                    // 0: aload_0; invokevirtual repaint (4 bytes)
+                    write(0x2A); write(0xB6); write(repaintRef shr 8); write(repaintRef and 0xFF)
+                    // 4: aload_0; invokevirtual serviceRepaints (4 bytes)
+                    write(0x2A); write(0xB6); write(serviceRef shr 8); write(serviceRef and 0xFF)
+                    // 8: bipush 10; i2l; invokestatic Thread.sleep (6 bytes)
+                    write(0x10); write(10); write(0x85); write(0xB8); write(sleepRef shr 8); write(sleepRef and 0xFF)
+                    // 14: goto -14 (back to 0)
+                    write(0xA7); write(0xFF); write(0xF2)
+                }.toByteArray()
+
+                // keyPressed(int k): if (k == 53) this.pressed = 1;
+                val keyB = ByteArrayOutputStream().apply {
+                    write(0x1B); write(0x10); write(53) // iload_1, bipush 53
+                    write(0xA0); write(0x00); write(0x08) // if_icmpne +8 -> pc=11 (return)
+                    write(0x2A); write(0x04); write(0xB5); write(pressedFld shr 8); write(pressedFld and 0xFF)
+                    write(0xB1)
+                }.toByteArray()
+
+                // paint(Graphics g): g.setColor(pressed == 0 ? 0x112233 : 0x22EE66); g.fillRect(0,0,240,320);
+                val paintB = ByteArrayOutputStream().apply {
+                    write(0x2B) // aload_1 (g)
+                    write(0x2A); write(0xB4); write(pressedFld shr 8); write(pressedFld and 0xFF)
+                    write(0x9A); write(0x00); write(0x09) // ifne -> active (+9 from pc=5 -> pc=14)
+                    write(0x13); write(colIdle shr 8); write(colIdle and 0xFF)
+                    write(0xA7); write(0x00); write(0x06) // goto +6 from pc=11 -> pc=17
+                    write(0x13); write(colActive shr 8); write(colActive and 0xFF)
+                    write(0xB6); write(setColorRef shr 8); write(setColorRef and 0xFF)
+                    write(0x2B); write(0x03); write(0x03)
+                    write(0x11); write(0x00); write(240)
+                    write(0x11); write(0x01); write(0x40)
+                    write(0xB6); write(fillRectRef shr 8); write(fillRectRef and 0xFF)
+                    write(0xB1)
+                }.toByteArray()
+
+                zos.putNextEntry(ZipEntry("LoopCanvas.class"))
+                zos.write(
+                    assembleClassFile(
+                        cpB, thisB, superB, listOf(runIf),
+                        listOf(
+                            MethodDef(cpB.utf8("<init>"), cpB.utf8("()V"), codeB, 2, 1, byteArrayOf(0x2A, 0xB7.toByte(), (superInitB shr 8).toByte(), (superInitB and 0xFF).toByte(), 0xB1.toByte())),
+                            MethodDef(cpB.utf8("run"), cpB.utf8("()V"), codeB, 4, 1, runB),
+                            MethodDef(cpB.utf8("keyPressed"), cpB.utf8("(I)V"), codeB, 3, 2, keyB),
+                            MethodDef(cpB.utf8("paint"), cpB.utf8("(Ljavax/microedition/lcdui/Graphics;)V"), codeB, 6, 2, paintB)
+                        ),
+                        fields = listOf(FieldDef(cpB.utf8("pressed"), cpB.utf8("I")))
+                    )
+                )
+                zos.closeEntry()
+            }
+
+            val vm = JvmInterpreter(jarFile, 240, 320, RetroToneSynth().apply { enabled = false }, rmsDir)
+            val eq = J2meEventQueue("KafeME-SerialLoop-EQ", vm)
+            vm.attachEventQueue(eq)
+            eq.start("LoopMidlet")
+
+            val deadline = System.currentTimeMillis() + 1500L
+            while (!vm.hasRenderedFrame() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertTrue("LoopMidlet should render frames while callSerially loops", vm.hasRenderedFrame())
+
+            // Short tap (press + immediate release): must be latched by getKeyStates() AND delivered to keyPressed()!
+            eq.postKeyPressed(J2meKeyCode.KEY_NUM5)
+            eq.postKeyReleased(J2meKeyCode.KEY_NUM5)
+            val latchedStates = vm.getGameCanvasKeyStates()
+            assertTrue("Short tap must be latched in GameCanvas.getKeyStates()", (latchedStates and (1 shl 8)) != 0)
+            assertEquals("Latch should clear after getKeyStates() read when key is up", 0, vm.getGameCanvasKeyStates())
+
+            // Wait for eventThread to deliver keyPressed(53) and repaint despite infinite callSerially loop
+            val fb = J2meFramebuffer(240, 320)
+            val keyDeadline = System.currentTimeMillis() + 1000L
+            while (System.currentTimeMillis() < keyDeadline) {
+                vm.copyFrontBufferTo(fb)
+                if (fb.pixels[0] == 0xFF22EE66.toInt()) break
+                Thread.sleep(20)
+            }
+            assertEquals("Infinite callSerially loop must NEVER starve keyPressed delivery", 0xFF22EE66.toInt(), fb.pixels[0])
+
+            eq.stop()
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     /**
      * MIDlet whose startApp() writes byte[] { 0x42 } to RecordStore "GameSave",
      * closes the store, and immediately invokes this.notifyDestroyed() (simulating in-game Exit).

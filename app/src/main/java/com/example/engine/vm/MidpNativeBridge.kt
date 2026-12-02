@@ -1575,7 +1575,8 @@ class MidpNativeBridge(
             }
             "getTitle" -> true to ((self?.getField("__title") as? String) ?: "")
             "setFullScreenMode", "setTicker" -> true to null
-            "isDoubleBuffered", "hasPointerEvents", "hasPointerMotionEvents", "hasRepeatEvents", "isShown" -> true to 1
+            "isDoubleBuffered", "hasRepeatEvents", "isShown" -> true to 1
+            "hasPointerEvents", "hasPointerMotionEvents" -> true to 0
             "getGameAction" -> true to vm.inputProfile.toGameAction(intArg(args, 1))
             "getKeyCode" -> true to vm.inputProfile.keyCodeForGameAction(intArg(args, 1))
             "getKeyName" -> true to vm.inputProfile.keyNameFor(intArg(args, 1))

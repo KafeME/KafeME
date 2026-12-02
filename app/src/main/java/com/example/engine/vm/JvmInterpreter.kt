@@ -222,16 +222,20 @@ class JvmInterpreter(
     private val methodCache = ConcurrentHashMap<String, Any>()
     private val initializedClasses = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val activeThreads = Collections.synchronizedList(ArrayList<Thread>())
+    private val lifecycleQueue = ConcurrentLinkedQueue<() -> Unit>()
     private val serialQueue = ConcurrentLinkedQueue<() -> Unit>()
     private val running = AtomicBoolean(true)
     private val midletExited = AtomicBoolean(false)
     private val repaintRequested = AtomicBoolean(true)
     private val hasPaintedOnce = AtomicBoolean(false)
     private val keyStateMask = AtomicInteger(0)
+    private val latchedKeyStateMask = AtomicInteger(0)
     private val frameGeneration = AtomicLong(0L)
 
-    // Event loop wakeup monitor (signaled on repaint, callSerially, key input, stop)
+    // Event loop wakeup monitor (signaled on repaint, lifecycle, key input, stop)
     internal val eventSignal = Object()
+    // Dedicated callSerially wakeup monitor so looping callSerially runnables never starve keys/repaints
+    internal val serialSignal = Object()
 
     @Volatile
     private var attachedEventQueue: J2meEventQueue? = null
@@ -336,12 +340,29 @@ class JvmInterpreter(
         }
     }
 
-    fun awaitEventSignal(timeoutMs: Long) {
+    fun notifySerialLoop() {
+        synchronized(serialSignal) {
+            serialSignal.notifyAll()
+        }
+    }
+
+    fun awaitEventSignal(timeoutMs: Long, hasExtraWork: () -> Boolean = { false }) {
         if (!running.get()) return
         synchronized(eventSignal) {
-            if (!running.get() || repaintRequested.get() || serialQueue.isNotEmpty()) return
+            if (!running.get() || repaintRequested.get() || lifecycleQueue.isNotEmpty() || hasExtraWork()) return
             try {
                 eventSignal.wait(timeoutMs)
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    fun awaitSerialSignal(timeoutMs: Long) {
+        if (!running.get()) return
+        synchronized(serialSignal) {
+            if (!running.get() || serialQueue.isNotEmpty()) return
+            try {
+                serialSignal.wait(timeoutMs)
             } catch (_: InterruptedException) {
             }
         }
@@ -351,9 +372,11 @@ class JvmInterpreter(
 
     fun hasPendingRepaint(): Boolean = repaintRequested.get()
 
+    fun hasPendingLifecycleWork(): Boolean = lifecycleQueue.isNotEmpty()
+
     fun hasPendingSerialWork(): Boolean = serialQueue.isNotEmpty()
 
-    fun hasPendingWork(): Boolean = repaintRequested.get() || serialQueue.isNotEmpty()
+    fun hasPendingWork(): Boolean = repaintRequested.get() || lifecycleQueue.isNotEmpty() || serialQueue.isNotEmpty()
 
     fun loadAndStart(entryMidletClass: String): Boolean {
         return try {
@@ -413,10 +436,18 @@ class JvmInterpreter(
                 }
             }
 
-            drainSerialQueue()
-            serviceRepaintNow()
-            drainSerialQueue()
-            notifyEventLoop()
+            if (attachedEventQueue != null) {
+                requestRepaint()
+                notifyEventLoop()
+                notifySerialLoop()
+            } else {
+                drainLifecycleQueue()
+                drainSerialQueue()
+                serviceRepaintNow()
+                drainLifecycleQueue()
+                drainSerialQueue()
+                notifyEventLoop()
+            }
             statusMessage = "Running ($loadedClassCount classes)"
             true
         } catch (ex: Throwable) {
@@ -428,6 +459,7 @@ class JvmInterpreter(
     fun stopAll() {
         running.set(false)
         notifyEventLoop()
+        notifySerialLoop()
         haptics?.cancel()
         mediaManager.releaseAll()
         if (!probeMode) {
@@ -642,6 +674,7 @@ class JvmInterpreter(
      */
     fun tickHost() {
         if (!running.get()) return
+        drainLifecycleQueue()
         drainSerialQueue()
         if (repaintRequested.getAndSet(false)) {
             serviceRepaintNow()
@@ -656,7 +689,28 @@ class JvmInterpreter(
             } catch (_: Throwable) {
             }
         }
+        notifySerialLoop()
         notifyEventLoop()
+    }
+
+    fun drainLifecycleQueue() {
+        var count = 0
+        while (running.get() && count++ < 16) {
+            val task = lifecycleQueue.poll() ?: break
+            try {
+                task()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun pollAndRunNextSerialTask(): Boolean {
+        val task = serialQueue.poll() ?: return false
+        try {
+            task()
+        } catch (_: Throwable) {
+        }
+        return true
     }
 
     fun drainSerialQueue() {
@@ -844,7 +898,7 @@ class JvmInterpreter(
         val prev = canvasObject
         canvasObject = disp
         updateSoftKeyLabelsFor(disp)
-        serialQueue.offer {
+        lifecycleQueue.offer {
             if (prev != null && prev !== disp) {
                 try { invokeVirtual(prev, "hideNotify", "()V", arrayOf(prev)) } catch (_: Throwable) {}
             }
@@ -917,7 +971,11 @@ class JvmInterpreter(
         }
     }
 
-    fun getGameCanvasKeyStates(): Int = keyStateMask.get()
+    fun getGameCanvasKeyStates(): Int = keyStateMask.get() or latchedKeyStateMask.getAndSet(0)
+
+    fun updateKeyBitmaskImmediate(keyCode: Int, pressed: Boolean) {
+        updateKeyBitmask(keyCode, pressed)
+    }
 
     fun getCurrentVmThread(): VmObject = currentVmThread.get() ?: mainThreadFallback
 
@@ -939,6 +997,12 @@ class JvmInterpreter(
             val prev = keyStateMask.get()
             val next = if (pressed) (prev or bit) else (prev and bit.inv())
             if (keyStateMask.compareAndSet(prev, next)) break
+        }
+        if (pressed) {
+            while (true) {
+                val prev = latchedKeyStateMask.get()
+                if (latchedKeyStateMask.compareAndSet(prev, prev or bit)) break
+            }
         }
     }
 

@@ -8,14 +8,10 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * J2ME-Loader-style serialized MIDP 2.0 Event Queue (`javax.microedition.lcdui.event.EventQueue`).
  *
- * Runs a single dedicated 4MB-stack event dispatch thread that strictly serializes:
- * 1. Input events (`keyPressed`, `keyReleased`, and automatic Nokia/MIDP `keyRepeated`)
- * 2. Lifecycle & `Display.callSerially` runnables (`showNotify`, `hideNotify`, `sizeChanged`)
- * 3. Coalesced `Canvas.repaint()` / `Canvas.serviceRepaints()` paint barriers
- *
- * Strict serialization prevents the paint/keyPressed race conditions and screen flicker seen
- * in action games (e.g. Gangstar Crime City, Assassin's Creed III) when game threads and input
- * threads access Canvas state concurrently.
+ * Keeps the core Input + Lifecycle + Coalesced Paint queue strictly serialized on [eventThread],
+ * while isolating `MIDlet.startApp()` ([starterThread]) and `Display.callSerially(Runnable)`
+ * ([serialThread]) so games that run blocking loops inside `startApp()` or `callSerially(this)`
+ * (common in Gameloft titles such as Assassin's Creed III) can NEVER freeze or starve keypad input.
  */
 class J2meEventQueue(
     private val threadName: String,
@@ -38,26 +34,28 @@ class J2meEventQueue(
     @Volatile
     private var eventThread: Thread? = null
 
+    @Volatile
+    private var starterThread: Thread? = null
+
+    @Volatile
+    private var serialThread: Thread? = null
+
     fun start(entryMidletClass: String) {
         if (!running.compareAndSet(false, true)) return
         keyQueue.clear()
         heldKeys.clear()
 
+        // 1. Start the fast serialized Input + Lifecycle + Paint EventQueue FIRST so controls
+        //    are responsive immediately and never blocked by startApp() or callSerially() loops.
         eventThread = Thread(
             null,
             {
-                try {
-                    vm.loadAndStart(entryMidletClass)
-                } catch (_: Throwable) {
-                    // Isolate uncaught VM errors/OOM during heavy game boot
-                }
-
                 while (running.get() && vm.isRunning()) {
                     var didWork = false
 
                     // 1. Drain ALL queued input events FIRST for sub-millisecond control latency
                     var inputCount = 0
-                    while (inputCount++ < 32 && running.get() && vm.isRunning()) {
+                    while (inputCount++ < 64 && running.get() && vm.isRunning()) {
                         val ev = keyQueue.poll() ?: break
                         didWork = true
                         try {
@@ -88,10 +86,10 @@ class J2meEventQueue(
                         }
                     }
 
-                    // 3. Drain Display.callSerially / lifecycle callbacks
-                    if (running.get() && vm.isRunning() && vm.hasPendingSerialWork()) {
+                    // 3. Drain Displayable lifecycle callbacks (hideNotify, sizeChanged, showNotify)
+                    if (running.get() && vm.isRunning() && vm.hasPendingLifecycleWork()) {
                         didWork = true
-                        vm.drainSerialQueue()
+                        vm.drainLifecycleQueue()
                     }
 
                     // 4. Service coalesced Canvas.repaint() requests and notify serviceRepaints() waiters
@@ -108,7 +106,7 @@ class J2meEventQueue(
 
                     if (!didWork && keyQueue.isEmpty() && running.get() && vm.isRunning()) {
                         val waitMs = if (heldKeys.isEmpty()) 20L else 12L
-                        vm.awaitEventSignal(waitMs)
+                        vm.awaitEventSignal(waitMs) { keyQueue.isNotEmpty() }
                     }
                 }
                 signalPaintCompleted()
@@ -120,21 +118,64 @@ class J2meEventQueue(
             setUncaughtExceptionHandler { _, _ -> }
             start()
         }
+
+        // 2. Dedicated Display.callSerially(Runnable) pump so infinite callSerially game loops
+        //    execute freely without ever starving keyPressed/keyReleased or repaint().
+        serialThread = Thread(
+            null,
+            {
+                while (running.get() && vm.isRunning()) {
+                    if (!vm.pollAndRunNextSerialTask()) {
+                        vm.awaitSerialSignal(25L)
+                    }
+                }
+            },
+            "$threadName-Serial",
+            4L * 1024L * 1024L
+        ).apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, _ -> }
+            start()
+        }
+
+        // 3. Dedicated MIDlet bootstrapper (matches J2ME-Loader's separate startApp lifecycle)
+        starterThread = Thread(
+            null,
+            {
+                try {
+                    vm.loadAndStart(entryMidletClass)
+                } catch (_: Throwable) {
+                    // Isolate uncaught VM errors/OOM during heavy game boot
+                }
+            },
+            "$threadName-Start",
+            4L * 1024L * 1024L
+        ).apply {
+            isDaemon = true
+            setUncaughtExceptionHandler { _, _ -> }
+            start()
+        }
     }
 
     fun postKeyPressed(keyCode: Int) {
         if (!running.get()) return
+        // Immediately update GameCanvas.getKeyStates() bitmask + MIDP tap latch for 0ms response
+        vm.updateKeyBitmaskImmediate(keyCode, pressed = true)
         keyQueue.offer(KeyEvent(keyCode, pressed = true))
         vm.notifyEventLoop()
     }
 
     fun postKeyReleased(keyCode: Int) {
         if (!running.get()) return
+        vm.updateKeyBitmaskImmediate(keyCode, pressed = false)
         keyQueue.offer(KeyEvent(keyCode, pressed = false))
         vm.notifyEventLoop()
     }
 
     fun clearHeldKeys() {
+        for (code in heldKeys.keys.toList()) {
+            vm.updateKeyBitmaskImmediate(code, pressed = false)
+        }
         heldKeys.clear()
     }
 
@@ -143,8 +184,8 @@ class J2meEventQueue(
     /**
      * J2ME-Loader-style `Canvas.serviceRepaints()` barrier:
      * - If called from the EventQueue thread itself, paints inline to prevent self-deadlock.
-     * - If called from a game worker thread while a repaint is pending, wakes the EventQueue
-     *   thread and waits until the next paint epoch completes (bounded so buggy MIDlets never hang).
+     * - If called from a game worker/serial thread while a repaint is pending or in flight,
+     *   wakes the EventQueue thread and waits until the next paint epoch completes (bounded).
      */
     fun serviceRepaintsBarrier() {
         if (!running.get() || !vm.isRunning()) return
@@ -193,6 +234,12 @@ class J2meEventQueue(
         keyQueue.clear()
         heldKeys.clear()
         signalPaintCompleted()
+        vm.notifyEventLoop()
+        vm.notifySerialLoop()
+        starterThread?.interrupt()
+        starterThread = null
+        serialThread?.interrupt()
+        serialThread = null
         eventThread?.interrupt()
         eventThread = null
     }
