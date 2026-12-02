@@ -16,6 +16,7 @@ import com.example.data.model.DiamondButtonMapping
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
+import com.example.engine.shader.ShaderPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -39,6 +40,10 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_JOYSTICK_HINTS = booleanPreferencesKey("show_joystick_hints_v2")
         val INTEGER_PIXEL_SCALING = booleanPreferencesKey("integer_pixel_scaling")
         val CRT_SCANLINES = booleanPreferencesKey("crt_scanlines")
+        val SHADER_PRESET = stringPreferencesKey("shader_preset")
+        val SHADER_INTENSITY = floatPreferencesKey("shader_intensity")
+        val CUSTOM_SHADER_NAME = stringPreferencesKey("custom_shader_name")
+        val CUSTOM_SHADER_SOURCE = stringPreferencesKey("custom_shader_source")
         val SHOW_FPS_COUNTER = booleanPreferencesKey("show_fps_counter_v2")
         val TARGET_FPS = intPreferencesKey("target_fps")
         val ENABLE_RETRO_AUDIO = booleanPreferencesKey("enable_retro_audio")
@@ -106,6 +111,19 @@ class SettingsDataStore(private val context: Context) {
             showJoystickKeyHints = prefs[Keys.SHOW_JOYSTICK_HINTS] ?: false,
             integerPixelScaling = prefs[Keys.INTEGER_PIXEL_SCALING] ?: false,
             crtScanlines = prefs[Keys.CRT_SCANLINES] ?: false,
+            shaderPreset = run {
+                val saved = prefs[Keys.SHADER_PRESET]
+                    ?.let { runCatching { ShaderPreset.valueOf(it) }.getOrNull() }
+                saved ?: if (prefs[Keys.CRT_SCANLINES] == true) {
+                    ShaderPreset.CRT_SCANLINES
+                } else {
+                    ShaderPreset.PIXEL_PERFECT
+                }
+            },
+            shaderIntensity = (prefs[Keys.SHADER_INTENSITY] ?: EmulatorSettings.DEFAULT_SHADER_INTENSITY)
+                .coerceIn(0f, 1.0f),
+            customShaderName = prefs[Keys.CUSTOM_SHADER_NAME] ?: "",
+            customShaderSource = prefs[Keys.CUSTOM_SHADER_SOURCE] ?: "",
             showFpsCounter = prefs[Keys.SHOW_FPS_COUNTER] ?: false,
             targetFps = prefs[Keys.TARGET_FPS] ?: 60,
             enableRetroAudio = prefs[Keys.ENABLE_RETRO_AUDIO] ?: true,
@@ -152,6 +170,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.SHOW_JOYSTICK_HINTS] = next.showJoystickKeyHints
             prefs[Keys.INTEGER_PIXEL_SCALING] = next.integerPixelScaling
             prefs[Keys.CRT_SCANLINES] = next.crtScanlines
+            prefs[Keys.SHADER_PRESET] = next.shaderPreset.name
+            prefs[Keys.SHADER_INTENSITY] = next.shaderIntensity.coerceIn(0f, 1.0f)
+            prefs[Keys.CUSTOM_SHADER_NAME] = next.customShaderName
+            prefs[Keys.CUSTOM_SHADER_SOURCE] = next.customShaderSource
             prefs[Keys.SHOW_FPS_COUNTER] = next.showFpsCounter
             prefs[Keys.TARGET_FPS] = if (next.targetFps == 30) 30 else 60
             prefs[Keys.ENABLE_RETRO_AUDIO] = next.enableRetroAudio

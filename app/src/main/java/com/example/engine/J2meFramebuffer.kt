@@ -1285,6 +1285,40 @@ class J2meFramebuffer private constructor(
         markPixelsModified()
     }
 
+    /**
+     * Copies a rectangular sub-region from [other] (used by MIDP 2.0 4-arg GameCanvas.flushGraphics(x,y,w,h)).
+     */
+    fun copyRegionFrom(other: J2meFramebuffer, x: Int, y: Int, w: Int, h: Int) {
+        if (other.width != width || other.height != height || w <= 0 || h <= 0) return
+        val x0 = x.coerceIn(0, width)
+        val y0 = y.coerceIn(0, height)
+        val x1 = (x + w).coerceIn(x0, width)
+        val y1 = (y + h).coerceIn(y0, height)
+        if (x0 >= x1 || y0 >= y1) return
+        if (useSkia && other.useSkia) {
+            other.syncSkiaFromPixels()
+            prepareSkiaWrite()
+            val c = skiaCanvas!!
+            val sr = srcRect!!
+            val dr = dstRect!!
+            sr.set(x0, y0, x1, y1)
+            dr.set(x0, y0, x1, y1)
+            c.restoreToCount(baseSaveCount)
+            c.save()
+            c.drawBitmap(other.backingBitmap!!, sr, dr, opaqueBitmapPaint)
+            syncSkiaClipAndTranslate()
+            return
+        }
+        if (other.useSkia) other.syncPixelsFromSkia()
+        if (useSkia) syncPixelsFromSkia()
+        val copyW = x1 - x0
+        for (row in y0 until y1) {
+            val off = row * width + x0
+            System.arraycopy(other.pixels, off, pixels, off, copyW)
+        }
+        markPixelsModified()
+    }
+
     fun copyToBitmap(target: Bitmap) {
         if (useSkia) {
             syncSkiaFromPixels()
@@ -1384,6 +1418,16 @@ private object RetroFont5x7 {
         '>' to intArrayOf(0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08),
         '=' to intArrayOf(0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00),
         '_' to intArrayOf(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F),
+        '\'' to intArrayOf(0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00),
+        '"' to intArrayOf(0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00),
+        ';' to intArrayOf(0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x08),
+        '&' to intArrayOf(0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D),
+        '$' to intArrayOf(0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04),
+        '@' to intArrayOf(0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E),
+        '\\' to intArrayOf(0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01),
+        '|' to intArrayOf(0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+        '^' to intArrayOf(0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00),
+        '~' to intArrayOf(0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00),
         ' ' to EMPTY
     )
 

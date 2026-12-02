@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.KafeDatabase
@@ -26,6 +27,8 @@ import com.example.engine.J2meFramebuffer
 import com.example.engine.JarValidationResult
 import com.example.engine.RetroToneSynth
 import com.example.engine.games.J2meMidletGame
+import com.example.engine.shader.J2meShaderLibrary
+import com.example.engine.shader.ShaderPreset
 import com.example.engine.vm.JarMidletRuntime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +56,7 @@ enum class SettingsSubPage {
     APPEARANCE,
     AMBIENT_STYLE,
     CONTROLS_BACKGROUND_COLOR,
+    SHADERS,
     ENGINE_PERFORMANCE
 }
 
@@ -612,7 +616,86 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
     fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
     fun setIntegerPixelScaling(enabled: Boolean) = updateSettings { it.copy(integerPixelScaling = enabled) }
-    fun setCrtScanlines(enabled: Boolean) = updateSettings { it.copy(crtScanlines = enabled) }
+    fun setCrtScanlines(enabled: Boolean) = updateSettings { cur ->
+        val nextPreset = when {
+            enabled -> ShaderPreset.CRT_SCANLINES
+            cur.shaderPreset == ShaderPreset.CRT_SCANLINES -> ShaderPreset.PIXEL_PERFECT
+            else -> cur.shaderPreset
+        }
+        cur.copy(crtScanlines = enabled, shaderPreset = nextPreset)
+    }
+    fun setShaderPreset(preset: ShaderPreset) = updateSettings { cur ->
+        if (preset == ShaderPreset.CUSTOM_GLSL && cur.customShaderSource.isBlank()) {
+            cur
+        } else {
+            cur.copy(
+                shaderPreset = preset,
+                crtScanlines = preset == ShaderPreset.CRT_SCANLINES
+            )
+        }
+    }
+    fun setShaderIntensity(intensity: Float) = updateSettings {
+        it.copy(shaderIntensity = intensity.coerceIn(0f, 1.0f))
+    }
+    fun importCustomShaderUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val resolver = getApplication<Application>().contentResolver
+            val displayName = runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (col >= 0) cursor.getString(col) else null
+                    } else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "custom_shader.fsh"
+
+            val rawText = runCatching {
+                resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+
+            if (rawText == null) {
+                _statusBanner.value = "Could not read shader file."
+                return@launch
+            }
+
+            val validationError = J2meShaderLibrary.validateCustomShaderText(rawText)
+            if (validationError != null) {
+                _statusBanner.value = "Invalid shader: $validationError"
+                return@launch
+            }
+
+            settingsStore.update { cur ->
+                cur.copy(
+                    customShaderName = displayName,
+                    customShaderSource = rawText,
+                    shaderPreset = ShaderPreset.CUSTOM_GLSL,
+                    crtScanlines = false
+                )
+            }
+            _statusBanner.value = "Loaded custom shader: $displayName"
+        }
+    }
+    fun clearCustomShader() {
+        updateSettings { cur ->
+            val fallback = if (cur.shaderPreset == ShaderPreset.CUSTOM_GLSL) {
+                ShaderPreset.PIXEL_PERFECT
+            } else {
+                cur.shaderPreset
+            }
+            cur.copy(
+                customShaderName = "",
+                customShaderSource = "",
+                shaderPreset = fallback,
+                crtScanlines = fallback == ShaderPreset.CRT_SCANLINES
+            )
+        }
+        _statusBanner.value = "Removed custom shader"
+    }
+    fun reportShaderError(error: String?) {
+        if (!error.isNullOrBlank()) {
+            _statusBanner.value = "Shader fallback active: $error"
+        }
+    }
     fun setShowFpsCounter(show: Boolean) = updateSettings { it.copy(showFpsCounter = show) }
     fun setTargetFps(fps: Int) = updateSettings { it.copy(targetFps = fps) }
     fun setEnableRetroAudio(enabled: Boolean) = updateSettings { it.copy(enableRetroAudio = enabled) }

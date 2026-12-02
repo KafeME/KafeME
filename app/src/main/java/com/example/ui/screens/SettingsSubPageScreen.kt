@@ -27,12 +27,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -42,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -66,6 +71,7 @@ import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
 import com.example.engine.AmbientEdgeSampler
 import com.example.engine.AmbientPalette
+import com.example.engine.shader.ShaderPreset
 import com.example.ui.components.AmbientControlBackdrop
 import com.example.ui.components.AppAccentPresets
 import com.example.ui.components.ControlBackgroundColorPaletteContent
@@ -110,6 +116,10 @@ fun SettingsSubPageScreen(
     onResetAmbientSettings: () -> Unit,
     onSelectControlPreset: (ControlPalettePreset) -> Unit,
     onSelectControlBackgroundColor: (Int) -> Unit,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
+    onShaderIntensityChange: (Float) -> Unit,
+    onImportCustomShaderClick: () -> Unit,
+    onClearCustomShader: () -> Unit,
     onSelectTargetFps: (Int) -> Unit,
     onToggleFpsCounter: (Boolean) -> Unit,
     onToggleRetroAudio: (Boolean) -> Unit,
@@ -122,6 +132,7 @@ fun SettingsSubPageScreen(
         SettingsSubPage.APPEARANCE -> "Appearance"
         SettingsSubPage.AMBIENT_STYLE -> "Ambient mode settings"
         SettingsSubPage.CONTROLS_BACKGROUND_COLOR -> "Controls background colour"
+        SettingsSubPage.SHADERS -> "Shaders engine"
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
     }
 
@@ -602,6 +613,292 @@ fun SettingsSubPageScreen(
                                     onSelectColorArgb = onSelectControlBackgroundColor,
                                     showHeaderTitle = false
                                 )
+                            }
+                        }
+                    }
+
+                    SettingsSubPage.SHADERS -> {
+                        item(key = "shader_intensity_card") {
+                            SubPageSectionCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Effect intensity",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (settings.shaderPreset.supportsIntensity) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    ) {
+                                        Text(
+                                            text = if (settings.shaderPreset.supportsIntensity) {
+                                                "${(settings.shaderIntensity * 100f).roundToInt()}%"
+                                            } else {
+                                                "Fixed"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (settings.shaderPreset.supportsIntensity) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (settings.shaderPreset.supportsIntensity) {
+                                        "Controls scanline depth, LCD sub-pixel grid, upscaler strength, or custom u_setting uniform"
+                                    } else {
+                                        "Active shader (${settings.shaderPreset.label}) runs at native scaling without intensity blending"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Slider(
+                                    value = settings.shaderIntensity.coerceIn(0f, 1.0f),
+                                    onValueChange = onShaderIntensityChange,
+                                    valueRange = 0f..1.0f,
+                                    enabled = settings.shaderPreset.supportsIntensity,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("slider_shader_intensity")
+                                )
+                            }
+                        }
+
+                        item(key = "shaders_presets_header") {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "OpenGL ES 2.0/3.0 Shaders",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        item(key = "shaders_presets_list") {
+                            val builtInPresets = remember {
+                                ShaderPreset.entries.filter { it != ShaderPreset.CUSTOM_GLSL }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                builtInPresets.forEachIndexed { idx, preset ->
+                                    val selected = settings.shaderPreset == preset
+                                    val shape = segmentedItemShape(idx, builtInPresets.size)
+                                    Surface(
+                                        onClick = { onSelectShaderPreset(preset) },
+                                        shape = shape,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("shader_preset_${preset.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = preset.label,
+                                                    style = MaterialTheme.typography.titleMedium.copy(
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                    ),
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                                Text(
+                                                    text = preset.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
+                                                )
+                                            }
+                                            if (selected) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "Selected",
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "shaders_custom_glsl_card") {
+                            val hasCustom = settings.customShaderSource.isNotBlank()
+                            val customSelected = settings.shaderPreset == ShaderPreset.CUSTOM_GLSL && hasCustom
+                            SubPageSectionCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Code,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Custom GLSL Shader (.fsh / .glsl)",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Compatible with J2ME-Loader & PPSSPP fragment shaders (sampler0, v_texcoord0, u_texelDelta, u_time)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                if (hasCustom) {
+                                    Surface(
+                                        onClick = { onSelectShaderPreset(ShaderPreset.CUSTOM_GLSL) },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (customSelected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("shader_preset_custom_glsl")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = settings.customShaderName.ifBlank { "Custom GLSL" },
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (customSelected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (customSelected) "Active custom shader" else "Tap to activate imported shader",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (customSelected) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(24.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "Selected",
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onImportCustomShaderClick,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("btn_import_custom_shader")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.FileOpen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (hasCustom) "Replace shader" else "Import .fsh / .glsl",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    if (hasCustom) {
+                                        OutlinedButton(
+                                            onClick = onClearCustomShader,
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("btn_clear_custom_shader")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Remove custom shader",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

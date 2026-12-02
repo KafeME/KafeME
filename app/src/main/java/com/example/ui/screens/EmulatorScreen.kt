@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,28 +51,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.EmulatorSettings
 import com.example.engine.DetectedInputProfile
+import com.example.engine.shader.ShaderPreset
+import com.example.ui.components.J2meGlViewport
 import com.example.ui.components.LandscapeLeftControlPanel
 import com.example.ui.components.LandscapeRightControlPanel
 import com.example.ui.components.PortraitControlDeck
 import com.example.ui.components.rememberResolvedControlTheme
 import com.example.viewmodel.ActiveSessionUiState
-import kotlin.math.floor
 
 /**
  * High-performance full-screen pixel-perfect J2ME Emulator screen supporting:
@@ -86,6 +82,8 @@ fun EmulatorScreen(
     onKeyUp: (Int) -> Unit,
     onToggleLiveAmbient: (Boolean) -> Unit,
     onToggleCrtScanlines: (Boolean) -> Unit,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
+    onShaderError: ((String?) -> Unit)? = null,
     onToggleAudio: (Boolean) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
     onSaveNow: () -> Unit,
@@ -157,6 +155,7 @@ fun EmulatorScreen(
                         PixelPerfectLcdViewport(
                             session = session,
                             settings = settings,
+                            onShaderError = onShaderError,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -210,6 +209,7 @@ fun EmulatorScreen(
                         PixelPerfectLcdViewport(
                             session = session,
                             settings = settings,
+                            onShaderError = onShaderError,
                             modifier = Modifier
                                 .width(viewportWidth)
                                 .height(viewportHeight)
@@ -253,6 +253,7 @@ fun EmulatorScreen(
                 settings = settings,
                 onToggleLiveAmbient = onToggleLiveAmbient,
                 onToggleCrtScanlines = onToggleCrtScanlines,
+                onSelectShaderPreset = onSelectShaderPreset,
                 onToggleAudio = onToggleAudio,
                 onToggleAutoSave = onToggleAutoSave,
                 onSaveNow = {
@@ -277,79 +278,21 @@ fun EmulatorScreen(
 private fun PixelPerfectLcdViewport(
     session: ActiveSessionUiState,
     settings: EmulatorSettings,
+    onShaderError: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val srcW = session.game.resolution.width
-    val srcH = session.game.resolution.height
-
-    BoxWithConstraints(
-        modifier = modifier.background(Color.Black),
-        contentAlignment = Alignment.Center
-    ) {
-        val density = LocalDensity.current
-        val availWpx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(1)
-        val availHpx = with(density) { maxHeight.toPx() }.toInt().coerceAtLeast(1)
-
-        // Read frameTick so Compose invalidates cleanly on every framebuffer swap
-        val tick = session.frameTick
-        val imageBitmap = session.frameBitmap.asImageBitmap()
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("j2me_lcd_canvas")
-        ) {
-            if (tick < 0L) return@Canvas
-
-            val dstW: Int
-            val dstH: Int
-            if (settings.integerPixelScaling) {
-                val intScale = minOf(
-                    floor(size.width / srcW.toFloat()).toInt(),
-                    floor(size.height / srcH.toFloat()).toInt()
-                )
-                if (intScale >= 1) {
-                    dstW = srcW * intScale
-                    dstH = srcH * intScale
-                } else {
-                    val fit = minOf(size.width / srcW.toFloat(), size.height / srcH.toFloat())
-                    dstW = (srcW * fit).toInt().coerceAtLeast(1)
-                    dstH = (srcH * fit).toInt().coerceAtLeast(1)
-                }
-            } else {
-                val fit = minOf(size.width / srcW.toFloat(), size.height / srcH.toFloat())
-                dstW = (srcW * fit).toInt().coerceAtLeast(1)
-                dstH = (srcH * fit).toInt().coerceAtLeast(1)
-            }
-
-            val offX = ((size.width.toInt() - dstW) / 2).coerceAtLeast(0)
-            val offY = ((size.height.toInt() - dstH) / 2).coerceAtLeast(0)
-
-            drawImage(
-                image = imageBitmap,
-                srcOffset = IntOffset.Zero,
-                srcSize = IntSize(srcW, srcH),
-                dstOffset = IntOffset(offX, offY),
-                dstSize = IntSize(dstW.coerceAtMost(availWpx), dstH.coerceAtMost(availHpx)),
-                filterQuality = FilterQuality.None
-            )
-
-            // Optional retro mobile LCD scanlines
-            if (settings.crtScanlines) {
-                var y = offY.toFloat()
-                val endY = (offY + dstH).toFloat()
-                while (y < endY) {
-                    drawLine(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        start = Offset(offX.toFloat(), y),
-                        end = Offset((offX + dstW).toFloat(), y),
-                        strokeWidth = 1f
-                    )
-                    y += 3f
-                }
-            }
-        }
-    }
+    J2meGlViewport(
+        frameBitmap = session.frameBitmap,
+        frameTick = session.frameTick,
+        srcWidth = session.game.resolution.width,
+        srcHeight = session.game.resolution.height,
+        shaderPreset = settings.shaderPreset,
+        shaderIntensity = settings.shaderIntensity,
+        customShaderSource = settings.customShaderSource,
+        integerPixelScaling = settings.integerPixelScaling,
+        onShaderError = onShaderError,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -382,6 +325,7 @@ private fun EmulatorQuickMenuDialog(
     settings: EmulatorSettings,
     onToggleLiveAmbient: (Boolean) -> Unit,
     onToggleCrtScanlines: (Boolean) -> Unit,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
     onToggleAudio: (Boolean) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
     onSaveNow: () -> Unit,
@@ -495,6 +439,47 @@ private fun EmulatorQuickMenuDialog(
                     onCheckedChange = onToggleAudio,
                     switchTestTag = "quick_switch_audio"
                 )
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "GPU Shader (${settings.shaderPreset.label})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val availableShaders = remember(settings.customShaderSource) {
+                        ShaderPreset.entries.filter { preset ->
+                            preset != ShaderPreset.CUSTOM_GLSL || settings.customShaderSource.isNotBlank()
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableShaders.forEach { preset ->
+                            FilterChip(
+                                selected = settings.shaderPreset == preset,
+                                onClick = { onSelectShaderPreset(preset) },
+                                label = {
+                                    Text(
+                                        text = if (preset == ShaderPreset.CUSTOM_GLSL && settings.customShaderName.isNotBlank()) {
+                                            settings.customShaderName.substringBeforeLast('.')
+                                        } else {
+                                            preset.label
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.testTag("quick_shader_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 

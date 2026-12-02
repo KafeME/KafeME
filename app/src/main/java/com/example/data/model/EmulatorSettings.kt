@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import com.example.engine.J2meKeyCode
+import com.example.engine.shader.ShaderPreset
 
 enum class AppThemeMode(val label: String) {
     DARK("Dark"),
@@ -126,6 +127,10 @@ data class EmulatorSettings(
     val showJoystickKeyHints: Boolean = false,
     val integerPixelScaling: Boolean = false,
     val crtScanlines: Boolean = false,
+    val shaderPreset: ShaderPreset = ShaderPreset.PIXEL_PERFECT,
+    val shaderIntensity: Float = DEFAULT_SHADER_INTENSITY,
+    val customShaderName: String = "",
+    val customShaderSource: String = "",
     val showFpsCounter: Boolean = false,
     val targetFps: Int = 60,
     val enableRetroAudio: Boolean = true,
@@ -142,6 +147,7 @@ data class EmulatorSettings(
         const val DEFAULT_AMBIENT_INTENSITY: Float = 0.40f
         const val DEFAULT_AMBIENT_SMOOTHING: Float = 0.20f
         const val DEFAULT_AMBIENT_BLUR: Float = 0.25f
+        const val DEFAULT_SHADER_INTENSITY: Float = 0.75f
         const val DEFAULT_CONTROL_BG_COLOR_ARGB: Int = 0xFF000000.toInt()
         const val DEFAULT_APP_ACCENT_COLOR_ARGB: Int = 0xFF6370D8.toInt()
         const val NO_ACCENT_COLOR_ARGB: Int = 0

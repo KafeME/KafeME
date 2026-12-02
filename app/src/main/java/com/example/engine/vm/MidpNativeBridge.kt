@@ -39,6 +39,7 @@ class MidpNativeBridge(
     private val rmsRootDir: File
 ) {
     private val openStores = java.util.concurrent.ConcurrentHashMap<String, VmRecordStore>()
+    private val extensions = MidpExtensionsBridge(vm, rmsRootDir)
 
     fun flushAllRecordStores() {
         openStores.values.forEach { store ->
@@ -73,11 +74,13 @@ class MidpNativeBridge(
         if (owner.startsWith("java/util/")) {
             return handleJavaUtil(owner, name, desc, args, isStatic)
         }
-        // 4. javax/microedition/*, com/nokia/mid/*, com/siemens/mp/*, com/motorola/*, and vendor extensions
+        // 4. javax/microedition/*, com/nokia/mid/*, com/siemens/mp/*, com/motorola/*, com/sonyericsson/*, com/mascotcapsule/*, and vendor extensions
         if (owner.startsWith("javax/microedition/") ||
             owner.startsWith("com/nokia/mid/") ||
             owner.startsWith("com/siemens/mp/") ||
             owner.startsWith("com/motorola/") ||
+            owner.startsWith("com/sonyericsson/") ||
+            owner.startsWith("com/mascotcapsule/") ||
             owner == "com/samsung/util/Vibration"
         ) {
             return handleMicroedition(owner, name, desc, args, isStatic)
@@ -168,35 +171,17 @@ class MidpNativeBridge(
                 "hashCode" -> true to System.identityHashCode(args.getOrNull(0))
                 "toString" -> true to (args.getOrNull(0)?.let { if (it is VmObject && it.getField("__str") != null) unwrapString(it) else it.toString() } ?: "null")
                 "wait" -> {
-                    val target = args.getOrNull(0) as? VmObject
+                    val target = args.getOrNull(0)
                     val rawMs = if (args.size >= 2) longArg(args, 1) else 0L
-                    val ms = when {
-                        vm.probeMode -> if (rawMs <= 0L) 12L else rawMs.coerceIn(1L, 20L)
-                        rawMs <= 0L -> 2_000L
-                        else -> rawMs.coerceIn(1L, 10_000L)
-                    }
-                    if (target != null) {
-                        val mon = target.getMonitor()
-                        runCatching {
-                            synchronized(mon) {
-                                mon.wait(ms)
-                            }
-                        }
-                    } else {
-                        runCatching { Thread.sleep(ms) }
-                    }
+                    vm.monitorManager.waitOn(target, rawMs, vm.probeMode) { vm.isRunning() }
                     true to null
                 }
-                "notify", "notifyAll" -> {
-                    val target = args.getOrNull(0) as? VmObject
-                    if (target != null) {
-                        val mon = target.getMonitor()
-                        runCatching {
-                            synchronized(mon) {
-                                mon.notifyAll()
-                            }
-                        }
-                    }
+                "notify" -> {
+                    vm.monitorManager.notifyOne(args.getOrNull(0))
+                    true to null
+                }
+                "notifyAll" -> {
+                    vm.monitorManager.notifyAll(args.getOrNull(0))
                     true to null
                 }
                 else -> false to null
@@ -214,10 +199,15 @@ class MidpNativeBridge(
                         norm.startsWith("javax/microedition/lcdui/") ||
                         norm.startsWith("javax/microedition/rms/") ||
                         norm.startsWith("javax/microedition/media/") ||
+                        norm.startsWith("javax/microedition/io/") ||
+                        norm.startsWith("javax/microedition/m3g/") ||
                         (vendor == HandsetInputVendor.NOKIA &&
                             (norm.startsWith("com/nokia/mid/ui/") || norm.startsWith("com/nokia/mid/sound/"))) ||
                         (vendor == HandsetInputVendor.MOTOROLA && norm.startsWith("com/motorola/")) ||
-                        (vendor == HandsetInputVendor.SIEMENS && norm.startsWith("com/siemens/mp/"))
+                        (vendor == HandsetInputVendor.SIEMENS && norm.startsWith("com/siemens/mp/")) ||
+                        norm.startsWith("com/mascotcapsule/micro3d/") ||
+                        (vm.inputProfile.variantLabel.contains("Sony", ignoreCase = true) &&
+                            norm.startsWith("com/sonyericsson/"))
                     if (!supported) {
                         throw VmThrowable(VmObject("java/lang/ClassNotFoundException").apply {
                             setField("message", norm)
@@ -283,6 +273,14 @@ class MidpNativeBridge(
                         "video.encodings" -> "encoding=video/3gpp encoding=video/mp4 encoding=video/mpeg"
                         "video.snapshot.encodings" -> "encoding=png encoding=jpeg"
                         "audio.encodings" -> "encoding=audio/midi encoding=audio/x-wav encoding=audio/mpeg encoding=audio/amr"
+                        "microedition.io.file.FileConnection.version" -> "1.0"
+                        "microedition.jtwi.version" -> "1.0"
+                        "microedition.m3g.version" -> "1.1"
+                        "microedition.hostname" -> "localhost"
+                        "fileconn.dir.photos", "fileconn.dir.graphics" -> "file:///photos/"
+                        "fileconn.dir.tones", "fileconn.dir.music" -> "file:///music/"
+                        "fileconn.dir.recordings" -> "file:///recordings/"
+                        "fileconn.dir.memorycard" -> "file:///memorycard/"
                         else -> null
                     }
                     true to value
@@ -402,9 +400,21 @@ class MidpNativeBridge(
                 "sin" -> true to sin(doubleArg(args, 0))
                 "cos" -> true to cos(doubleArg(args, 0))
                 "tan" -> true to tan(doubleArg(args, 0))
+                "asin" -> true to Math.asin(doubleArg(args, 0))
+                "acos" -> true to Math.acos(doubleArg(args, 0))
+                "atan" -> true to Math.atan(doubleArg(args, 0))
+                "atan2" -> true to Math.atan2(doubleArg(args, 0), doubleArg(args, 1))
+                "pow" -> true to Math.pow(doubleArg(args, 0), doubleArg(args, 1))
+                "exp" -> true to Math.exp(doubleArg(args, 0))
+                "log" -> true to Math.log(doubleArg(args, 0))
                 "sqrt" -> true to sqrt(doubleArg(args, 0).coerceAtLeast(0.0))
                 "floor" -> true to floor(doubleArg(args, 0))
                 "ceil" -> true to ceil(doubleArg(args, 0))
+                "rint" -> true to Math.rint(doubleArg(args, 0))
+                "round" -> {
+                    val v = args.getOrNull(0)
+                    true to if (v is Float) Math.round(v) else Math.round(doubleArg(args, 0))
+                }
                 "toRadians" -> true to Math.toRadians(doubleArg(args, 0))
                 "toDegrees" -> true to Math.toDegrees(doubleArg(args, 0))
                 else -> true to 0
@@ -480,15 +490,31 @@ class MidpNativeBridge(
             }
 
             "java/lang/Character" -> return when (name) {
+                "<init>" -> {
+                    (args.getOrNull(0) as? VmObject)?.setField("value", intArg(args, 1))
+                    true to null
+                }
+                "charValue" -> true to ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0).toInt()
                 "toLowerCase" -> true to intArg(args, 0).toChar().lowercaseChar().code
                 "toUpperCase" -> true to intArg(args, 0).toChar().uppercaseChar().code
                 "isDigit" -> true to (if (intArg(args, 0).toChar().isDigit()) 1 else 0)
+                "isUpperCase" -> true to (if (intArg(args, 0).toChar().isUpperCase()) 1 else 0)
+                "isLowerCase" -> true to (if (intArg(args, 0).toChar().isLowerCase()) 1 else 0)
+                "isWhitespace" -> true to (if (intArg(args, 0).toChar().isWhitespace()) 1 else 0)
+                "isLetter" -> true to (if (intArg(args, 0).toChar().isLetter()) 1 else 0)
+                "isLetterOrDigit" -> true to (if (intArg(args, 0).toChar().isLetterOrDigit()) 1 else 0)
+                "digit" -> true to Character.digit(intArg(args, 0), intArg(args, 1))
+                "forDigit" -> true to Character.forDigit(intArg(args, 0), intArg(args, 1)).code
                 else -> true to 0
             }
 
+            "java/lang/Float", "java/lang/Double", "java/lang/Short", "java/lang/Byte" ->
+                return extensions.handlePrimitiveWrappers(owner, name, args, isStatic) ?: (true to 0)
+
             "java/lang/Throwable", "java/lang/Exception", "java/lang/RuntimeException",
             "java/lang/Error", "java/lang/NullPointerException", "java/lang/IndexOutOfBoundsException",
-            "java/lang/ArrayIndexOutOfBoundsException", "java/lang/IllegalArgumentException" -> return when (name) {
+            "java/lang/ArrayIndexOutOfBoundsException", "java/lang/IllegalArgumentException",
+            "java/lang/ClassCastException", "java/lang/NumberFormatException" -> return when (name) {
                 "<init>" -> {
                     if (args.size >= 2) (args.getOrNull(0) as? VmObject)?.setField("message", strArg(args, 1))
                     true to null
@@ -775,7 +801,15 @@ class MidpNativeBridge(
                 }
             }
 
-            "java/io/InputStream" -> return handleInputStream(unwrapInputStream(args.getOrNull(0)), name, args)
+            "java/io/InputStream", "java/io/FilterInputStream", "java/io/BufferedInputStream" -> {
+                val self = args.getOrNull(0)
+                if (name == "<init>" && self is VmObject && args.size >= 2) {
+                    val inner = unwrapInputStream(args.getOrNull(1))
+                    if (inner != null) self.setField("__stream", inner)
+                    return true to null
+                }
+                return handleInputStream(unwrapInputStream(self), name, args)
+            }
 
             "java/io/ByteArrayOutputStream" -> {
                 val self = args.getOrNull(0) as? VmObject ?: return true to null
@@ -788,6 +822,7 @@ class MidpNativeBridge(
                     "toByteArray" -> true to baos.toByteArray()
                     "size" -> true to baos.size()
                     "reset" -> { baos.reset(); true to null }
+                    "toString" -> true to baos.toString("UTF-8")
                     else -> handleOutputStream(baos, name, args)
                 }
             }
@@ -809,12 +844,17 @@ class MidpNativeBridge(
                     "writeChar" -> { runCatching { dos.writeChar(intArg(args, 1)) }; true to null }
                     "writeInt" -> { runCatching { dos.writeInt(intArg(args, 1)) }; true to null }
                     "writeLong" -> { runCatching { dos.writeLong(longArg(args, 1)) }; true to null }
+                    "writeFloat" -> { runCatching { dos.writeFloat((args.getOrNull(1) as? Number)?.toFloat() ?: 0f) }; true to null }
+                    "writeDouble" -> { runCatching { dos.writeDouble(doubleArg(args, 1)) }; true to null }
+                    "writeBytes" -> { runCatching { dos.writeBytes(unwrapString(args.getOrNull(1))) }; true to null }
+                    "writeChars" -> { runCatching { dos.writeChars(unwrapString(args.getOrNull(1))) }; true to null }
                     "writeUTF" -> { runCatching { dos.writeUTF(unwrapString(args.getOrNull(1))) }; true to null }
+                    "size" -> true to dos.size()
                     else -> handleOutputStream(dos, name, args)
                 }
             }
 
-            "java/io/OutputStream", "java/io/PrintStream" -> {
+            "java/io/OutputStream", "java/io/PrintStream", "java/io/OutputStreamWriter" -> {
                 val out = (args.getOrNull(0) as? VmObject)?.getField("__out") as? OutputStream
                     ?: (args.getOrNull(0) as? OutputStream)
                 return handleOutputStream(out, name, args)
@@ -1053,14 +1093,60 @@ class MidpNativeBridge(
 
             "java/util/Calendar" -> {
                 when (name) {
-                    "getInstance" -> true to VmObject("java/util/Calendar").apply { setField("__cal", Calendar.getInstance()) }
+                    "getInstance" -> {
+                        val cal = if (args.size >= 1 && args[0] is VmObject) {
+                            val tz = (args[0] as VmObject).getField("__tz") as? java.util.TimeZone
+                            if (tz != null) Calendar.getInstance(tz) else Calendar.getInstance()
+                        } else {
+                            Calendar.getInstance()
+                        }
+                        true to VmObject("java/util/Calendar").apply { setField("__cal", cal) }
+                    }
                     "get" -> {
                         val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance()
                         true to runCatching { cal.get(intArg(args, 1)) }.getOrDefault(0)
                     }
+                    "set" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance().also { self?.setField("__cal", it) }
+                        runCatching { cal.set(intArg(args, 1), intArg(args, 2)) }
+                        true to null
+                    }
+                    "getTime" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance()
+                        true to VmObject("java/util/Date").apply { setField("__time", cal.timeInMillis) }
+                    }
+                    "setTime" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance().also { self?.setField("__cal", it) }
+                        val d = args.getOrNull(1) as? VmObject
+                        val ms = (d?.getField("__time") as? Number)?.toLong() ?: System.currentTimeMillis()
+                        cal.timeInMillis = ms
+                        true to null
+                    }
+                    "getTimeZone" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance()
+                        true to VmObject("java/util/TimeZone").apply { setField("__tz", cal.timeZone) }
+                    }
+                    "setTimeZone" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance().also { self?.setField("__cal", it) }
+                        val tz = (args.getOrNull(1) as? VmObject)?.getField("__tz") as? java.util.TimeZone
+                        if (tz != null) cal.timeZone = tz
+                        true to null
+                    }
+                    "after" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance()
+                        val other = (args.getOrNull(1) as? VmObject)?.getField("__cal") as? Calendar
+                        true to (if (other != null && cal.after(other)) 1 else 0)
+                    }
+                    "before" -> {
+                        val cal = self?.getField("__cal") as? Calendar ?: Calendar.getInstance()
+                        val other = (args.getOrNull(1) as? VmObject)?.getField("__cal") as? Calendar
+                        true to (if (other != null && cal.before(other)) 1 else 0)
+                    }
                     else -> true to null
                 }
             }
+
+            "java/util/TimeZone" -> extensions.handleTimeZone(name, args)
 
             "java/util/Timer" -> {
                 when (name) {
@@ -1145,6 +1231,20 @@ class MidpNativeBridge(
                     true to (if (ok) 1 else 0)
                 }
                 "flashBacklight" -> true to 1
+                "getColor" -> {
+                    val col = when (intArg(args, 1)) {
+                        0 -> 0x1A1D2E // COLOR_BACKGROUND
+                        1 -> 0xFFFFFF // COLOR_FOREGROUND
+                        2 -> 0x47508A // COLOR_HIGHLIGHTED_BACKGROUND
+                        3 -> 0xFFFFFF // COLOR_HIGHLIGHTED_FOREGROUND
+                        4 -> 0x7A82A8 // COLOR_BORDER
+                        5 -> 0xB8C0FF // COLOR_HIGHLIGHTED_BORDER
+                        else -> 0xFFFFFF
+                    }
+                    true to col
+                }
+                "getBorderStyle" -> true to 0
+                "getBestImageWidth", "getBestImageHeight" -> true to 24
                 else -> if (isJavaLangObjectMethod(name)) false to null else (true to null)
             }
 
@@ -1512,8 +1612,15 @@ class MidpNativeBridge(
             }
 
             else -> {
-                if (owner.startsWith("com/siemens/mp/") || owner.startsWith("com/motorola/")) {
-                    return if (isJavaLangObjectMethod(name)) false to null else (true to null)
+                if (owner.startsWith("javax/microedition/io/")) {
+                    return if (isJavaLangObjectMethod(name)) false to null else extensions.handleGcf(owner, name, args)
+                }
+                if (owner.startsWith("javax/microedition/m3g/") ||
+                    owner.startsWith("com/mascotcapsule/") ||
+                    owner.startsWith("com/siemens/mp/") ||
+                    owner.startsWith("com/sonyericsson/")
+                ) {
+                    return if (isJavaLangObjectMethod(name)) false to null else extensions.handleVendorOr3dExtension(owner, name, args)
                 }
                 return if (isJavaLangObjectMethod(name)) false to null else (true to null)
             }
@@ -1581,7 +1688,14 @@ class MidpNativeBridge(
             "getKeyCode" -> true to vm.inputProfile.keyCodeForGameAction(intArg(args, 1))
             "getKeyName" -> true to vm.inputProfile.keyNameFor(intArg(args, 1))
             "getGraphics" -> true to vm.getGameCanvasGraphics()
-            "flushGraphics" -> { vm.flushGameCanvas(); true to null }
+            "flushGraphics" -> {
+                if (args.size >= 5) {
+                    vm.flushGameCanvas(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4))
+                } else {
+                    vm.flushGameCanvas()
+                }
+                true to null
+            }
             "getKeyStates" -> true to vm.getGameCanvasKeyStates()
             else -> if (isJavaLangObjectMethod(name)) false to null else (true to null)
         }
@@ -1971,6 +2085,8 @@ class MidpNativeBridge(
                 val h = intArg(args, 7)
                 val format = if (args.size >= 9) intArg(args, 8) else 4444
                 if (w > 0 && h > 0) {
+                    // Sync Android Skia backing bitmap into fb.pixels before readback!
+                    fb.syncPixelsFromSkia()
                     when (out) {
                         is IntArray -> {
                             for (r in 0 until h) {
@@ -2002,6 +2118,7 @@ class MidpNativeBridge(
                     }
                 }
             }
+            "getDisplayColor" -> return true to (intArg(args, 1) and 0x00FFFFFF)
             "setFont" -> {
                 (args.getOrNull(1) as? VmFont)?.let { g.font = it }
             }
@@ -2258,29 +2375,61 @@ class MidpNativeBridge(
             "getFace" -> true to ((args.getOrNull(0) as? VmFont)?.face ?: 0)
             "getStyle" -> true to ((args.getOrNull(0) as? VmFont)?.style ?: 0)
             "getSize" -> true to ((args.getOrNull(0) as? VmFont)?.size ?: 0)
+            "isPlain" -> true to (if ((args.getOrNull(0) as? VmFont)?.isPlain != false) 1 else 0)
+            "isBold" -> true to (if ((args.getOrNull(0) as? VmFont)?.isBold == true) 1 else 0)
+            "isItalic" -> true to (if ((args.getOrNull(0) as? VmFont)?.isItalic == true) 1 else 0)
+            "isUnderlined" -> true to (if ((args.getOrNull(0) as? VmFont)?.isUnderlined == true) 1 else 0)
             else -> true to 0
         }
+    }
+
+    private fun unwrapSprite(obj: Any?): VmSprite? = when (obj) {
+        is VmSprite -> obj
+        is VmObject -> obj.getField("__sprite") as? VmSprite
+        else -> null
+    }
+
+    private fun unwrapTiledLayer(obj: Any?): VmTiledLayer? = when (obj) {
+        is VmTiledLayer -> obj
+        is VmObject -> obj.getField("__tiled") as? VmTiledLayer
+        else -> null
     }
 
     private fun handleSprite(name: String, args: Array<Any?>): Pair<Boolean, Any?> {
         val self = args.getOrNull(0)
         if (name == "<init>" && self is VmObject) {
+            val existingSprite = unwrapSprite(args.getOrNull(1))
+            if (existingSprite != null) {
+                val copy = VmSprite(existingSprite.image, existingSprite.frameWidth, existingSprite.frameHeight)
+                copy.copyFrom(existingSprite)
+                self.setField("__sprite", copy)
+                return true to null
+            }
             val img = args.getOrNull(1) as? VmMidpImage ?: VmMidpImage.createMutable(16, 16, 0)
             val fw = if (args.size >= 4) intArg(args, 2) else img.width
             val fh = if (args.size >= 4) intArg(args, 3) else img.height
             self.setField("__sprite", VmSprite(img, fw, fh))
             return true to null
         }
-        val sp = (self as? VmSprite) ?: ((self as? VmObject)?.getField("__sprite") as? VmSprite) ?: return true to 0
+        val sp = unwrapSprite(self) ?: return true to 0
         return when (name) {
             "setPosition" -> { sp.x = intArg(args, 1); sp.y = intArg(args, 2); true to null }
             "move" -> { sp.x += intArg(args, 1); sp.y += intArg(args, 2); true to null }
             "getX" -> true to sp.x
             "getY" -> true to sp.y
-            "getWidth" -> true to sp.frameWidth
-            "getHeight" -> true to sp.frameHeight
+            "getWidth" -> true to sp.transformedWidth()
+            "getHeight" -> true to sp.transformedHeight()
             "setVisible" -> { sp.visible = boolArg(args, 1); true to null }
             "isVisible" -> true to (if (sp.visible) 1 else 0)
+            "setImage" -> {
+                val img = args.getOrNull(1) as? VmMidpImage
+                if (img != null) sp.setImage(img, intArg(args, 2), intArg(args, 3))
+                true to null
+            }
+            "defineCollisionRectangle" -> {
+                sp.defineCollisionRectangle(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4))
+                true to null
+            }
             "setFrame" -> { sp.currentFrame = intArg(args, 1).coerceIn(0, max(0, sp.sequenceLength() - 1)); true to null }
             "getFrame" -> true to sp.currentFrame
             "nextFrame" -> { sp.currentFrame = (sp.currentFrame + 1) % max(1, sp.sequenceLength()); true to null }
@@ -2292,14 +2441,28 @@ class MidpNativeBridge(
             "getFrameSequenceLength" -> true to sp.sequenceLength()
             "getRawFrameCount" -> true to sp.totalRawFrames()
             "setFrameSequence" -> { sp.frameSequence = args.getOrNull(1) as? IntArray; sp.currentFrame = 0; true to null }
-            "setTransform" -> { sp.transform = intArg(args, 1); true to null }
+            "setTransform" -> { sp.setTransformKeepRef(intArg(args, 1)); true to null }
             "defineReferencePixel" -> { sp.refPixelX = intArg(args, 1); sp.refPixelY = intArg(args, 2); true to null }
-            "setRefPixelPosition" -> { sp.x = intArg(args, 1) - sp.refPixelX; sp.y = intArg(args, 2) - sp.refPixelY; true to null }
+            "setRefPixelPosition" -> { sp.setRefPixelPosition(intArg(args, 1), intArg(args, 2)); true to null }
+            "getRefPixelX" -> true to sp.worldRefPixelX()
+            "getRefPixelY" -> true to sp.worldRefPixelY()
             "paint" -> {
                 (args.getOrNull(1) as? VmGraphics)?.let { sp.paintTo(it.fb) }
                 true to null
             }
-            "collidesWith" -> true to 0
+            "collidesWith" -> {
+                val target = args.getOrNull(1)
+                val hit = when {
+                    unwrapSprite(target) != null ->
+                        sp.collidesWith(unwrapSprite(target)!!, boolArg(args, 2))
+                    unwrapTiledLayer(target) != null ->
+                        sp.collidesWith(unwrapTiledLayer(target)!!, boolArg(args, 2))
+                    target is VmMidpImage ->
+                        sp.collidesWith(target, intArg(args, 2), intArg(args, 3), boolArg(args, 4))
+                    else -> false
+                }
+                true to (if (hit) 1 else 0)
+            }
             else -> true to 0
         }
     }
@@ -2315,15 +2478,23 @@ class MidpNativeBridge(
             self.setField("__tiled", VmTiledLayer(cols, rows, img, tw, th))
             return true to null
         }
-        val tl = (self as? VmTiledLayer) ?: ((self as? VmObject)?.getField("__tiled") as? VmTiledLayer) ?: return true to 0
+        val tl = unwrapTiledLayer(self) ?: return true to 0
         return when (name) {
             "setPosition" -> { tl.x = intArg(args, 1); tl.y = intArg(args, 2); true to null }
             "move" -> { tl.x += intArg(args, 1); tl.y += intArg(args, 2); true to null }
+            "getX" -> true to tl.x
+            "getY" -> true to tl.y
+            "setStaticTileSet" -> {
+                val img = args.getOrNull(1) as? VmMidpImage
+                if (img != null) tl.setStaticTileSet(img, intArg(args, 2), intArg(args, 3))
+                true to null
+            }
             "setCell" -> { tl.setCell(intArg(args, 1), intArg(args, 2), intArg(args, 3)); true to null }
             "getCell" -> true to tl.getCell(intArg(args, 1), intArg(args, 2))
             "fillCells" -> { tl.fillCells(intArg(args, 1), intArg(args, 2), intArg(args, 3), intArg(args, 4), intArg(args, 5)); true to null }
             "createAnimatedTile" -> true to tl.createAnimatedTile(intArg(args, 1))
             "setAnimatedTile" -> { tl.setAnimatedTile(intArg(args, 1), intArg(args, 2)); true to null }
+            "getAnimatedTile" -> true to tl.getAnimatedTile(intArg(args, 1))
             "getCellWidth" -> true to tl.tileWidth
             "getCellHeight" -> true to tl.tileHeight
             "getColumns" -> true to tl.columns
@@ -2331,6 +2502,7 @@ class MidpNativeBridge(
             "getWidth" -> true to (tl.columns * tl.tileWidth)
             "getHeight" -> true to (tl.rows * tl.tileHeight)
             "setVisible" -> { tl.visible = boolArg(args, 1); true to null }
+            "isVisible" -> true to (if (tl.visible) 1 else 0)
             "paint" -> {
                 (args.getOrNull(1) as? VmGraphics)?.let { tl.paintTo(it.fb) }
                 true to null
@@ -2359,6 +2531,10 @@ class MidpNativeBridge(
                 val layer = unwrapLayer(args.getOrNull(1))
                 if (layer != null) lm.layers.remove(layer)
                 true to null
+            }
+            "getLayerAt" -> {
+                val idx = intArg(args, 1)
+                true to lm.layers.getOrNull(idx)
             }
             "setViewWindow" -> {
                 lm.viewX = intArg(args, 1); lm.viewY = intArg(args, 2)
@@ -2426,12 +2602,15 @@ class MidpNativeBridge(
             "addRecord" -> {
                 val rs = args.getOrNull(0) as? VmRecordStore
                 val id = rs?.addRecord(args.getOrNull(1) as? ByteArray, intArg(args, 2), intArg(args, 3)) ?: 1
+                if (rs != null) notifyRecordListeners(rs, "recordAdded", id)
                 vm.notifyAutoSaved()
                 true to id
             }
             "setRecord" -> {
                 val rs = args.getOrNull(0) as? VmRecordStore
-                rs?.setRecord(intArg(args, 1), args.getOrNull(2) as? ByteArray, intArg(args, 3), intArg(args, 4))
+                val id = intArg(args, 1)
+                rs?.setRecord(id, args.getOrNull(2) as? ByteArray, intArg(args, 3), intArg(args, 4))
+                if (rs != null) notifyRecordListeners(rs, "recordChanged", id)
                 vm.notifyAutoSaved()
                 true to null
             }
@@ -2456,23 +2635,73 @@ class MidpNativeBridge(
             "getLastModified" -> true to ((args.getOrNull(0) as? VmRecordStore)?.getLastModified() ?: System.currentTimeMillis())
             "getSize" -> true to ((args.getOrNull(0) as? VmRecordStore)?.getTotalSize() ?: 0)
             "deleteRecord" -> {
-                (args.getOrNull(0) as? VmRecordStore)?.deleteRecord(intArg(args, 1))
+                val rs = args.getOrNull(0) as? VmRecordStore
+                val id = intArg(args, 1)
+                rs?.deleteRecord(id)
+                if (rs != null) notifyRecordListeners(rs, "recordDeleted", id)
                 vm.notifyAutoSaved()
                 true to null
             }
             "enumerateRecords" -> {
                 val rs = args.getOrNull(0) as? VmRecordStore
-                val ids = rs?.getRecordIds() ?: emptyList()
-                true to (rs?.let { VmRecordEnumeration(it, ids) })
+                val filterObj = args.getOrNull(1) as? VmObject
+                val compObj = args.getOrNull(2) as? VmObject
+                val keepUpdated = if (args.size >= 4) boolArg(args, 3) else false
+                val filterFn: ((ByteArray) -> Boolean)? = filterObj?.let { f ->
+                    { data ->
+                        val res = vm.invokeVirtual(f, "matches", "([B)Z", arrayOf(f, data))
+                        ((res as? Number)?.toInt() ?: 0) != 0
+                    }
+                }
+                val compFn: ((ByteArray, ByteArray) -> Int)? = compObj?.let { c ->
+                    { a, b ->
+                        val res = vm.invokeVirtual(c, "compare", "([B[B)I", arrayOf(c, a, b))
+                        (res as? Number)?.toInt() ?: 0
+                    }
+                }
+                val en = rs?.let {
+                    VmRecordEnumeration(it, emptyList(), filterFn, compFn).apply {
+                        keepUpdated(keepUpdated)
+                        rebuild()
+                    }
+                }
+                true to en
             }
             "closeRecordStore" -> {
                 (args.getOrNull(0) as? VmRecordStore)?.flushToDisk()
                 vm.notifyAutoSaved()
                 true to null
             }
-            "setMode", "addRecordListener", "removeRecordListener" -> true to null
+            "addRecordListener" -> {
+                val rs = args.getOrNull(0) as? VmRecordStore
+                val listener = args.getOrNull(1) as? VmObject
+                if (rs != null && listener != null) rs.addRecordListener(listener)
+                true to null
+            }
+            "removeRecordListener" -> {
+                val rs = args.getOrNull(0) as? VmRecordStore
+                val listener = args.getOrNull(1) as? VmObject
+                if (rs != null && listener != null) rs.removeRecordListener(listener)
+                true to null
+            }
+            "setMode" -> true to null
             "getSizeAvailable" -> true to (1024 * 1024)
             else -> if (isJavaLangObjectMethod(name)) false to null else (true to 0)
+        }
+    }
+
+    private fun notifyRecordListeners(rs: VmRecordStore, methodName: String, recordId: Int) {
+        val listeners = rs.listenersSnapshot()
+        if (listeners.isEmpty()) return
+        for (l in listeners) {
+            runCatching {
+                vm.invokeVirtual(
+                    l,
+                    methodName,
+                    "(Ljavax/microedition/rms/RecordStore;I)V",
+                    arrayOf(l, rs, recordId)
+                )
+            }
         }
     }
 

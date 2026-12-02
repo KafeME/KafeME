@@ -22,6 +22,9 @@ open class VmObject(
     @Volatile
     private var monitorObj: Object? = null
 
+    @Volatile
+    internal var monitorState: VmMonitor? = null
+
     fun getMonitor(): Object {
         var m = monitorObj
         if (m == null) {
@@ -191,6 +194,10 @@ class VmFont(
     val scale: Int get() = if (size == 16) 2 else 1
     val heightPx: Int get() = if (size == 16) 15 else if (size == 8) 9 else 11
     val charWidthPx: Int get() = 6 * scale
+    val isPlain: Boolean get() = style == 0
+    val isBold: Boolean get() = (style and 1) != 0
+    val isItalic: Boolean get() = (style and 2) != 0
+    val isUnderlined: Boolean get() = (style and 4) != 0
 
     companion object {
         val DEFAULT = VmFont()
@@ -214,6 +221,7 @@ class VmRecordStore(
 ) : VmObject("javax/microedition/rms/RecordStore") {
 
     private val records = LinkedHashMap<Int, ByteArray>()
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<VmObject>()
     private var nextId = 1
     private var version = 1
     private var lastModified = System.currentTimeMillis()
@@ -223,6 +231,16 @@ class VmRecordStore(
             loadFromDisk()
         }
     }
+
+    fun addRecordListener(listener: VmObject) {
+        if (!listeners.contains(listener)) listeners.add(listener)
+    }
+
+    fun removeRecordListener(listener: VmObject) {
+        listeners.remove(listener)
+    }
+
+    fun listenersSnapshot(): List<VmObject> = listeners.toList()
 
     @Synchronized
     fun addRecord(data: ByteArray?, offset: Int, numBytes: Int): Int {
@@ -377,7 +395,9 @@ class VmRecordStore(
 
 class VmRecordEnumeration(
     private val store: VmRecordStore,
-    private var ids: List<Int>
+    private var ids: List<Int>,
+    private val filterFn: ((ByteArray) -> Boolean)? = null,
+    private val comparatorFn: ((ByteArray, ByteArray) -> Int)? = null
 ) : VmObject("javax/microedition/rms/RecordEnumeration") {
     private var cursor = 0
     private var keptUpdated = false
@@ -401,7 +421,24 @@ class VmRecordEnumeration(
     fun previousRecord(): ByteArray = store.getRecord(previousRecordId())
     fun reset() { cursor = 0 }
     fun rebuild() {
-        ids = store.getRecordIds()
+        var nextIds = store.getRecordIds()
+        val f = filterFn
+        if (f != null) {
+            nextIds = nextIds.filter { id ->
+                runCatching { f(store.getRecord(id)) }.getOrDefault(true)
+            }
+        }
+        val cmp = comparatorFn
+        if (cmp != null && nextIds.size > 1) {
+            val cache = HashMap<Int, ByteArray>(nextIds.size)
+            nextIds.forEach { id -> runCatching { cache[id] = store.getRecord(id) } }
+            nextIds = nextIds.sortedWith { a, b ->
+                val ba = cache[a] ?: ByteArray(0)
+                val bb = cache[b] ?: ByteArray(0)
+                runCatching { cmp(ba, bb) }.getOrDefault(0)
+            }
+        }
+        ids = nextIds
         cursor = cursor.coerceIn(0, ids.size)
     }
     fun keepUpdated(flag: Boolean) { keptUpdated = flag }
@@ -423,6 +460,83 @@ class VmSprite(
     var refPixelY: Int = 0
     var frameSequence: IntArray? = null
 
+    var collisionX: Int = 0
+    var collisionY: Int = 0
+    var collisionW: Int = frameWidth
+    var collisionH: Int = frameHeight
+
+    fun copyFrom(other: VmSprite) {
+        image = other.image
+        frameWidth = other.frameWidth
+        frameHeight = other.frameHeight
+        x = other.x
+        y = other.y
+        visible = other.visible
+        currentFrame = other.currentFrame
+        transform = other.transform
+        refPixelX = other.refPixelX
+        refPixelY = other.refPixelY
+        frameSequence = other.frameSequence?.copyOf()
+        collisionX = other.collisionX
+        collisionY = other.collisionY
+        collisionW = other.collisionW
+        collisionH = other.collisionH
+    }
+
+    fun setImage(newImage: VmMidpImage, newFrameWidth: Int, newFrameHeight: Int) {
+        val prevCount = totalRawFrames()
+        image = newImage
+        frameWidth = newFrameWidth.coerceAtLeast(1)
+        frameHeight = newFrameHeight.coerceAtLeast(1)
+        if (totalRawFrames() < prevCount) {
+            frameSequence = null
+            currentFrame = 0
+        }
+        collisionX = 0
+        collisionY = 0
+        collisionW = frameWidth
+        collisionH = frameHeight
+    }
+
+    fun defineCollisionRectangle(cx: Int, cy: Int, cw: Int, ch: Int) {
+        collisionX = cx
+        collisionY = cy
+        collisionW = cw.coerceAtLeast(0)
+        collisionH = ch.coerceAtLeast(0)
+    }
+
+    fun transformedWidth(): Int = if ((transform and 4) != 0) frameHeight else frameWidth
+    fun transformedHeight(): Int = if ((transform and 4) != 0) frameWidth else frameHeight
+
+    fun worldRefPixelX(): Int = x + transformedRefOffsetX()
+    fun worldRefPixelY(): Int = y + transformedRefOffsetY()
+
+    fun setRefPixelPosition(rx: Int, ry: Int) {
+        x = rx - transformedRefOffsetX()
+        y = ry - transformedRefOffsetY()
+    }
+
+    fun setTransformKeepRef(newTransform: Int) {
+        val oldRx = worldRefPixelX()
+        val oldRy = worldRefPixelY()
+        transform = newTransform
+        setRefPixelPosition(oldRx, oldRy)
+    }
+
+    private fun transformedRefOffsetX(): Int = when (transform) {
+        2, 3 -> frameWidth - 1 - refPixelX
+        4, 6 -> refPixelY
+        5, 7 -> frameHeight - 1 - refPixelY
+        else -> refPixelX
+    }
+
+    private fun transformedRefOffsetY(): Int = when (transform) {
+        1, 3 -> frameHeight - 1 - refPixelY
+        4, 5 -> refPixelX
+        6, 7 -> frameWidth - 1 - refPixelX
+        else -> refPixelY
+    }
+
     fun totalRawFrames(): Int {
         val cols = maxOf(1, image.width / maxOf(1, frameWidth))
         val rows = maxOf(1, image.height / maxOf(1, frameHeight))
@@ -431,12 +545,157 @@ class VmSprite(
 
     fun sequenceLength(): Int = frameSequence?.size ?: totalRawFrames()
 
-    fun paintTo(fb: J2meFramebuffer) {
-        if (!visible) return
+    private fun currentFrameSrcOrigin(): Pair<Int, Int> {
         val rawIdx = frameSequence?.getOrNull(currentFrame) ?: currentFrame
         val cols = maxOf(1, image.width / maxOf(1, frameWidth))
         val sx = (rawIdx % cols) * frameWidth
         val sy = (rawIdx / cols) * frameHeight
+        return sx to sy
+    }
+
+    private fun collisionBoundsInWorld(): IntArray {
+        val tw = transformedWidth()
+        val th = transformedHeight()
+        val (rx0, ry0, rx1, ry1) = when (transform) {
+            1 -> intArrayOf(collisionX, frameHeight - collisionY - collisionH, collisionX + collisionW, frameHeight - collisionY)
+            2 -> intArrayOf(frameWidth - collisionX - collisionW, collisionY, frameWidth - collisionX, collisionY + collisionH)
+            3 -> intArrayOf(frameWidth - collisionX - collisionW, frameHeight - collisionY - collisionH, frameWidth - collisionX, frameHeight - collisionY)
+            4 -> intArrayOf(collisionY, collisionX, collisionY + collisionH, collisionX + collisionW)
+            5 -> intArrayOf(frameHeight - collisionY - collisionH, collisionX, frameHeight - collisionY, collisionX + collisionW)
+            6 -> intArrayOf(collisionY, frameWidth - collisionX - collisionW, collisionY + collisionH, frameWidth - collisionX)
+            7 -> intArrayOf(frameHeight - collisionY - collisionH, frameWidth - collisionX - collisionW, frameHeight - collisionY, frameWidth - collisionX)
+            else -> intArrayOf(collisionX, collisionY, collisionX + collisionW, collisionY + collisionH)
+        }
+        return intArrayOf(
+            x + rx0.coerceIn(0, tw),
+            y + ry0.coerceIn(0, th),
+            x + rx1.coerceIn(0, tw),
+            y + ry1.coerceIn(0, th)
+        )
+    }
+
+    private fun isOpaqueAtWorld(wx: Int, wy: Int, srcPx: IntArray, frameSx: Int, frameSy: Int): Boolean {
+        val dx = wx - x
+        val dy = wy - y
+        val (lx, ly) = when (transform) {
+            1 -> dx to (frameHeight - 1 - dy)
+            2 -> (frameWidth - 1 - dx) to dy
+            3 -> (frameWidth - 1 - dx) to (frameHeight - 1 - dy)
+            4 -> dy to dx
+            5 -> dy to (frameHeight - 1 - dx)
+            6 -> (frameWidth - 1 - dy) to dx
+            7 -> (frameWidth - 1 - dy) to (frameHeight - 1 - dx)
+            else -> dx to dy
+        }
+        if (lx !in 0 until frameWidth || ly !in 0 until frameHeight) return false
+        val sx = frameSx + lx
+        val sy = frameSy + ly
+        if (sx !in 0 until image.width || sy !in 0 until image.height) return false
+        val idx = sy * image.width + sx
+        if (idx !in srcPx.indices) return false
+        return ((srcPx[idx] ushr 24) and 0xFF) > 0
+    }
+
+    fun collidesWith(other: VmSprite, pixelLevel: Boolean): Boolean {
+        if (!visible || !other.visible) return false
+        val a = collisionBoundsInWorld()
+        val b = other.collisionBoundsInWorld()
+        val ix0 = maxOf(a[0], b[0])
+        val iy0 = maxOf(a[1], b[1])
+        val ix1 = minOf(a[2], b[2])
+        val iy1 = minOf(a[3], b[3])
+        if (ix0 >= ix1 || iy0 >= iy1) return false
+        if (!pixelLevel) return true
+
+        val pxA = image.currentPixels()
+        val pxB = other.image.currentPixels()
+        val (sxA, syA) = currentFrameSrcOrigin()
+        val (sxB, syB) = other.currentFrameSrcOrigin()
+        for (wy in iy0 until iy1) {
+            for (wx in ix0 until ix1) {
+                if (isOpaqueAtWorld(wx, wy, pxA, sxA, syA) && other.isOpaqueAtWorld(wx, wy, pxB, sxB, syB)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun collidesWith(img: VmMidpImage, imgX: Int, imgY: Int, pixelLevel: Boolean): Boolean {
+        if (!visible) return false
+        val a = collisionBoundsInWorld()
+        val ix0 = maxOf(a[0], imgX)
+        val iy0 = maxOf(a[1], imgY)
+        val ix1 = minOf(a[2], imgX + img.width)
+        val iy1 = minOf(a[3], imgY + img.height)
+        if (ix0 >= ix1 || iy0 >= iy1) return false
+        if (!pixelLevel) return true
+
+        val pxA = image.currentPixels()
+        val pxB = img.currentPixels()
+        val (sxA, syA) = currentFrameSrcOrigin()
+        for (wy in iy0 until iy1) {
+            val rowB = (wy - imgY) * img.width
+            for (wx in ix0 until ix1) {
+                if (isOpaqueAtWorld(wx, wy, pxA, sxA, syA)) {
+                    val bIdx = rowB + (wx - imgX)
+                    if (bIdx in pxB.indices && ((pxB[bIdx] ushr 24) and 0xFF) > 0) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    fun collidesWith(tl: VmTiledLayer, pixelLevel: Boolean): Boolean {
+        if (!visible || !tl.visible) return false
+        val a = collisionBoundsInWorld()
+        val tlW = tl.columns * tl.tileWidth
+        val tlH = tl.rows * tl.tileHeight
+        val ix0 = maxOf(a[0], tl.x)
+        val iy0 = maxOf(a[1], tl.y)
+        val ix1 = minOf(a[2], tl.x + tlW)
+        val iy1 = minOf(a[3], tl.y + tlH)
+        if (ix0 >= ix1 || iy0 >= iy1) return false
+
+        val startCol = ((ix0 - tl.x) / tl.tileWidth).coerceIn(0, tl.columns - 1)
+        val endCol = ((ix1 - 1 - tl.x) / tl.tileWidth).coerceIn(0, tl.columns - 1)
+        val startRow = ((iy0 - tl.y) / tl.tileHeight).coerceIn(0, tl.rows - 1)
+        val endRow = ((iy1 - 1 - tl.y) / tl.tileHeight).coerceIn(0, tl.rows - 1)
+
+        if (!pixelLevel) {
+            for (r in startRow..endRow) {
+                for (c in startCol..endCol) {
+                    if (tl.resolveStaticTile(c, r) > 0) return true
+                }
+            }
+            return false
+        }
+
+        val pxA = image.currentPixels()
+        val pxT = tl.image.currentPixels()
+        val (sxA, syA) = currentFrameSrcOrigin()
+        for (wy in iy0 until iy1) {
+            val localTy = wy - tl.y
+            val row = localTy / tl.tileHeight
+            val inTileY = localTy % tl.tileHeight
+            for (wx in ix0 until ix1) {
+                if (!isOpaqueAtWorld(wx, wy, pxA, sxA, syA)) continue
+                val localTx = wx - tl.x
+                val col = localTx / tl.tileWidth
+                val inTileX = localTx % tl.tileWidth
+                if (tl.isTilePixelOpaque(col, row, inTileX, inTileY, pxT)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun paintTo(fb: J2meFramebuffer) {
+        if (!visible) return
+        val (sx, sy) = currentFrameSrcOrigin()
         image.blitTo(
             fb = fb,
             srcX = sx,
@@ -463,6 +722,18 @@ class VmTiledLayer(
     private val cells = IntArray(columns * rows)
     private val animatedTiles = HashMap<Int, Int>()
     private var nextAnimId = -1
+
+    fun setStaticTileSet(newImage: VmMidpImage, newTileW: Int, newTileH: Int) {
+        val oldCount = maxOf(1, image.width / maxOf(1, tileWidth)) * maxOf(1, image.height / maxOf(1, tileHeight))
+        image = newImage
+        tileWidth = newTileW.coerceAtLeast(1)
+        tileHeight = newTileH.coerceAtLeast(1)
+        val newCount = maxOf(1, image.width / tileWidth) * maxOf(1, image.height / tileHeight)
+        if (newCount < oldCount) {
+            cells.fill(0)
+            animatedTiles.clear()
+        }
+    }
 
     fun setCell(col: Int, row: Int, tileIndex: Int) {
         if (col in 0 until columns && row in 0 until rows) {
@@ -491,13 +762,33 @@ class VmTiledLayer(
         animatedTiles[animIndex] = staticTileIndex
     }
 
+    fun getAnimatedTile(animIndex: Int): Int = animatedTiles[animIndex] ?: 0
+
+    fun resolveStaticTile(col: Int, row: Int): Int {
+        if (col !in 0 until columns || row !in 0 until rows) return 0
+        var tile = cells[row * columns + col]
+        if (tile < 0) tile = animatedTiles[tile] ?: 0
+        return tile
+    }
+
+    fun isTilePixelOpaque(col: Int, row: Int, inTileX: Int, inTileY: Int, tilePixels: IntArray): Boolean {
+        val tile = resolveStaticTile(col, row)
+        if (tile <= 0) return false
+        val colsInSheet = maxOf(1, image.width / maxOf(1, tileWidth))
+        val zeroIdx = tile - 1
+        val sx = (zeroIdx % colsInSheet) * tileWidth + inTileX
+        val sy = (zeroIdx / colsInSheet) * tileHeight + inTileY
+        if (sx !in 0 until image.width || sy !in 0 until image.height) return false
+        val idx = sy * image.width + sx
+        return idx in tilePixels.indices && ((tilePixels[idx] ushr 24) and 0xFF) > 0
+    }
+
     fun paintTo(fb: J2meFramebuffer) {
         if (!visible) return
         val colsInSheet = maxOf(1, image.width / maxOf(1, tileWidth))
         for (r in 0 until rows) {
             for (c in 0 until columns) {
-                var tile = cells[r * columns + c]
-                if (tile < 0) tile = animatedTiles[tile] ?: 0
+                val tile = resolveStaticTile(c, r)
                 if (tile <= 0) continue
                 val zeroIdx = tile - 1
                 val sx = (zeroIdx % colsInSheet) * tileWidth

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Check
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AppColorStyle
 import com.example.data.model.EmulatorSettings
+import com.example.engine.shader.ShaderPreset
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.components.formatAppAccentLabel
 import com.example.ui.components.formatControlBgColorLabel
@@ -243,9 +245,26 @@ fun SettingsScreen(
                     testTag = "switch_integer_scaling"
                 ),
                 SettingsRowModel(
+                    id = "shaders_engine",
+                    title = "Shaders engine",
+                    subtitle = buildString {
+                        if (settings.shaderPreset == ShaderPreset.CUSTOM_GLSL && settings.customShaderName.isNotBlank()) {
+                            append("Custom • ${settings.customShaderName}")
+                        } else {
+                            append(settings.shaderPreset.label)
+                        }
+                        if (settings.shaderPreset.supportsIntensity) {
+                            append(" • ${(settings.shaderIntensity * 100f).roundToInt()}%")
+                        }
+                    },
+                    icon = Icons.Outlined.Tune,
+                    onClick = { onOpenSubPage(SettingsSubPage.SHADERS) },
+                    testTag = "settings_row_shaders"
+                ),
+                SettingsRowModel(
                     id = "scanlines",
                     title = "Retro LCD scanlines",
-                    subtitle = "Subtle classic mobile TFT sub-pixel grid",
+                    subtitle = "Quick toggle for CRT scanlines shader",
                     icon = Icons.Outlined.Tv,
                     isSwitch = true,
                     checked = settings.crtScanlines,

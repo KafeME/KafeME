@@ -184,6 +184,15 @@ private fun KafeMEApp(
         }
     }
 
+    // Zero-permission SAF document picker for custom GLSL / J2ME-Loader .fsh / .glsl shaders
+    val shaderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomShaderUri(uri)
+        }
+    }
+
     KafeMETheme(
         themeMode = settings.themeMode,
         colorStyle = settings.colorStyle,
@@ -207,6 +216,8 @@ private fun KafeMEApp(
                     onKeyUp = viewModel::onKeyUp,
                     onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
                     onToggleCrtScanlines = viewModel::setCrtScanlines,
+                    onSelectShaderPreset = viewModel::setShaderPreset,
+                    onShaderError = viewModel::reportShaderError,
                     onToggleAudio = viewModel::setEnableRetroAudio,
                     onToggleAutoSave = viewModel::setAutoSaveEnabled,
                     onSaveNow = viewModel::saveActiveGameNow,
@@ -252,6 +263,18 @@ private fun KafeMEApp(
                     onResetAmbientSettings = viewModel::resetAmbientSettings,
                     onSelectControlPreset = viewModel::setControlPreset,
                     onSelectControlBackgroundColor = viewModel::setControlBackgroundColor,
+                    onSelectShaderPreset = viewModel::setShaderPreset,
+                    onShaderIntensityChange = viewModel::setShaderIntensity,
+                    onImportCustomShaderClick = {
+                        shaderPickerLauncher.launch(
+                            arrayOf(
+                                "text/plain",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    },
+                    onClearCustomShader = viewModel::clearCustomShader,
                     onSelectTargetFps = viewModel::setTargetFps,
                     onToggleFpsCounter = viewModel::setShowFpsCounter,
                     onToggleRetroAudio = viewModel::setEnableRetroAudio

@@ -282,6 +282,8 @@ data class ResolvedMember(
             owner.startsWith("com/nokia/mid/") ||
             owner.startsWith("com/siemens/mp/") ||
             owner.startsWith("com/motorola/") ||
+            owner.startsWith("com/sonyericsson/") ||
+            owner.startsWith("com/mascotcapsule/") ||
             owner == "com/samsung/util/Vibration" ||
             owner.startsWith("[")
 
@@ -479,6 +481,7 @@ data class ParsedMethod(
     val exceptionHandlers: List<ExceptionHandler> = emptyList()
 ) {
     val isStatic: Boolean = (accessFlags and 0x0008) != 0
+    val isSynchronized: Boolean = (accessFlags and 0x0020) != 0
     val paramTypes: List<Char> = parseMethodParamTypes(descriptor)
     val paramKinds: ByteArray = ByteArray(paramTypes.size) { i ->
         VmTypeKind.fromDescriptorChar(paramTypes[i])

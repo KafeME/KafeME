@@ -276,6 +276,7 @@ class JvmInterpreter(
     private val gameCanvasGraphics = VmGraphics(gameCanvasBuffer)
     private val paintArgs = arrayOfNulls<Any>(2)
 
+    internal val monitorManager = MidpMonitorManager()
     internal val mediaManager = J2meMediaPlayerManager(this, synth, rmsRootDir).apply {
         if (probeMode) setGlobalAudioEnabled(false)
     }
@@ -460,6 +461,7 @@ class JvmInterpreter(
         running.set(false)
         notifyEventLoop()
         notifySerialLoop()
+        monitorManager.wakeAllForShutdown()
         haptics?.cancel()
         mediaManager.releaseAll()
         if (!probeMode) {
@@ -474,12 +476,14 @@ class JvmInterpreter(
     fun requestStop() {
         running.set(false)
         notifyEventLoop()
+        monitorManager.wakeAllForShutdown()
     }
 
     fun requestMidletExit() {
         if (probeMode) {
             running.set(false)
             notifyEventLoop()
+            monitorManager.wakeAllForShutdown()
             return
         }
         haptics?.cancel()
@@ -488,6 +492,7 @@ class JvmInterpreter(
         onAutoSaved?.invoke()
         running.set(false)
         notifyEventLoop()
+        monitorManager.wakeAllForShutdown()
         synchronized(activeThreads) {
             activeThreads.forEach { t -> runCatching { t.interrupt() } }
         }
@@ -889,6 +894,25 @@ class JvmInterpreter(
                 probeRecorder?.recordPaintedFrame(gameCanvasBuffer, PROBE_SENTINEL_ARGB)
             }
             frontBuffer.copyFrom(gameCanvasBuffer)
+            hasPaintedOnce.set(true)
+            frameGeneration.incrementAndGet()
+        }
+    }
+
+    fun flushGameCanvas(x: Int, y: Int, w: Int, h: Int) {
+        if (x <= 0 && y <= 0 && w >= screenWidth && h >= screenHeight) {
+            flushGameCanvas()
+            return
+        }
+        synchronized(bufferLock) {
+            if (probeMode) {
+                probeRecorder?.recordPaintedFrame(gameCanvasBuffer, PROBE_SENTINEL_ARGB)
+            }
+            if (!hasPaintedOnce.get()) {
+                frontBuffer.copyFrom(gameCanvasBuffer)
+            } else {
+                frontBuffer.copyRegionFrom(gameCanvasBuffer, x, y, w, h)
+            }
             hasPaintedOnce.set(true)
             frameGeneration.incrementAndGet()
         }
@@ -1327,6 +1351,25 @@ class JvmInterpreter(
             owner == "java/lang/Boolean" && name == "FALSE" -> boolFalseCell
             owner == "javax/microedition/lcdui/List" && name == "SELECT_COMMAND" -> listSelectCmdCell
             owner == "javax/microedition/media/Manager" && name == "TONE_DEVICE_LOCATOR" -> toneLocatorCell
+            owner == "javax/microedition/lcdui/AlertType" -> StaticFieldCell(VmTypeKind.REF).apply {
+                refVal = VmObject("javax/microedition/lcdui/AlertType").apply { setField("__name", name) }
+            }
+            owner == "java/lang/Integer" && name == "MAX_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Int.MAX_VALUE.toLong() }
+            owner == "java/lang/Integer" && name == "MIN_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Int.MIN_VALUE.toLong() }
+            owner == "java/lang/Long" && name == "MAX_VALUE" -> StaticFieldCell(VmTypeKind.LONG).apply { primVal = Long.MAX_VALUE }
+            owner == "java/lang/Long" && name == "MIN_VALUE" -> StaticFieldCell(VmTypeKind.LONG).apply { primVal = Long.MIN_VALUE }
+            owner == "java/lang/Short" && name == "MAX_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Short.MAX_VALUE.toLong() }
+            owner == "java/lang/Short" && name == "MIN_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Short.MIN_VALUE.toLong() }
+            owner == "java/lang/Byte" && name == "MAX_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Byte.MAX_VALUE.toLong() }
+            owner == "java/lang/Byte" && name == "MIN_VALUE" -> StaticFieldCell(VmTypeKind.INT).apply { primVal = Byte.MIN_VALUE.toLong() }
+            owner == "java/lang/Float" && name == "NaN" -> StaticFieldCell(VmTypeKind.FLOAT).apply { primVal = java.lang.Float.floatToRawIntBits(Float.NaN).toLong() }
+            owner == "java/lang/Float" && name == "POSITIVE_INFINITY" -> StaticFieldCell(VmTypeKind.FLOAT).apply { primVal = java.lang.Float.floatToRawIntBits(Float.POSITIVE_INFINITY).toLong() }
+            owner == "java/lang/Float" && name == "NEGATIVE_INFINITY" -> StaticFieldCell(VmTypeKind.FLOAT).apply { primVal = java.lang.Float.floatToRawIntBits(Float.NEGATIVE_INFINITY).toLong() }
+            owner == "java/lang/Double" && name == "NaN" -> StaticFieldCell(VmTypeKind.DOUBLE).apply { primVal = java.lang.Double.doubleToRawLongBits(Double.NaN) }
+            owner == "java/lang/Double" && name == "POSITIVE_INFINITY" -> StaticFieldCell(VmTypeKind.DOUBLE).apply { primVal = java.lang.Double.doubleToRawLongBits(Double.POSITIVE_INFINITY) }
+            owner == "java/lang/Double" && name == "NEGATIVE_INFINITY" -> StaticFieldCell(VmTypeKind.DOUBLE).apply { primVal = java.lang.Double.doubleToRawLongBits(Double.NEGATIVE_INFINITY) }
+            owner == "java/lang/Math" && name == "PI" -> StaticFieldCell(VmTypeKind.DOUBLE).apply { primVal = java.lang.Double.doubleToRawLongBits(Math.PI) }
+            owner == "java/lang/Math" && name == "E" -> StaticFieldCell(VmTypeKind.DOUBLE).apply { primVal = java.lang.Double.doubleToRawLongBits(Math.E) }
             owner == "javax/microedition/media/PlayerListener" -> StaticFieldCell(VmTypeKind.REF).apply {
                 refVal = when (name) {
                     "STARTED" -> "started"
@@ -1736,6 +1779,16 @@ class JvmInterpreter(
             unlimitedSteps -> Long.MAX_VALUE
             else -> 100_000_000L
         }
+
+        // Real ACC_SYNCHRONIZED method monitor & lazy frame-local monitorenter stack
+        val methodMonitor: VmMonitor? = if (method.isSynchronized) {
+            if (method.isStatic) {
+                monitorManager.classMonitorFor(cls.thisClassName).also { it.lock.lock() }
+            } else {
+                monitorManager.enter(ref[frameBase])
+            }
+        } else null
+        var enteredMonitors: ArrayList<VmMonitor>? = null
 
         try {
             while (pc in 0 until irLen && steps < maxSteps) {
@@ -2867,6 +2920,31 @@ class JvmInterpreter(
                             throw VmThrowable(vmEx)
                         }
                         0xC0 -> { // checkcast
+                            if (hasExHandlers && sp > stackBase) {
+                                val obj = ref[sp - 1]
+                                if (obj != null) {
+                                    val targetType = (objs[pc] as? String) ?: "java/lang/Object"
+                                    val matches = when (obj) {
+                                        is VmObject -> obj.className == targetType || isSubclassOf(obj.className, targetType)
+                                        is String -> targetType == "java/lang/String" || targetType == "java/lang/Object"
+                                        is ByteArray -> targetType == "[B" || targetType == "java/lang/Object"
+                                        is ShortArray -> targetType == "[S" || targetType == "java/lang/Object"
+                                        is IntArray -> targetType == "[I" || targetType == "java/lang/Object"
+                                        is LongArray -> targetType == "[J" || targetType == "java/lang/Object"
+                                        is FloatArray -> targetType == "[F" || targetType == "java/lang/Object"
+                                        is DoubleArray -> targetType == "[D" || targetType == "java/lang/Object"
+                                        is CharArray -> targetType == "[C" || targetType == "java/lang/Object"
+                                        is BooleanArray -> targetType == "[Z" || targetType == "java/lang/Object"
+                                        is Array<*> -> targetType.startsWith("[") || targetType == "java/lang/Object"
+                                        else -> true
+                                    }
+                                    if (!matches) {
+                                        throw VmThrowable(VmObject("java/lang/ClassCastException").apply {
+                                            setField("message", "Cannot cast to $targetType")
+                                        })
+                                    }
+                                }
+                            }
                             pc++
                         }
                         0xC1 -> { // instanceof
@@ -2892,7 +2970,40 @@ class JvmInterpreter(
                             sp++
                             pc++
                         }
-                        0xC2, 0xC3 -> { if (sp > stackBase) sp--; pc++ } // monitorenter / monitorexit
+                        0xC2 -> { // monitorenter
+                            if (sp > stackBase) {
+                                val target = ref[--sp]
+                                if (target != null) {
+                                    val mon = monitorManager.enter(target)
+                                    if (mon != null) {
+                                        var list = enteredMonitors
+                                        if (list == null) {
+                                            list = ArrayList(2)
+                                            enteredMonitors = list
+                                        }
+                                        list.add(mon)
+                                    }
+                                }
+                            }
+                            pc++
+                        }
+                        0xC3 -> { // monitorexit
+                            if (sp > stackBase) {
+                                val target = ref[--sp]
+                                if (target != null) {
+                                    val mon = monitorManager.monitorFor(target)
+                                    if (mon != null) {
+                                        val list = enteredMonitors
+                                        if (list != null) {
+                                            val idx = list.lastIndexOf(mon)
+                                            if (idx >= 0) list.removeAt(idx)
+                                        }
+                                        monitorManager.exitMonitor(mon)
+                                    }
+                                }
+                            }
+                            pc++
+                        }
                         0xC5 -> { // multianewarray
                             val typeName = (objs[pc] as? String) ?: "[Ljava/lang/Object;"
                             val dims = argA[pc]
@@ -2940,6 +3051,16 @@ class JvmInterpreter(
             slab.retRef = null
             slab.retTag = method.returnKind
         } finally {
+            val mons = enteredMonitors
+            if (mons != null && mons.isNotEmpty()) {
+                for (i in mons.lastIndex downTo 0) {
+                    monitorManager.exitMonitor(mons[i])
+                }
+                mons.clear()
+            }
+            if (methodMonitor != null) {
+                monitorManager.exitMonitor(methodMonitor)
+            }
             slab.top = prevTop
             if (depth == 0) {
                 val clearEnd = minOf(maxOf(frameEnd, slab.highWaterRef), slab.ref.size)
