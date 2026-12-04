@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -25,11 +25,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
@@ -42,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.EmulatorSettings
+import com.example.engine.AmbientEdgeFrames
 import com.example.engine.DetectedInputProfile
 import com.example.engine.shader.ShaderPreset
 import com.example.ui.components.J2meGlViewport
@@ -68,6 +73,8 @@ import com.example.ui.components.LandscapeRightControlPanel
 import com.example.ui.components.PortraitControlDeck
 import com.example.ui.components.rememberResolvedControlTheme
 import com.example.viewmodel.ActiveSessionUiState
+import com.example.viewmodel.GameFramePacket
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * High-performance full-screen pixel-perfect J2ME Emulator screen supporting:
@@ -89,6 +96,8 @@ fun EmulatorScreen(
     onSaveNow: () -> Unit,
     onResetGame: () -> Unit,
     onExitGame: () -> Unit,
+    gameFrameFlow: StateFlow<GameFramePacket?>? = null,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
     modifier: Modifier = Modifier
 ) {
     var showQuickMenu by remember { mutableStateOf(false) }
@@ -119,7 +128,7 @@ fun EmulatorScreen(
             // while keeping full edge-to-edge ambient light bleed behind cutouts.
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val layoutDir = LocalLayoutDirection.current
-                val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+                val safePadding = WindowInsets.displayCutout.asPaddingValues()
                 val leftInset = safePadding.calculateLeftPadding(layoutDir)
                 val rightInset = safePadding.calculateRightPadding(layoutDir)
                 val safeAvailW = (maxWidth - leftInset - rightInset).coerceAtLeast(160.dp)
@@ -142,6 +151,7 @@ fun EmulatorScreen(
                         startInset = leftInset,
                         edgeBitmap = session.ambientEdgeFrames.leftExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
+                        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
                         modifier = Modifier.width(leftPanelW)
                     )
 
@@ -155,6 +165,7 @@ fun EmulatorScreen(
                         PixelPerfectLcdViewport(
                             session = session,
                             settings = settings,
+                            gameFrameFlow = gameFrameFlow,
                             onShaderError = onShaderError,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -180,6 +191,7 @@ fun EmulatorScreen(
                         endInset = rightInset,
                         edgeBitmap = session.ambientEdgeFrames.rightExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
+                        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -209,6 +221,7 @@ fun EmulatorScreen(
                         PixelPerfectLcdViewport(
                             session = session,
                             settings = settings,
+                            gameFrameFlow = gameFrameFlow,
                             onShaderError = onShaderError,
                             modifier = Modifier
                                 .width(viewportWidth)
@@ -236,6 +249,7 @@ fun EmulatorScreen(
                         onOpenMenu = { showQuickMenu = true },
                         edgeBitmap = session.ambientEdgeFrames.bottomExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
+                        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -278,6 +292,7 @@ fun EmulatorScreen(
 private fun PixelPerfectLcdViewport(
     session: ActiveSessionUiState,
     settings: EmulatorSettings,
+    gameFrameFlow: StateFlow<GameFramePacket?>? = null,
     onShaderError: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -290,6 +305,7 @@ private fun PixelPerfectLcdViewport(
         shaderIntensity = settings.shaderIntensity,
         customShaderSource = settings.customShaderSource,
         integerPixelScaling = settings.integerPixelScaling,
+        gameFrameFlow = gameFrameFlow,
         onShaderError = onShaderError,
         modifier = modifier
     )
@@ -552,7 +568,10 @@ private fun QuickMenuToggleRow(
     switchTestTag: String
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -589,6 +608,13 @@ private fun QuickMenuToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            thumbContent = {
+                Icon(
+                    imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                )
+            },
             modifier = Modifier.testTag(switchTestTag)
         )
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -70,10 +70,12 @@ import com.example.data.model.DiamondActionKey
 import com.example.data.model.DiamondButtonMapping
 import com.example.data.model.DiamondSlot
 import com.example.data.model.EmulatorSettings
+import com.example.engine.AmbientEdgeFrames
 import com.example.engine.J2meKeyCode
 import com.example.engine.JoystickSector
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -94,13 +96,15 @@ fun PortraitControlDeck(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     edgeBitmap: Bitmap? = null,
-    edgeRevision: Long = 0L
+    edgeRevision: Long = 0L,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
 ) {
     AmbientControlBackdrop(
         theme = theme,
         isLiveAmbient = settings.liveAmbientTheme,
         edgeBitmap = edgeBitmap,
         edgeRevision = edgeRevision,
+        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
         edgeDirection = AmbientEdgeDirection.TOP_SEAM,
         ambientIntensity = settings.ambientIntensity,
         ambientBlur = settings.ambientBlur,
@@ -217,7 +221,8 @@ fun LandscapeLeftControlPanel(
     modifier: Modifier = Modifier,
     startInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
-    edgeRevision: Long = 0L
+    edgeRevision: Long = 0L,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
 ) {
     val landscapeLayout = settings.landscapeLayout
     val showActionHere = landscapeLayout.swapSides
@@ -227,6 +232,7 @@ fun LandscapeLeftControlPanel(
         isLiveAmbient = settings.liveAmbientTheme,
         edgeBitmap = edgeBitmap,
         edgeRevision = edgeRevision,
+        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
         edgeDirection = AmbientEdgeDirection.RIGHT_SEAM,
         ambientIntensity = settings.ambientIntensity,
         ambientBlur = settings.ambientBlur,
@@ -235,7 +241,7 @@ fun LandscapeLeftControlPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
                 .padding(start = startInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
@@ -327,7 +333,8 @@ fun LandscapeRightControlPanel(
     modifier: Modifier = Modifier,
     endInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
-    edgeRevision: Long = 0L
+    edgeRevision: Long = 0L,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
 ) {
     val landscapeLayout = settings.landscapeLayout
     val showJoystickHere = landscapeLayout.swapSides
@@ -337,6 +344,7 @@ fun LandscapeRightControlPanel(
         isLiveAmbient = settings.liveAmbientTheme,
         edgeBitmap = edgeBitmap,
         edgeRevision = edgeRevision,
+        ambientEdgeFramesFlow = ambientEdgeFramesFlow,
         edgeDirection = AmbientEdgeDirection.LEFT_SEAM,
         ambientIntensity = settings.ambientIntensity,
         ambientBlur = settings.ambientBlur,
@@ -345,7 +353,7 @@ fun LandscapeRightControlPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
                 .padding(end = endInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
@@ -630,11 +638,23 @@ internal fun MaterialSoftKeyPill(
                 if (interactive) {
                     Modifier.pointerInput(Unit) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
                             if (hapticRef) controlHaptics.triggerButtonPress()
                             onPressRef()
-                            waitForUpOrCancellation()
-                            onReleaseRef()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                onReleaseRef()
+                            }
                         }
                     }
                 } else {
@@ -702,6 +722,7 @@ internal fun MaterialEightWayJoystick(
                     Modifier.pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.5f
 
@@ -709,7 +730,7 @@ internal fun MaterialEightWayJoystick(
                         val dx = pos.x - cx
                         val dy = pos.y - cy
                         val dist = hypot(dx, dy)
-                        if (dist < minOf(size.width, size.height) * 0.08f) return null
+                        if (dist < minOf(size.width, size.height) * 0.04f) return null
                         val deg = atan2(dy.toDouble(), dx.toDouble()) * (180.0 / PI)
                         return when {
                             deg >= -157.5 && deg < -112.5 -> JoystickSector.UP_LEFT      // 1
@@ -730,27 +751,30 @@ internal fun MaterialEightWayJoystick(
                         onKeyDownRef(current.keyCode)
                     }
 
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            break
-                        }
-                        val next = resolveSector(change.position)
-                        if (next != current) {
-                            current?.let { onKeyUpRef(it.keyCode) }
-                            current = next
-                            activeSector = next
-                            if (next != null) {
-                                if (hapticRef) controlHaptics.triggerJoystickTick()
-                                onKeyDownRef(next.keyCode)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
                             }
+                            val next = resolveSector(change.position)
+                            if (next != current) {
+                                current?.let { onKeyUpRef(it.keyCode) }
+                                current = next
+                                activeSector = next
+                                if (next != null) {
+                                    if (hapticRef) controlHaptics.triggerJoystickTick()
+                                    onKeyDownRef(next.keyCode)
+                                }
+                            }
+                            change.consume()
                         }
-                        change.consume()
+                    } finally {
+                        current?.let { onKeyUpRef(it.keyCode) }
+                        activeSector = null
                     }
-
-                    current?.let { onKeyUpRef(it.keyCode) }
-                    activeSector = null
                 }
                     }
                 } else {
@@ -1127,11 +1151,23 @@ private fun MaterialExpressiveActionButton(
                 if (interactive) {
                     Modifier.pointerInput(Unit) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
                             if (hapticRef) controlHaptics.triggerButtonPress()
                             onPressRef()
-                            waitForUpOrCancellation()
-                            onReleaseRef()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                onReleaseRef()
+                            }
                         }
                     }
                 } else {

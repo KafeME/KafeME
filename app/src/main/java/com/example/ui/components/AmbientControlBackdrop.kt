@@ -26,9 +26,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
+import com.example.engine.AmbientEdgeFrames
 import com.example.engine.AmbientPalette
+import kotlinx.coroutines.flow.StateFlow
 
 enum class AmbientEdgeDirection {
     /** Portrait control deck: touches the bottom of the game screen; light bleeds downward. */
@@ -373,6 +376,7 @@ fun AmbientControlBackdrop(
     modifier: Modifier = Modifier,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
     edgeDirection: AmbientEdgeDirection = AmbientEdgeDirection.TOP_SEAM,
     ambientIntensity: Float = EmulatorSettings.DEFAULT_AMBIENT_INTENSITY,
     ambientBlur: Float = EmulatorSettings.DEFAULT_AMBIENT_BLUR,
@@ -390,46 +394,16 @@ fun AmbientControlBackdrop(
     ) {
         if (isLiveAmbient) {
             if (glowAlpha > 0.005f) {
-                // Layer 1: Native mirrored game edge; at blur = 0% skips GPU blur and draws 1:1 pixel-crisp
-                // without downsampling patches, scaling smoothly up to 48.dp optical diffusion at 100%.
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (!isUnblurred) {
-                                Modifier.blur(
-                                    radius = gpuBlurRadius,
-                                    edgeTreatment = BlurredEdgeTreatment.Rectangle
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .alpha(glowAlpha)
-                ) {
-                    if (edgeBitmap != null && edgeRevision >= 0L) {
-                        val img = edgeBitmap.asImageBitmap()
-                        drawImage(
-                            image = img,
-                            srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(edgeBitmap.width, edgeBitmap.height),
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(
-                                size.width.toInt().coerceAtLeast(1),
-                                size.height.toInt().coerceAtLeast(1)
-                            ),
-                            filterQuality = if (isUnblurred) FilterQuality.None else FilterQuality.Low
-                        )
-                    } else {
-                        val previewColors = listOf(theme.ambientBloom, theme.deckTop, theme.accent)
-                        val previewBrush = when (edgeDirection) {
-                            AmbientEdgeDirection.TOP_SEAM -> Brush.horizontalGradient(colors = previewColors)
-                            AmbientEdgeDirection.RIGHT_SEAM, AmbientEdgeDirection.LEFT_SEAM ->
-                                Brush.verticalGradient(colors = previewColors)
-                        }
-                        drawRect(brush = previewBrush)
-                    }
-                }
+                AmbientLiveEdgeLayer(
+                    theme = theme,
+                    fallbackBitmap = edgeBitmap,
+                    fallbackRevision = edgeRevision,
+                    ambientEdgeFramesFlow = ambientEdgeFramesFlow,
+                    edgeDirection = edgeDirection,
+                    isUnblurred = isUnblurred,
+                    gpuBlurRadius = gpuBlurRadius,
+                    glowAlpha = glowAlpha
+                )
             }
 
             // Layer 2: Smooth exponential cinema falloff melting cleanly into pure OLED black
@@ -522,5 +496,68 @@ fun AmbientControlBackdrop(
             }
         }
         content()
+    }
+}
+
+@Composable
+private fun AmbientLiveEdgeLayer(
+    theme: ResolvedControlTheme,
+    fallbackBitmap: Bitmap?,
+    fallbackRevision: Long,
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>?,
+    edgeDirection: AmbientEdgeDirection,
+    isUnblurred: Boolean,
+    gpuBlurRadius: androidx.compose.ui.unit.Dp,
+    glowAlpha: Float
+) {
+    val liveFrames = ambientEdgeFramesFlow?.collectAsStateWithLifecycle()?.value
+    val activeBitmap = if (liveFrames != null) {
+        when (edgeDirection) {
+            AmbientEdgeDirection.TOP_SEAM -> liveFrames.bottomExtension
+            AmbientEdgeDirection.RIGHT_SEAM -> liveFrames.leftExtension
+            AmbientEdgeDirection.LEFT_SEAM -> liveFrames.rightExtension
+        }
+    } else {
+        fallbackBitmap
+    }
+    val activeRevision = liveFrames?.revision ?: fallbackRevision
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (!isUnblurred) {
+                    Modifier.blur(
+                        radius = gpuBlurRadius,
+                        edgeTreatment = BlurredEdgeTreatment.Rectangle
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .alpha(glowAlpha)
+    ) {
+        if (activeBitmap != null && activeRevision >= 0L) {
+            val img = activeBitmap.asImageBitmap()
+            drawImage(
+                image = img,
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(activeBitmap.width, activeBitmap.height),
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(
+                    size.width.toInt().coerceAtLeast(1),
+                    size.height.toInt().coerceAtLeast(1)
+                ),
+                filterQuality = if (isUnblurred) FilterQuality.None else FilterQuality.Low
+            )
+        } else {
+            val previewColors = listOf(theme.ambientBloom, theme.deckTop, theme.accent)
+            val previewBrush = when (edgeDirection) {
+                AmbientEdgeDirection.TOP_SEAM -> Brush.horizontalGradient(colors = previewColors)
+                AmbientEdgeDirection.RIGHT_SEAM, AmbientEdgeDirection.LEFT_SEAM ->
+                    Brush.verticalGradient(colors = previewColors)
+            }
+            drawRect(brush = previewBrush)
+        }
     }
 }

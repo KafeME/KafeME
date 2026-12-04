@@ -2,28 +2,14 @@ package com.example.ui.components
 
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -33,13 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.model.EmulatorSettings
-import com.example.engine.AmbientPalette
-import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.SpaceGroteskFamily
 
 /**
  * 16 curated control deck background swatches shown in the 3×6 grid alongside
@@ -92,109 +73,21 @@ fun ControlBackgroundColorPaletteContent(
     @Suppress("UNUSED_PARAMETER") showHeaderTitle: Boolean = true
 ) {
     val currentArgb = settings.controlBackgroundColorArgb or 0xFF000000.toInt()
-    val previewTheme = rememberResolvedControlTheme(
-        settings = settings.copy(liveAmbientTheme = false),
-        ambientPalette = AmbientPalette()
+
+    // Unified 3×6 rounded-square palette grid with [X] Pure Black default & [Pencil] custom colour modal
+    ExpressiveColorPaletteGrid(
+        title = "Background colour",
+        dialogTitle = "Background colour",
+        presets = ControlBackgroundPresets,
+        selectedArgb = currentArgb,
+        defaultArgb = EmulatorSettings.DEFAULT_CONTROL_BG_COLOR_ARGB,
+        initialPickerArgb = currentArgb,
+        defaultContentDescription = "Default pure black background colour",
+        testTagPrefix = "swatch_bg",
+        onSelectColorArgb = onSelectColorArgb,
+        onSelectDefault = { onSelectColorArgb(EmulatorSettings.DEFAULT_CONTROL_BG_COLOR_ARGB) },
+        modifier = modifier.fillMaxWidth()
     )
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Live control deck preview showing chosen colour with miniature 3D controls
-        AmbientControlBackdrop(
-            theme = previewTheme,
-            isLiveAmbient = false,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(82.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(20.dp)
-                )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = previewTheme.padHousing,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .border(1.dp, previewTheme.outline, CircleShape)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = previewTheme.buttonSurface,
-                                modifier = Modifier.size(18.dp)
-                            ) {}
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("5", "*").forEach { key ->
-                            Surface(
-                                shape = CircleShape,
-                                color = previewTheme.buttonSurface,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .border(1.dp, previewTheme.outline, CircleShape)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = key,
-                                        fontFamily = SpaceGroteskFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = previewTheme.onButton
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = previewTheme.buttonSurface,
-                    modifier = Modifier.border(1.dp, previewTheme.outline, CircleShape)
-                ) {
-                    Text(
-                        text = formatArgbHex(currentArgb),
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = previewTheme.onButton,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
-        // Unified 3×6 rounded-square palette grid with [X] Pure Black default & [Pencil] custom colour modal
-        ExpressiveColorPaletteGrid(
-            title = "Background colour",
-            dialogTitle = "Background colour",
-            presets = ControlBackgroundPresets,
-            selectedArgb = currentArgb,
-            defaultArgb = EmulatorSettings.DEFAULT_CONTROL_BG_COLOR_ARGB,
-            initialPickerArgb = currentArgb,
-            defaultContentDescription = "Default pure black background colour",
-            testTagPrefix = "swatch_bg",
-            onSelectColorArgb = onSelectColorArgb,
-            onSelectDefault = { onSelectColorArgb(EmulatorSettings.DEFAULT_CONTROL_BG_COLOR_ARGB) }
-        )
-    }
 }
 
 @Composable

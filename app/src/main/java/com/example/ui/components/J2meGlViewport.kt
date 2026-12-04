@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.shader.J2meGlShaderRenderer
 import com.example.engine.shader.ShaderPreset
+import com.example.viewmodel.GameFramePacket
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.floor
 
 /**
@@ -44,6 +47,7 @@ fun J2meGlViewport(
     customShaderSource: String,
     integerPixelScaling: Boolean,
     modifier: Modifier = Modifier,
+    gameFrameFlow: StateFlow<GameFramePacket?>? = null,
     onShaderError: ((String?) -> Unit)? = null
 ) {
     val isInspection = LocalInspectionMode.current
@@ -61,6 +65,16 @@ fun J2meGlViewport(
     val renderer = remember { J2meGlShaderRenderer(onShaderError = onShaderError) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val glViewHolder = remember { arrayOfNulls<GLSurfaceView>(1) }
+
+    // Push incoming game frames directly into OpenGL without triggering Compose recomposition
+    LaunchedEffect(gameFrameFlow, renderer) {
+        gameFrameFlow?.collect { packet ->
+            if (packet != null) {
+                renderer.submitFrame(packet.bitmap, packet.tick)
+                glViewHolder[0]?.requestRender()
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -95,7 +109,12 @@ fun J2meGlViewport(
                         customSource = customShaderSource,
                         integerPixelScaling = integerPixelScaling
                     )
-                    renderer.submitFrame(frameBitmap, frameTick)
+                    val latest = gameFrameFlow?.value
+                    if (latest != null) {
+                        renderer.submitFrame(latest.bitmap, latest.tick)
+                    } else {
+                        renderer.submitFrame(frameBitmap, frameTick)
+                    }
                     setRenderer(renderer)
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     glViewHolder[0] = this
@@ -109,7 +128,9 @@ fun J2meGlViewport(
                     customSource = customShaderSource,
                     integerPixelScaling = integerPixelScaling
                 )
-                renderer.submitFrame(frameBitmap, frameTick)
+                if (gameFrameFlow == null) {
+                    renderer.submitFrame(frameBitmap, frameTick)
+                }
                 glView.requestRender()
             }
         )

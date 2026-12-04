@@ -31,7 +31,7 @@ class SettingsDataStore(private val context: Context) {
         val AMBIENT_INTENSITY = floatPreferencesKey("ambient_intensity_v2")
         val AMBIENT_SMOOTHING = floatPreferencesKey("ambient_smoothing_v2")
         val AMBIENT_BLUR = floatPreferencesKey("ambient_blur_v2")
-        val CONTROL_PRESET = stringPreferencesKey("control_preset")
+        val CONTROL_PRESET = stringPreferencesKey("control_preset_v2")
         val CONTROL_BG_COLOR = intPreferencesKey("control_bg_color_argb")
         val CONTROL_OPACITY = floatPreferencesKey("control_opacity")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
@@ -101,7 +101,7 @@ class SettingsDataStore(private val context: Context) {
             ambientBlur = (prefs[Keys.AMBIENT_BLUR] ?: EmulatorSettings.DEFAULT_AMBIENT_BLUR).coerceIn(0f, 1.0f),
             controlPreset = prefs[Keys.CONTROL_PRESET]
                 ?.let { runCatching { ControlPalettePreset.valueOf(it) }.getOrNull() }
-                ?: ControlPalettePreset.MATERIAL_TONAL,
+                ?: ControlPalettePreset.MONOCHROME,
             controlBackgroundColorArgb = (prefs[Keys.CONTROL_BG_COLOR]
                 ?: EmulatorSettings.DEFAULT_CONTROL_BG_COLOR_ARGB) or 0xFF000000.toInt(),
             controlOpacity = prefs[Keys.CONTROL_OPACITY] ?: 0.96f,

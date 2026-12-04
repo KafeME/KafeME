@@ -26,9 +26,10 @@ import kotlin.math.sqrt
 class J2meFramebuffer private constructor(
     val width: Int,
     val height: Int,
-    @Suppress("UNUSED_PARAMETER") allowArbitrarySize: Boolean
+    @Suppress("UNUSED_PARAMETER") allowArbitrarySize: Boolean,
+    private val hasAlphaChannel: Boolean = false
 ) {
-    constructor(width: Int, height: Int) : this(width, height, false) {
+    constructor(width: Int, height: Int) : this(width, height, false, false) {
         require(
             (width == 240 && height == 320) || (width == 320 && height == 240)
         ) {
@@ -53,6 +54,7 @@ class J2meFramebuffer private constructor(
 
     private val baseSaveCount: Int = if (useSkia) skiaCanvas!!.save() else 0
     private val srcXfermode: PorterDuffXfermode? = if (useSkia) PorterDuffXfermode(PorterDuff.Mode.SRC) else null
+    private val clearXfermode: PorterDuffXfermode? = if (useSkia) PorterDuffXfermode(PorterDuff.Mode.CLEAR) else null
 
     private val fillPaint: Paint? = if (useSkia) Paint().apply {
         style = Paint.Style.FILL
@@ -91,6 +93,27 @@ class J2meFramebuffer private constructor(
     // Reusable scratch surface for Graphics.drawRGB() -> Skia without full-screen sync
     private var rgbScratchBitmap: Bitmap? = null
     private var rgbScratchPixels: IntArray? = null
+
+    private fun ensureRgbScratchBitmap(minW: Int, minH: Int): Bitmap {
+        var scratchBmp = rgbScratchBitmap
+        if (scratchBmp == null || scratchBmp.isRecycled || scratchBmp.width < minW || scratchBmp.height < minH) {
+            val bw = max(minW, scratchBmp?.width ?: 64)
+            val bh = max(minH, scratchBmp?.height ?: 64)
+            scratchBmp?.recycle()
+            scratchBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            rgbScratchBitmap = scratchBmp
+        }
+        return scratchBmp!!
+    }
+
+    private fun ensureRgbScratchPixels(needed: Int): IntArray {
+        var scratchPx = rgbScratchPixels
+        if (scratchPx == null || scratchPx.size < needed) {
+            scratchPx = IntArray(max(needed, 4096))
+            rgbScratchPixels = scratchPx
+        }
+        return scratchPx
+    }
 
     // Reusable Canvas cache for zero-alloc copyToBitmap(target)
     private var lastTargetBitmap: Bitmap? = null
@@ -257,20 +280,24 @@ class J2meFramebuffer private constructor(
     }
 
     fun setPixel(x: Int, y: Int, color: Int = currentColor) {
+        val alpha = (color ushr 24) and 0xFF
+        if (alpha == 0 && !hasAlphaChannel) return
         if (useSkia) {
-            val alpha = (color ushr 24) and 0xFF
-            if (alpha == 0) return
             prepareSkiaWrite()
             val p = fillPaint!!
             p.color = color
-            p.xfermode = if (alpha == 255) srcXfermode else null
+            p.xfermode = when (alpha) {
+                255 -> srcXfermode
+                0 -> clearXfermode
+                else -> null
+            }
             skiaCanvas!!.drawRect(x.toFloat(), y.toFloat(), (x + 1).toFloat(), (y + 1).toFloat(), p)
             return
         }
         val px = x + translateX
         val py = y + translateY
         if (px >= clipX && px < clipX + clipW && py >= clipY && py < clipY + clipH) {
-            pixels[py * width + px] = color
+            pixels[py * width + px] = if (alpha == 0) 0 else color
         }
     }
 
@@ -304,16 +331,20 @@ class J2meFramebuffer private constructor(
     fun fillRect(x: Int, y: Int, w: Int, h: Int, color: Int = currentColor) {
         if (w <= 0 || h <= 0) return
         val alpha = (color ushr 24) and 0xFF
-        if (alpha == 0) return
+        if (alpha == 0 && !hasAlphaChannel) return
         if (useSkia) {
             prepareSkiaWrite()
             val p = fillPaint!!
             p.color = color
-            p.xfermode = if (alpha == 255) srcXfermode else null
+            p.xfermode = when (alpha) {
+                255 -> srcXfermode
+                0 -> clearXfermode
+                else -> null
+            }
             skiaCanvas!!.drawRect(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat(), p)
             return
         }
-        if (alpha < 255) {
+        if (alpha in 1..254) {
             fillRectAlpha(x, y, w, h, color, alpha)
             return
         }
@@ -322,9 +353,9 @@ class J2meFramebuffer private constructor(
         val x1 = min(clipX + clipW, x + translateX + w)
         val y1 = min(clipY + clipH, y + translateY + h)
         if (x0 >= x1 || y0 >= y1) return
-        val solid = color or (0xFF shl 24)
+        val fillVal = if (alpha == 0) 0 else (color or (0xFF shl 24))
         for (row in y0 until y1) {
-            pixels.fill(solid, row * width + x0, row * width + x1)
+            pixels.fill(fillVal, row * width + x0, row * width + x1)
         }
     }
 
@@ -684,69 +715,192 @@ class J2meFramebuffer private constructor(
         y: Int,
         w: Int,
         h: Int,
-        processAlpha: Boolean
+        processAlpha: Boolean,
+        transform: Int = 0
     ) {
         if (w <= 0 || h <= 0 || rgbData.isEmpty()) return
+        val swapped = (transform and 4) != 0
+        val outW = if (swapped) h else w
+        val outH = if (swapped) w else h
         val baseDstX = x + translateX
         val baseDstY = y + translateY
-        val startRow = max(0, clipY - baseDstY)
-        val endRow = min(h, clipY + clipH - baseDstY)
-        val startCol = max(0, clipX - baseDstX)
-        val endCol = min(w, clipX + clipW - baseDstX)
-        if (startRow >= endRow || startCol >= endCol) return
+        val clipEndX = clipX + clipW
+        val clipEndY = clipY + clipH
+        // Fast reject completely off-clip draws before touching scratch buffers
+        if (baseDstX + outW <= clipX || baseDstX >= clipEndX || baseDstY + outH <= clipY || baseDstY >= clipEndY) {
+            return
+        }
 
-        val drawW = endCol - startCol
-        val drawH = endRow - startRow
         val srcSize = rgbData.size
         val opaqueMask = 0xFF shl 24
 
         if (useSkia) {
             prepareSkiaWrite()
-            val needed = drawW * drawH
-            var scratchBmp = rgbScratchBitmap
-            if (scratchBmp == null || scratchBmp.width < drawW || scratchBmp.height < drawH) {
-                val bw = max(drawW, scratchBmp?.width ?: 64)
-                val bh = max(drawH, scratchBmp?.height ?: 64)
-                scratchBmp?.recycle()
-                scratchBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-                rgbScratchBitmap = scratchBmp
+            val c = skiaCanvas!!
+            val paint = if (processAlpha) alphaBitmapPaint else opaqueBitmapPaint
+            val sr = srcRect!!
+            val dr = dstRect!!
+
+            if (transform == 0) {
+                val startRow = max(0, clipY - baseDstY)
+                val endRow = min(h, clipEndY - baseDstY)
+                val startCol = max(0, clipX - baseDstX)
+                val endCol = min(w, clipEndX - baseDstX)
+                if (startRow >= endRow || startCol >= endCol) return
+
+                val drawW = endCol - startCol
+                val drawH = endRow - startRow
+                val needed = drawW * drawH
+                val scratchBmp = ensureRgbScratchBitmap(drawW, drawH)
+                val scratchPx = ensureRgbScratchPixels(needed)
+
+                if (!processAlpha) {
+                    var outIdx = 0
+                    for (row in startRow until endRow) {
+                        val srcRowBase = offset + row * scanlength
+                        val rowStartCol = max(startCol, -srcRowBase)
+                        val rowEndCol = min(endCol, srcSize - srcRowBase)
+                        val leadOob = (rowStartCol - startCol).coerceAtLeast(0)
+                        if (leadOob > 0) {
+                            scratchPx.fill(opaqueMask, outIdx, outIdx + leadOob)
+                            outIdx += leadOob
+                        }
+                        if (rowStartCol < rowEndCol) {
+                            var si = srcRowBase + rowStartCol
+                            val sEnd = srcRowBase + rowEndCol
+                            while (si < sEnd) {
+                                scratchPx[outIdx++] = rgbData[si++] or opaqueMask
+                            }
+                        }
+                        val trailOob = (endCol - max(rowStartCol, rowEndCol)).coerceAtLeast(0)
+                        if (trailOob > 0) {
+                            scratchPx.fill(opaqueMask, outIdx, outIdx + trailOob)
+                            outIdx += trailOob
+                        }
+                    }
+                } else {
+                    var outIdx = 0
+                    for (row in startRow until endRow) {
+                        val srcRowBase = offset + row * scanlength
+                        val rowStartCol = max(startCol, -srcRowBase)
+                        val rowEndCol = min(endCol, srcSize - srcRowBase)
+                        val leadOob = (rowStartCol - startCol).coerceAtLeast(0)
+                        if (leadOob > 0) {
+                            scratchPx.fill(0, outIdx, outIdx + leadOob)
+                            outIdx += leadOob
+                        }
+                        val copyLen = (rowEndCol - rowStartCol).coerceAtLeast(0)
+                        if (copyLen > 0) {
+                            System.arraycopy(rgbData, srcRowBase + rowStartCol, scratchPx, outIdx, copyLen)
+                            outIdx += copyLen
+                        }
+                        val trailOob = (endCol - max(rowStartCol, rowEndCol)).coerceAtLeast(0)
+                        if (trailOob > 0) {
+                            scratchPx.fill(0, outIdx, outIdx + trailOob)
+                            outIdx += trailOob
+                        }
+                    }
+                }
+                scratchBmp.setPixels(scratchPx, 0, drawW, 0, 0, drawW, drawH)
+                sr.set(0, 0, drawW, drawH)
+                dr.set(x + startCol, y + startRow, x + endCol, y + endRow)
+                c.drawBitmap(scratchBmp, sr, dr, paint)
+                return
             }
-            var scratchPx = rgbScratchPixels
-            if (scratchPx == null || scratchPx.size < needed) {
-                scratchPx = IntArray(max(needed, 4096))
-                rgbScratchPixels = scratchPx
-            }
+
+            // Transformed Skia drawRGB (eliminates full-screen Skia<->IntArray ping-pong on flipped sprites!)
+            val needed = w * h
+            val scratchBmp = ensureRgbScratchBitmap(w, h)
+            val scratchPx = ensureRgbScratchPixels(needed)
             var outIdx = 0
             if (!processAlpha) {
-                for (row in startRow until endRow) {
+                for (row in 0 until h) {
                     val srcRowBase = offset + row * scanlength
-                    for (col in startCol until endCol) {
-                        val si = srcRowBase + col
-                        scratchPx[outIdx++] = if (si in 0 until srcSize) (rgbData[si] or opaqueMask) else 0xFF000000.toInt()
+                    val rowStartCol = max(0, -srcRowBase)
+                    val rowEndCol = min(w, srcSize - srcRowBase)
+                    if (rowStartCol > 0) {
+                        scratchPx.fill(opaqueMask, outIdx, outIdx + rowStartCol)
+                        outIdx += rowStartCol
+                    }
+                    if (rowStartCol < rowEndCol) {
+                        var si = srcRowBase + rowStartCol
+                        val sEnd = srcRowBase + rowEndCol
+                        while (si < sEnd) {
+                            scratchPx[outIdx++] = rgbData[si++] or opaqueMask
+                        }
+                    }
+                    val trail = (w - max(rowStartCol, rowEndCol)).coerceAtLeast(0)
+                    if (trail > 0) {
+                        scratchPx.fill(opaqueMask, outIdx, outIdx + trail)
+                        outIdx += trail
                     }
                 }
             } else {
-                for (row in startRow until endRow) {
+                for (row in 0 until h) {
                     val srcRowBase = offset + row * scanlength
-                    for (col in startCol until endCol) {
-                        val si = srcRowBase + col
-                        scratchPx[outIdx++] = if (si in 0 until srcSize) rgbData[si] else 0
+                    val rowStartCol = max(0, -srcRowBase)
+                    val rowEndCol = min(w, srcSize - srcRowBase)
+                    if (rowStartCol > 0) {
+                        scratchPx.fill(0, outIdx, outIdx + rowStartCol)
+                        outIdx += rowStartCol
+                    }
+                    val copyLen = (rowEndCol - rowStartCol).coerceAtLeast(0)
+                    if (copyLen > 0) {
+                        System.arraycopy(rgbData, srcRowBase + rowStartCol, scratchPx, outIdx, copyLen)
+                        outIdx += copyLen
+                    }
+                    val trail = (w - max(rowStartCol, rowEndCol)).coerceAtLeast(0)
+                    if (trail > 0) {
+                        scratchPx.fill(0, outIdx, outIdx + trail)
+                        outIdx += trail
                     }
                 }
             }
-            scratchBmp!!.setPixels(scratchPx, 0, drawW, 0, 0, drawW, drawH)
-            val sr = srcRect!!
-            val dr = dstRect!!
-            sr.set(0, 0, drawW, drawH)
-            dr.set(x + startCol, y + startRow, x + endCol, y + endRow)
-            skiaCanvas!!.drawBitmap(
-                scratchBmp,
-                sr,
-                dr,
-                if (processAlpha) alphaBitmapPaint else opaqueBitmapPaint
-            )
+            scratchBmp.setPixels(scratchPx, 0, w, 0, 0, w, h)
+            val m = drawMatrix!!
+            m.reset()
+            val fw = w.toFloat()
+            val fh = h.toFloat()
+            when (transform) {
+                1 -> { m.setScale(1f, -1f); m.postTranslate(0f, fh) }
+                2 -> { m.setScale(-1f, 1f); m.postTranslate(fw, 0f) }
+                3 -> { m.setScale(-1f, -1f); m.postTranslate(fw, fh) }
+                4 -> { m.setScale(-1f, 1f); m.postRotate(270f) }
+                5 -> { m.setRotate(90f); m.postTranslate(fh, 0f) }
+                6 -> { m.setRotate(270f); m.postTranslate(0f, fw) }
+                7 -> { m.setScale(-1f, 1f); m.postRotate(90f); m.postTranslate(fh, fw) }
+            }
+            sr.set(0, 0, w, h)
+            dr.set(0, 0, w, h)
+            c.save()
+            c.clipRect(x, y, x + outW, y + outH)
+            c.translate(x.toFloat(), y.toFloat())
+            c.concat(m)
+            c.drawBitmap(scratchBmp, sr, dr, paint)
+            c.restore()
             return
         }
+
+        if (transform != 0) {
+            val packed = IntArray(w * h)
+            for (r in 0 until h) {
+                val srcRowBase = offset + r * scanlength
+                val dstRowBase = r * w
+                for (col in 0 until w) {
+                    val si = srcRowBase + col
+                    val v = if (si in 0 until srcSize) rgbData[si] else 0
+                    packed[dstRowBase + col] = if (processAlpha) v else (v or opaqueMask)
+                }
+            }
+            blitRegion(packed, w, h, 0, 0, w, h, transform, x, y, srcOpaque = !processAlpha)
+            return
+        }
+
+        val startRow = max(0, clipY - baseDstY)
+        val endRow = min(h, clipEndY - baseDstY)
+        val startCol = max(0, clipX - baseDstX)
+        val endCol = min(w, clipEndX - baseDstX)
+        if (startRow >= endRow || startCol >= endCol) return
 
         val dstPixels = pixels
         val dstStride = width
@@ -809,6 +963,7 @@ class J2meFramebuffer private constructor(
         srcOpaque: Boolean = false
     ): Boolean {
         if (!useSkia || srcBitmap == null || srcBitmap.isRecycled) return false
+        if (srcBitmap.hasAlpha() && !srcBitmap.isPremultiplied) return false
         if (regionW <= 0 || regionH <= 0) return true
         val bw = srcBitmap.width
         val bh = srcBitmap.height
@@ -821,67 +976,86 @@ class J2meFramebuffer private constructor(
         if (rw <= 0 || rh <= 0) return true
 
         prepareSkiaWrite()
+        val selfSnapshot = if (srcBitmap === backingBitmap) {
+            Bitmap.createBitmap(srcBitmap, safeSrcX, safeSrcY, rw, rh)
+        } else {
+            null
+        }
+        val effectiveBitmap = selfSnapshot ?: srcBitmap
+        val effSrcX = if (selfSnapshot != null) 0 else safeSrcX
+        val effSrcY = if (selfSnapshot != null) 0 else safeSrcY
+        val effEndX = effSrcX + rw
+        val effEndY = effSrcY + rh
+
         val c = skiaCanvas!!
         val paint = if (srcOpaque) opaqueBitmapPaint else alphaBitmapPaint
         val sr = srcRect!!
         val dr = dstRect!!
 
-        if (transform == 0) {
+        try {
+            if (transform == 0) {
+                val dxOff = safeSrcX - srcX
+                val dyOff = safeSrcY - srcY
+                sr.set(effSrcX, effSrcY, effEndX, effEndY)
+                dr.set(dstX + dxOff, dstY + dyOff, dstX + dxOff + rw, dstY + dyOff + rh)
+                c.drawBitmap(effectiveBitmap, sr, dr, paint)
+                return true
+            }
+
+            val m = drawMatrix!!
+            m.reset()
+            val fw = regionW.toFloat()
+            val fh = regionH.toFloat()
+            when (transform) {
+                1 -> { // TRANS_MIRROR_ROT180 (vertical flip)
+                    m.setScale(1f, -1f)
+                    m.postTranslate(0f, fh)
+                }
+                2 -> { // TRANS_MIRROR (horizontal flip)
+                    m.setScale(-1f, 1f)
+                    m.postTranslate(fw, 0f)
+                }
+                3 -> { // TRANS_ROT180
+                    m.setScale(-1f, -1f)
+                    m.postTranslate(fw, fh)
+                }
+                4 -> { // TRANS_MIRROR_ROT270
+                    m.setScale(-1f, 1f)
+                    m.postRotate(270f)
+                }
+                5 -> { // TRANS_ROT90 (90 CW)
+                    m.setRotate(90f)
+                    m.postTranslate(fh, 0f)
+                }
+                6 -> { // TRANS_ROT270 (270 CW = 90 CCW)
+                    m.setRotate(270f)
+                    m.postTranslate(0f, fw)
+                }
+                7 -> { // TRANS_MIRROR_ROT90
+                    m.setScale(-1f, 1f)
+                    m.postRotate(90f)
+                    m.postTranslate(fh, fw)
+                }
+            }
+
+            val swapped = (transform and 4) != 0
+            val outW = if (swapped) regionH else regionW
+            val outH = if (swapped) regionW else regionH
             val dxOff = safeSrcX - srcX
             val dyOff = safeSrcY - srcY
-            sr.set(safeSrcX, safeSrcY, safeEndX, safeEndY)
-            dr.set(dstX + dxOff, dstY + dyOff, dstX + dxOff + rw, dstY + dyOff + rh)
-            c.drawBitmap(srcBitmap, sr, dr, paint)
+            sr.set(effSrcX, effSrcY, effEndX, effEndY)
+            dr.set(dxOff, dyOff, dxOff + rw, dyOff + rh)
+
+            c.save()
+            c.clipRect(dstX, dstY, dstX + outW, dstY + outH)
+            c.translate(dstX.toFloat(), dstY.toFloat())
+            c.concat(m)
+            c.drawBitmap(effectiveBitmap, sr, dr, paint)
+            c.restore()
             return true
+        } finally {
+            selfSnapshot?.recycle()
         }
-
-        val m = drawMatrix!!
-        m.reset()
-        val fw = regionW.toFloat()
-        val fh = regionH.toFloat()
-        when (transform) {
-            1 -> { // TRANS_MIRROR_ROT180 (vertical flip)
-                m.setScale(1f, -1f)
-                m.postTranslate(0f, fh)
-            }
-            2 -> { // TRANS_MIRROR (horizontal flip)
-                m.setScale(-1f, 1f)
-                m.postTranslate(fw, 0f)
-            }
-            3 -> { // TRANS_ROT180
-                m.setScale(-1f, -1f)
-                m.postTranslate(fw, fh)
-            }
-            4 -> { // TRANS_MIRROR_ROT270
-                m.setScale(-1f, 1f)
-                m.postRotate(270f)
-            }
-            5 -> { // TRANS_ROT90 (90 CW)
-                m.setRotate(90f)
-                m.postTranslate(fh, 0f)
-            }
-            6 -> { // TRANS_ROT270 (270 CW = 90 CCW)
-                m.setRotate(270f)
-                m.postTranslate(0f, fw)
-            }
-            7 -> { // TRANS_MIRROR_ROT90
-                m.setScale(-1f, 1f)
-                m.postRotate(90f)
-                m.postTranslate(fh, fw)
-            }
-        }
-
-        val dxOff = safeSrcX - srcX
-        val dyOff = safeSrcY - srcY
-        sr.set(safeSrcX, safeSrcY, safeEndX, safeEndY)
-        dr.set(dxOff, dyOff, dxOff + rw, dyOff + rh)
-
-        c.save()
-        c.translate(dstX.toFloat(), dstY.toFloat())
-        c.concat(m)
-        c.drawBitmap(srcBitmap, sr, dr, paint)
-        c.restore()
-        return true
     }
 
     /**
@@ -1149,13 +1323,15 @@ class J2meFramebuffer private constructor(
         if (w <= 0 || h <= 0) return
         if (useSkia) {
             prepareSkiaWrite()
-            val sx0 = (xSrc + translateX).coerceIn(0, width)
-            val sy0 = (ySrc + translateY).coerceIn(0, height)
-            val cw = (xSrc + translateX + w).coerceIn(sx0, width) - sx0
-            val ch = (ySrc + translateY + h).coerceIn(sy0, height) - sy0
+            val rawSx = xSrc + translateX
+            val rawSy = ySrc + translateY
+            val sx0 = rawSx.coerceIn(0, width)
+            val sy0 = rawSy.coerceIn(0, height)
+            val cw = (rawSx + w).coerceIn(sx0, width) - sx0
+            val ch = (rawSy + h).coerceIn(sy0, height) - sy0
             if (cw <= 0 || ch <= 0) return
-            val dx0 = resolveAnchorX(xDest, w, anchor)
-            val dy0 = resolveAnchorY(yDest, h, anchor)
+            val dx0 = resolveAnchorX(xDest, w, anchor) + (sx0 - rawSx)
+            val dy0 = resolveAnchorY(yDest, h, anchor) + (sy0 - rawSy)
             val snapshot = Bitmap.createBitmap(backingBitmap!!, sx0, sy0, cw, ch)
             try {
                 skiaCanvas!!.drawBitmap(snapshot, dx0.toFloat(), dy0.toFloat(), opaqueBitmapPaint)
@@ -1337,10 +1513,10 @@ class J2meFramebuffer private constructor(
     }
 
     companion object {
-        fun createOffscreen(width: Int, height: Int): J2meFramebuffer {
+        fun createOffscreen(width: Int, height: Int, hasAlphaChannel: Boolean = false): J2meFramebuffer {
             val safeW = width.coerceIn(1, 2048)
             val safeH = height.coerceIn(1, 2048)
-            return J2meFramebuffer(safeW, safeH, allowArbitrarySize = true).apply {
+            return J2meFramebuffer(safeW, safeH, allowArbitrarySize = true, hasAlphaChannel = hasAlphaChannel).apply {
                 clear(0xFFFFFFFF.toInt())
             }
         }

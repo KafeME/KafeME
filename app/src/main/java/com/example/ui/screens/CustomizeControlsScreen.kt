@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -279,9 +279,9 @@ fun CustomizeControlsScreen(
             // panels have identical customization space and R matches L + ⋮ combined width.
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val layoutDir = LocalLayoutDirection.current
-                val safePadding = WindowInsets.safeDrawing.asPaddingValues()
-                val leftInset = safePadding.calculateLeftPadding(layoutDir)
-                val rightInset = safePadding.calculateRightPadding(layoutDir)
+                val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
+                val leftInset = cutoutPadding.calculateLeftPadding(layoutDir)
+                val rightInset = cutoutPadding.calculateRightPadding(layoutDir)
                 val safeAvailW = (maxWidth - leftInset - rightInset).coerceAtLeast(160.dp)
                 val naturalGameW = maxHeight * (320f / 240f)
                 val gameW = minOf(naturalGameW, (safeAvailW - 160.dp).coerceAtLeast(160.dp))
@@ -362,7 +362,7 @@ fun CustomizeControlsScreen(
                             },
                             onClose = ::commitAndClose,
                             modifier = Modifier.windowInsetsPadding(
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Vertical)
                             )
                         )
                     }
@@ -1073,7 +1073,7 @@ private fun LandscapeCustomizablePanel(
                     if (isLeftPanel) Modifier.padding(start = sideInset)
                     else Modifier.padding(end = sideInset)
                 )
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
                 .padding(vertical = 12.dp, horizontal = 10.dp)
                 .alpha(settings.controlOpacity),
             horizontalAlignment = Alignment.CenterHorizontally

@@ -21,12 +21,21 @@ class J2meEventQueue(
 
     private data class HeldKeyState(
         val keyCode: Int,
+        val pressedAtMs: Long,
+        val pressedPaintEpoch: Long,
         var nextRepeatAtMs: Long
+    )
+
+    private data class DeferredRelease(
+        val keyCode: Int,
+        val pressedAtMs: Long,
+        val pressedPaintEpoch: Long
     )
 
     private val running = AtomicBoolean(false)
     private val keyQueue = ConcurrentLinkedQueue<KeyEvent>()
     private val heldKeys = ConcurrentHashMap<Int, HeldKeyState>()
+    private val deferredReleases = ConcurrentHashMap<Int, DeferredRelease>()
     private val paintEpoch = AtomicLong(0L)
     private val paintWaitMonitor = Object()
     private var isPainting = false
@@ -44,6 +53,7 @@ class J2meEventQueue(
         if (!running.compareAndSet(false, true)) return
         keyQueue.clear()
         heldKeys.clear()
+        deferredReleases.clear()
 
         // 1. Start the fast serialized Input + Lifecycle + Paint EventQueue FIRST so controls
         //    are responsive immediately and never blocked by startApp() or callSerially() loops.
@@ -52,20 +62,69 @@ class J2meEventQueue(
             {
                 while (running.get() && vm.isRunning()) {
                     var didWork = false
+                    val now = System.currentTimeMillis()
+                    val curEpoch = paintEpoch.get()
 
-                    // 1. Drain ALL queued input events FIRST for sub-millisecond control latency
+                    // 1a. Flush any deferred quick-tap releases whose minimum 1-frame hold has elapsed
+                    if (deferredReleases.isNotEmpty()) {
+                        val iter = deferredReleases.entries.iterator()
+                        while (iter.hasNext()) {
+                            val entry = iter.next()
+                            val d = entry.value
+                            val elapsed = now - d.pressedAtMs
+                            val frameAdvanced = curEpoch > d.pressedPaintEpoch
+                            if ((frameAdvanced && elapsed >= MIN_TAP_HOLD_WITH_FRAME_MS) ||
+                                elapsed >= MAX_TAP_HOLD_MS
+                            ) {
+                                iter.remove()
+                                didWork = true
+                                try {
+                                    vm.dispatchKeyReleased(d.keyCode)
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    }
+
+                    // 1b. Drain queued input events with quick-tap release latching so fast taps
+                    //     are NEVER swallowed before the game's next tick/paint observes keyPressed.
                     var inputCount = 0
                     while (inputCount++ < 64 && running.get() && vm.isRunning()) {
                         val ev = keyQueue.poll() ?: break
                         didWork = true
                         try {
+                            val evNow = System.currentTimeMillis()
+                            val evEpoch = paintEpoch.get()
                             if (ev.pressed) {
-                                val now = System.currentTimeMillis()
-                                heldKeys[ev.keyCode] = HeldKeyState(ev.keyCode, now + INITIAL_REPEAT_DELAY_MS)
+                                // If the user rapidly double-taps while a prior release is deferred,
+                                // emit the pending release first so the new press registers cleanly.
+                                val prevDeferred = deferredReleases.remove(ev.keyCode)
+                                if (prevDeferred != null) {
+                                    vm.dispatchKeyReleased(ev.keyCode)
+                                }
+                                heldKeys[ev.keyCode] = HeldKeyState(
+                                    keyCode = ev.keyCode,
+                                    pressedAtMs = evNow,
+                                    pressedPaintEpoch = evEpoch,
+                                    nextRepeatAtMs = evNow + INITIAL_REPEAT_DELAY_MS
+                                )
                                 vm.dispatchKeyPressed(ev.keyCode)
                             } else {
-                                heldKeys.remove(ev.keyCode)
-                                vm.dispatchKeyReleased(ev.keyCode)
+                                val held = heldKeys.remove(ev.keyCode)
+                                val elapsed = if (held != null) evNow - held.pressedAtMs else MAX_TAP_HOLD_MS
+                                val frameAdvanced = held == null || evEpoch > held.pressedPaintEpoch
+                                if ((frameAdvanced && elapsed >= MIN_TAP_HOLD_WITH_FRAME_MS) ||
+                                    elapsed >= MAX_TAP_HOLD_MS
+                                ) {
+                                    deferredReleases.remove(ev.keyCode)
+                                    vm.dispatchKeyReleased(ev.keyCode)
+                                } else {
+                                    deferredReleases[ev.keyCode] = DeferredRelease(
+                                        keyCode = ev.keyCode,
+                                        pressedAtMs = held!!.pressedAtMs,
+                                        pressedPaintEpoch = held.pressedPaintEpoch
+                                    )
+                                }
                             }
                         } catch (_: Throwable) {
                         }
@@ -73,10 +132,10 @@ class J2meEventQueue(
 
                     // 2. Fire MIDP Canvas.keyRepeated(keyCode) for held buttons (J2ME-Loader behavior)
                     if (heldKeys.isNotEmpty() && running.get() && vm.isRunning()) {
-                        val now = System.currentTimeMillis()
+                        val repNow = System.currentTimeMillis()
                         for (held in heldKeys.values) {
-                            if (now >= held.nextRepeatAtMs) {
-                                held.nextRepeatAtMs = now + REPEAT_INTERVAL_MS
+                            if (repNow >= held.nextRepeatAtMs) {
+                                held.nextRepeatAtMs = repNow + REPEAT_INTERVAL_MS
                                 didWork = true
                                 try {
                                     vm.dispatchKeyRepeated(held.keyCode)
@@ -105,7 +164,11 @@ class J2meEventQueue(
                     }
 
                     if (!didWork && keyQueue.isEmpty() && running.get() && vm.isRunning()) {
-                        val waitMs = if (heldKeys.isEmpty()) 20L else 12L
+                        val waitMs = when {
+                            deferredReleases.isNotEmpty() -> 8L
+                            heldKeys.isNotEmpty() -> 12L
+                            else -> 20L
+                        }
                         vm.awaitEventSignal(waitMs) { keyQueue.isNotEmpty() }
                     }
                 }
@@ -125,6 +188,9 @@ class J2meEventQueue(
             null,
             {
                 while (running.get() && vm.isRunning()) {
+                    if (vm.hasPendingRepaint() || isPaintingNow()) {
+                        serviceRepaintsBarrier()
+                    }
                     if (!vm.pollAndRunNextSerialTask()) {
                         vm.awaitSerialSignal(25L)
                     }
@@ -159,7 +225,7 @@ class J2meEventQueue(
 
     fun postKeyPressed(keyCode: Int) {
         if (!running.get()) return
-        // Immediately update GameCanvas.getKeyStates() bitmask + MIDP tap latch for 0ms response
+        // Immediately set GameCanvas.getKeyStates() bitmask + MIDP tap latch for 0ms response
         vm.updateKeyBitmaskImmediate(keyCode, pressed = true)
         keyQueue.offer(KeyEvent(keyCode, pressed = true))
         vm.notifyEventLoop()
@@ -167,6 +233,8 @@ class J2meEventQueue(
 
     fun postKeyReleased(keyCode: Int) {
         if (!running.get()) return
+        // GameCanvas.getKeyStates() has its own MIDP latchedKeyStateMask for short taps;
+        // clear live bitmask immediately while deferring Canvas.keyReleased() by >=1 frame on eventThread.
         vm.updateKeyBitmaskImmediate(keyCode, pressed = false)
         keyQueue.offer(KeyEvent(keyCode, pressed = false))
         vm.notifyEventLoop()
@@ -175,11 +243,19 @@ class J2meEventQueue(
     fun clearHeldKeys() {
         for (code in heldKeys.keys.toList()) {
             vm.updateKeyBitmaskImmediate(code, pressed = false)
+            keyQueue.offer(KeyEvent(code, pressed = false))
+        }
+        for (code in deferredReleases.keys.toList()) {
+            vm.updateKeyBitmaskImmediate(code, pressed = false)
         }
         heldKeys.clear()
+        deferredReleases.clear()
+        vm.notifyEventLoop()
     }
 
     fun isEventThread(): Boolean = Thread.currentThread() === eventThread
+
+    private fun isPaintingNow(): Boolean = synchronized(paintWaitMonitor) { isPainting }
 
     /**
      * J2ME-Loader-style `Canvas.serviceRepaints()` barrier:
@@ -204,7 +280,7 @@ class J2meEventQueue(
             startEpoch = paintEpoch.get()
         }
         vm.notifyEventLoop()
-        val deadline = System.currentTimeMillis() + 100L
+        val deadline = System.currentTimeMillis() + 1500L
         synchronized(paintWaitMonitor) {
             while (running.get() && vm.isRunning() &&
                 (vm.hasPendingRepaint() || isPainting) &&
@@ -233,6 +309,7 @@ class J2meEventQueue(
         running.set(false)
         keyQueue.clear()
         heldKeys.clear()
+        deferredReleases.clear()
         signalPaintCompleted()
         vm.notifyEventLoop()
         vm.notifySerialLoop()
@@ -247,5 +324,7 @@ class J2meEventQueue(
     companion object {
         private const val INITIAL_REPEAT_DELAY_MS = 400L
         private const val REPEAT_INTERVAL_MS = 100L
+        private const val MIN_TAP_HOLD_WITH_FRAME_MS = 40L
+        private const val MAX_TAP_HOLD_MS = 75L
     }
 }

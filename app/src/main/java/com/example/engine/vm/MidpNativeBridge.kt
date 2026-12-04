@@ -47,6 +47,16 @@ class MidpNativeBridge(
         }
     }
 
+    private val directPixelsScratch = ThreadLocal<IntArray>()
+
+    private fun borrowDirectPixelsBuf(needed: Int): IntArray {
+        val existing = directPixelsScratch.get()
+        if (existing != null && existing.size >= needed) return existing
+        val grown = IntArray(max(needed, 4096))
+        directPixelsScratch.set(grown)
+        return grown
+    }
+
     fun invokeNative(
         owner: String,
         name: String,
@@ -1536,7 +1546,8 @@ class MidpNativeBridge(
                         val h = intArg(args, 1).coerceAtLeast(1)
                         val argb = intArg(args, 2)
                         if (vm.probeMode) vm.probeRecorder?.recordOffscreenBuffer(w, h)
-                        true to VmMidpImage.createMutable(w, h, argb)
+                        val hasAlpha = ((argb ushr 24) and 0xFF) < 0xFF
+                        true to VmMidpImage.createMutable(w, h, argb, hasAlphaChannel = hasAlpha)
                     }
                 }
                 else -> true to null
@@ -2004,43 +2015,34 @@ class MidpNativeBridge(
                     when (px) {
                         is IntArray -> {
                             val transparency = boolArg(args, 2) && format != 888
-                            if (transform == 0) {
-                                fb.drawRGB(px, offset, scan, x, y, w, h, transparency)
-                            } else {
-                                val buf = IntArray(w * h)
-                                for (r in 0 until h) {
-                                    for (c in 0 until w) {
-                                        val si = offset + r * scan + c
-                                        val v = if (si in px.indices) px[si] else 0
-                                        buf[r * w + c] = if (transparency) v else (v or (0xFF shl 24))
-                                    }
-                                }
-                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = !transparency)
-                            }
+                            fb.drawRGB(px, offset, scan, x, y, w, h, transparency, transform)
                         }
                         is ShortArray -> {
                             val transparency = boolArg(args, 2)
-                            val buf = IntArray(w * h)
+                            val needed = w * h
+                            val buf = borrowDirectPixelsBuf(needed)
                             val opaqueFormat = !transparency || format == 444 || format == 555 || format == 565
+                            val pxSize = px.size
+                            var outIdx = 0
                             for (r in 0 until h) {
+                                val rowBase = offset + r * scan
                                 for (c in 0 until w) {
-                                    val si = offset + r * scan + c
-                                    val s = if (si in px.indices) (px[si].toInt() and 0xFFFF) else 0
-                                    buf[r * w + c] = decodeNokiaShortPixel(s, format, transparency)
+                                    val si = rowBase + c
+                                    val s = if (si in 0 until pxSize) (px[si].toInt() and 0xFFFF) else 0
+                                    buf[outIdx++] = decodeNokiaShortPixel(s, format, transparency)
                                 }
                             }
-                            if (transform == 0) {
-                                fb.drawRGB(buf, 0, w, x, y, w, h, !opaqueFormat)
-                            } else {
-                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = opaqueFormat)
-                            }
+                            fb.drawRGB(buf, 0, w, x, y, w, h, !opaqueFormat, transform)
                         }
                         is ByteArray -> {
                             val mask = args.getOrNull(2) as? ByteArray
-                            val buf = IntArray(w * h)
+                            val needed = w * h
+                            val buf = borrowDirectPixelsBuf(needed)
+                            var outIdx = 0
                             for (r in 0 until h) {
+                                val rowBase = offset + r * scan
                                 for (c in 0 until w) {
-                                    val bitIndex = offset + r * scan + c
+                                    val bitIndex = rowBase + c
                                     val byteIdx = bitIndex ushr 3
                                     val bitMask = 0x80 ushr (bitIndex and 7)
                                     val opaque = if (mask != null) {
@@ -2063,14 +2065,10 @@ class MidpNativeBridge(
                                             if (on) 0x000000 else 0xFFFFFF
                                         }
                                     }
-                                    buf[r * w + c] = (if (opaque) (0xFF shl 24) else 0) or rgb
+                                    buf[outIdx++] = (if (opaque) (0xFF shl 24) else 0) or rgb
                                 }
                             }
-                            if (transform == 0) {
-                                fb.drawRGB(buf, 0, w, x, y, w, h, mask != null)
-                            } else {
-                                fb.blitRegion(buf, w, h, 0, 0, w, h, transform, x, y, srcOpaque = (mask == null))
-                            }
+                            fb.drawRGB(buf, 0, w, x, y, w, h, mask != null, transform)
                         }
                     }
                 }
@@ -2225,10 +2223,38 @@ class MidpNativeBridge(
                             val swapped = (transform and 4) != 0
                             val outW = if (swapped) h else w
                             val outH = if (swapped) w else h
-                            val offFb = J2meFramebuffer.createOffscreen(outW, outH)
-                            offFb.clearRaw(0)
-                            offFb.blitRegion(src.currentPixels(), src.width, src.height, sx, sy, w, h, transform, 0, 0, src.isFullyOpaque)
-                            true to VmMidpImage(outW, outH, offFb.pixels, null, isFullyOpaque = src.isFullyOpaque)
+                            val srcPx = src.currentPixels()
+                            val srcW = src.width
+                            val srcH = src.height
+                            val outPx = IntArray(outW * outH)
+                            var opaque = true
+                            for (dy in 0 until outH) {
+                                val rowBase = dy * outW
+                                for (dx in 0 until outW) {
+                                    val lx: Int
+                                    val ly: Int
+                                    when (transform) {
+                                        1 -> { lx = dx; ly = h - 1 - dy }
+                                        2 -> { lx = w - 1 - dx; ly = dy }
+                                        3 -> { lx = w - 1 - dx; ly = h - 1 - dy }
+                                        4 -> { lx = dy; ly = dx }
+                                        5 -> { lx = dy; ly = h - 1 - dx }
+                                        6 -> { lx = w - 1 - dy; ly = dx }
+                                        7 -> { lx = w - 1 - dy; ly = h - 1 - dx }
+                                        else -> { lx = dx; ly = dy }
+                                    }
+                                    val fx = sx + lx
+                                    val fy = sy + ly
+                                    val px = if (fx in 0 until srcW && fy in 0 until srcH) {
+                                        srcPx[fy * srcW + fx]
+                                    } else {
+                                        0
+                                    }
+                                    if ((px ushr 24) != 0xFF) opaque = false
+                                    outPx[rowBase + dx] = px
+                                }
+                            }
+                            true to VmMidpImage(outW, outH, outPx, null, isFullyOpaque = opaque)
                         }
                         else -> true to VmMidpImage.createMutable(16, 16, 0)
                     }
@@ -2291,7 +2317,7 @@ class MidpNativeBridge(
             return VmMidpImage.createMutable(16, 16, 0)
         }
         val opts = BitmapFactory.Options().apply {
-            inPremultiplied = false
+            inPremultiplied = true
             inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
             inScaled = false
         }

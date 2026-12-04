@@ -1,5 +1,6 @@
 package com.example.engine.games
 
+import android.graphics.Bitmap
 import com.example.data.model.ResolutionProfile
 import com.example.engine.DetectedInputProfile
 import com.example.engine.J2meFramebuffer
@@ -24,6 +25,7 @@ interface J2meMidletGame {
     fun keyReleased(keyCode: Int)
     fun tick(deltaSeconds: Float)
     fun paint(fb: J2meFramebuffer)
+    fun paintToBitmap(target: Bitmap, fallbackFb: J2meFramebuffer): Boolean = false
     fun frameGeneration(): Long = -1L
     fun saveProgress() {}
     fun onPauseLifecycle() { saveProgress() }

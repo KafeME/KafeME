@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.ColorLens
@@ -110,7 +109,6 @@ fun SettingsScreen(
     onOpenCustomizeControls: () -> Unit,
     onOpenSubPage: (SettingsSubPage) -> Unit,
     onToggleProgressiveBlur: (Boolean) -> Unit,
-    onToggleLiveAmbient: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleGameHaptics: (Boolean) -> Unit,
     onToggleIntegerScaling: (Boolean) -> Unit,
@@ -155,35 +153,15 @@ fun SettingsScreen(
                     testTag = "switch_progressive_blur"
                 ),
                 SettingsRowModel(
-                    id = "live_ambient",
-                    title = "Live ambient theme",
-                    subtitle = "Match control background to running game colors",
-                    icon = Icons.Outlined.AutoAwesome,
+                    id = "game_haptics",
+                    title = "Game haptics",
+                    subtitle = "Vibrate on in-game events triggered by J2ME titles",
+                    icon = Icons.Outlined.Vibration,
                     isSwitch = true,
-                    checked = settings.liveAmbientTheme,
-                    onToggle = onToggleLiveAmbient,
-                    testTag = "switch_live_ambient"
-                ),
-                if (settings.liveAmbientTheme) {
-                    SettingsRowModel(
-                        id = "control_backdrop",
-                        title = "Ambient mode settings",
-                        subtitle = "Strength ${(settings.ambientIntensity * 100).roundToInt()}% • Smoothing ${formatAmbientSmoothing(settings.ambientSmoothing)} • Blur ${(settings.ambientBlur * 100).roundToInt()}%",
-                        icon = Icons.Outlined.ColorLens,
-                        onClick = { onOpenSubPage(SettingsSubPage.AMBIENT_STYLE) },
-                        testTag = "settings_row_control_backdrop"
-                    )
-                } else {
-                    SettingsRowModel(
-                        id = "controls_background_color",
-                        title = "Controls background colour",
-                        subtitle = formatControlBgColorLabel(settings.controlBackgroundColorArgb),
-                        icon = Icons.Outlined.ColorLens,
-                        trailingSwatchColor = Color(settings.controlBackgroundColorArgb or 0xFF000000.toInt()),
-                        onClick = { onOpenSubPage(SettingsSubPage.CONTROLS_BACKGROUND_COLOR) },
-                        testTag = "settings_row_controls_bg_color"
-                    )
-                }
+                    checked = settings.gameHaptics,
+                    onToggle = onToggleGameHaptics,
+                    testTag = "switch_game_haptics"
+                )
             )
         ),
         SettingsSectionModel(
@@ -199,24 +177,31 @@ fun SettingsScreen(
                     testTag = "settings_row_customize_controls"
                 ),
                 SettingsRowModel(
+                    id = "controls_theme",
+                    title = "Controls theme",
+                    subtitle = if (settings.liveAmbientTheme) {
+                        "${settings.controlPreset.label} • Ambient • Strength ${(settings.ambientIntensity * 100).roundToInt()}%"
+                    } else {
+                        "${settings.controlPreset.label} • Monochrome • ${formatControlBgColorLabel(settings.controlBackgroundColorArgb).substringBefore(" •")}"
+                    },
+                    icon = Icons.Outlined.ColorLens,
+                    trailingSwatchColor = if (!settings.liveAmbientTheme) {
+                        Color(settings.controlBackgroundColorArgb or 0xFF000000.toInt())
+                    } else {
+                        null
+                    },
+                    onClick = { onOpenSubPage(SettingsSubPage.CONTROLS_THEME) },
+                    testTag = "settings_row_controls_theme"
+                ),
+                SettingsRowModel(
                     id = "haptics",
-                    title = "Haptic feedback",
+                    title = "Controls haptics",
                     subtitle = "Tactile pulse on joystick sectors and buttons",
                     icon = Icons.Outlined.TouchApp,
                     isSwitch = true,
                     checked = settings.hapticFeedback,
                     onToggle = onToggleHaptics,
                     testTag = "switch_haptics"
-                ),
-                SettingsRowModel(
-                    id = "game_haptics",
-                    title = "Game haptics",
-                    subtitle = "Vibrate on in-game events triggered by J2ME titles",
-                    icon = Icons.Outlined.Vibration,
-                    isSwitch = true,
-                    checked = settings.gameHaptics,
-                    onToggle = onToggleGameHaptics,
-                    testTag = "switch_game_haptics"
                 )
             )
         ),

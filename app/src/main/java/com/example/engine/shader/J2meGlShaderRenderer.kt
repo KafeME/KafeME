@@ -165,14 +165,19 @@ class J2meGlShaderRenderer(
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
 
         if (rev != uploadedRevision || srcW != uploadedTexW || srcH != uploadedTexH) {
-            if (srcW != uploadedTexW || srcH != uploadedTexH) {
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-                uploadedTexW = srcW
-                uploadedTexH = srcH
-            } else {
-                GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
+            synchronized(bmp) {
+                if (!bmp.isRecycled) {
+                    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+                    if (srcW != uploadedTexW || srcH != uploadedTexH) {
+                        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+                        uploadedTexW = srcW
+                        uploadedTexH = srcH
+                    } else {
+                        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
+                    }
+                    uploadedRevision = rev
+                }
             }
-            uploadedRevision = rev
         }
 
         // Compute centered aspect-preserving viewport (matching integerPixelScaling setting)

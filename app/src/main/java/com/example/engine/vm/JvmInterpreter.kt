@@ -620,6 +620,12 @@ class JvmInterpreter(
         }
     }
 
+    fun copyFrontBufferToBitmap(target: android.graphics.Bitmap) {
+        synchronized(bufferLock) {
+            frontBuffer.copyToBitmap(target)
+        }
+    }
+
     internal fun blitVideoFrame(
         pixels: IntArray,
         srcW: Int,

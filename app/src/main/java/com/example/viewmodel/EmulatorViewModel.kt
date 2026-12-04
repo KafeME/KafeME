@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -54,8 +55,7 @@ enum class CustomizerOrientation {
 
 enum class SettingsSubPage {
     APPEARANCE,
-    AMBIENT_STYLE,
-    CONTROLS_BACKGROUND_COLOR,
+    CONTROLS_THEME,
     SHADERS,
     ENGINE_PERFORMANCE
 }
@@ -73,6 +73,11 @@ enum class GameSortOrder(val label: String) {
     VENDOR_ASC("Vendor (A–Z)"),
     ORIENTATION("Orientation (240×320 first)")
 }
+
+data class GameFramePacket(
+    val bitmap: Bitmap,
+    val tick: Long
+)
 
 data class ActiveSessionUiState(
     val game: J2meGame,
@@ -120,6 +125,12 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
 
     private val _activeSession = MutableStateFlow<ActiveSessionUiState?>(null)
     val activeSession: StateFlow<ActiveSessionUiState?> = _activeSession.asStateFlow()
+
+    private val _gameFrame = MutableStateFlow<GameFramePacket?>(null)
+    val gameFrame: StateFlow<GameFramePacket?> = _gameFrame.asStateFlow()
+
+    private val _ambientEdgeFrames = MutableStateFlow(AmbientEdgeFrames())
+    val ambientEdgeFrames: StateFlow<AmbientEdgeFrames> = _ambientEdgeFrames.asStateFlow()
 
     private val _customizerOrientation = MutableStateFlow<CustomizerOrientation?>(null)
     val customizerOrientation: StateFlow<CustomizerOrientation?> = _customizerOrientation.asStateFlow()
@@ -247,8 +258,10 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
 
         val fb = J2meFramebuffer(profile.width, profile.height)
-        val bitmapA = Bitmap.createBitmap(profile.width, profile.height, Bitmap.Config.ARGB_8888)
-        val bitmapB = Bitmap.createBitmap(profile.width, profile.height, Bitmap.Config.ARGB_8888)
+        val bitmapRing = Array(3) {
+            Bitmap.createBitmap(profile.width, profile.height, Bitmap.Config.ARGB_8888)
+        }
+        val initialBitmap = bitmapRing[0]
 
         val appFilesDir = getApplication<Application>().filesDir
         val rmsRoot = File(appFilesDir, "rms").apply { mkdirs() }
@@ -261,10 +274,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
         midlet.setAutoSaveListener {
             val now = System.currentTimeMillis()
-            val cur = _activeSession.value
-            if (cur != null) {
-                _activeSession.value = cur.copy(lastAutoSaveMs = now)
-            }
+            _activeSession.update { it?.copy(lastAutoSaveMs = now) }
         }
 
         synchronized(inputLock) {
@@ -272,7 +282,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             activeMidlet = midlet
             midlet.startApp()
             midlet.paint(fb)
-            fb.copyToBitmap(bitmapA)
+            synchronized(initialBitmap) {
+                fb.copyToBitmap(initialBitmap)
+            }
         }
 
         val edgeSampler = AmbientEdgeSampler()
@@ -284,9 +296,11 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             blurAmount = settings.value.ambientBlur,
             immediate = true
         )
+        _gameFrame.value = GameFramePacket(initialBitmap, 1L)
+        _ambientEdgeFrames.value = initialEdgeFrames
         _activeSession.value = ActiveSessionUiState(
             game = game,
-            frameBitmap = bitmapA,
+            frameBitmap = initialBitmap,
             frameTick = 1L,
             fps = settings.value.targetFps,
             ambientPalette = initialAmbient,
@@ -300,8 +314,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
 
         emulatorLoopJob = viewModelScope.launch(Dispatchers.Default) {
-            var useBitmapB = true
-            var frameCounter = 0L
+            var nextRingIdx = 1
+            var frameCounter = 1L
             var lastPresentedGen = -1L
             var bootTickCounter = 0L
             var fpsFrames = 0
@@ -309,9 +323,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             var measuredFps = settings.value.targetFps
             var lastTickNs = System.nanoTime()
             var lastAmbientSampleNs = System.nanoTime()
+            var lastPaletteSampleNs = System.nanoTime()
             var lastPeriodicSaveMs = System.currentTimeMillis()
             var currentAmbient = initialAmbient
-            var currentEdgeFrames = initialEdgeFrames
 
             while (isActive) {
                 if (midlet.hasRequestedExit) {
@@ -352,31 +366,46 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (hasNewFrame) {
-                    val targetBmp = if (useBitmapB) bitmapB else bitmapA
-                    fb.resetState()
-                    midlet.paint(fb)
-                    fb.copyToBitmap(targetBmp)
+                    val targetBmp = bitmapRing[nextRingIdx]
+                    var directPainted = false
+                    synchronized(targetBmp) {
+                        directPainted = midlet.paintToBitmap(targetBmp, fb)
+                        if (!directPainted) {
+                            fb.resetState()
+                            midlet.paint(fb)
+                            fb.copyToBitmap(targetBmp)
+                        }
+                    }
                     if (!isBooting) {
                         lastPresentedGen = gen
                     }
 
                     frameCounter++
+                    // Push directly to OpenGL viewport without recomposing Compose controls!
+                    _gameFrame.value = GameFramePacket(targetBmp, frameCounter)
+                    nextRingIdx = (nextRingIdx + 1) % bitmapRing.size
+
                     fpsFrames++
+                    var metadataChanged = false
                     if (nowNs - fpsWindowStart >= 500_000_000L) {
                         val elapsedSec = (nowNs - fpsWindowStart) / 1_000_000_000.0
                         measuredFps = (fpsFrames / elapsedSec).toInt().coerceIn(1, 120)
                         fpsFrames = 0
                         fpsWindowStart = nowNs
+                        metadataChanged = true
                     }
 
+                    // Sample Live Ambient edges at ~15 Hz (every 66ms) on separate flow so controls never recompose
                     val curSettings = settings.value
-                    val sampleEveryFrames = if (curSettings.ambientSmoothing < 0.08f) 1L else 2L
-                    if (frameCounter % sampleEveryFrames == 0L && curSettings.liveAmbientTheme) {
+                    if (curSettings.liveAmbientTheme && (nowNs - lastAmbientSampleNs) >= 66_000_000L) {
                         val ambientDt = ((nowNs - lastAmbientSampleNs) / 1_000_000_000.0)
                             .toFloat()
                             .coerceIn(0.004f, 0.25f)
                         lastAmbientSampleNs = nowNs
-                        currentEdgeFrames = edgeSampler.sample(
+                        if (directPainted) {
+                            midlet.paint(fb)
+                        }
+                        _ambientEdgeFrames.value = edgeSampler.sample(
                             framebuffer = fb,
                             isLandscape = profile.isLandscape,
                             dtSeconds = ambientDt,
@@ -384,42 +413,49 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                             blurAmount = curSettings.ambientBlur,
                             immediate = false
                         )
-                    }
-                    if (frameCounter % 8L == 0L && curSettings.liveAmbientTheme) {
-                        currentAmbient = AmbientColorExtractor.extract(fb)
+                        if (nowNs - lastPaletteSampleNs >= 400_000_000L) {
+                            lastPaletteSampleNs = nowNs
+                            currentAmbient = AmbientColorExtractor.extract(fb)
+                            metadataChanged = true
+                        }
                     }
 
-                    val existing = _activeSession.value ?: break
-                    _activeSession.value = existing.copy(
-                        frameBitmap = targetBmp,
-                        frameTick = frameCounter,
-                        fps = measuredFps,
-                        ambientPalette = currentAmbient,
-                        ambientEdgeFrames = currentEdgeFrames,
-                        inputProfile = midlet.inputProfile
-                    )
-                    useBitmapB = !useBitmapB
+                    if (metadataChanged) {
+                        val prof = midlet.inputProfile
+                        val pal = currentAmbient
+                        val fpsVal = measuredFps
+                        _activeSession.update { existing ->
+                            existing?.copy(
+                                fps = fpsVal,
+                                ambientPalette = pal,
+                                inputProfile = prof
+                            )
+                        }
+                    }
                 } else if (nowNs - fpsWindowStart >= 1_000_000_000L) {
                     val elapsedSec = (nowNs - fpsWindowStart) / 1_000_000_000.0
                     measuredFps = (fpsFrames / elapsedSec).toInt().coerceIn(0, 120)
                     fpsFrames = 0
                     fpsWindowStart = nowNs
-                    val existing = _activeSession.value ?: break
-                    if (existing.fps != measuredFps || existing.inputProfile != midlet.inputProfile) {
-                        _activeSession.value = existing.copy(
-                            fps = measuredFps,
-                            inputProfile = midlet.inputProfile
-                        )
+                    val prof = midlet.inputProfile
+                    val fpsVal = measuredFps
+                    _activeSession.update { existing ->
+                        if (existing != null && (existing.fps != fpsVal || existing.inputProfile != prof)) {
+                            existing.copy(fps = fpsVal, inputProfile = prof)
+                        } else {
+                            existing
+                        }
                     }
                 }
 
                 val workMs = (System.nanoTime() - loopStartNs) / 1_000_000L
-                val sleepMs = frameBudgetMs - workMs
-                if (sleepMs > 1L) {
-                    delay(sleepMs)
+                val sleepMs = if (hasNewFrame) {
+                    (frameBudgetMs - workMs).coerceIn(1L, frameBudgetMs)
                 } else {
-                    delay(1L)
+                    // Poll rapidly (4ms) when waiting for the VM's next frame so we never add 16-33ms jitter!
+                    4L
                 }
+                delay(sleepMs)
             }
         }
     }
@@ -435,10 +471,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { midlet.saveProgress() }
             val now = System.currentTimeMillis()
-            val cur = _activeSession.value
-            if (cur != null) {
-                _activeSession.value = cur.copy(lastAutoSaveMs = now)
-            }
+            _activeSession.update { it?.copy(lastAutoSaveMs = now) }
             _statusBanner.value = "Game progress saved"
         }
     }
@@ -470,14 +503,16 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun onKeyDown(keyCode: Int) {
         // Dispatch directly without acquiring render inputLock so heavy frames never freeze UI input
         activeMidlet?.keyPressed(keyCode)
-        val current = _activeSession.value ?: return
-        _activeSession.value = current.copy(pressedKeyCodes = current.pressedKeyCodes + keyCode)
+        _activeSession.update { current ->
+            current?.copy(pressedKeyCodes = current.pressedKeyCodes + keyCode)
+        }
     }
 
     fun onKeyUp(keyCode: Int) {
         activeMidlet?.keyReleased(keyCode)
-        val current = _activeSession.value ?: return
-        _activeSession.value = current.copy(pressedKeyCodes = current.pressedKeyCodes - keyCode)
+        _activeSession.update { current ->
+            current?.copy(pressedKeyCodes = current.pressedKeyCodes - keyCode)
+        }
     }
 
     fun saveAndExitToLibrary(exitedByGame: Boolean = false) {
@@ -492,6 +527,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             activeFramebuffer = null
             m
         }
+        _gameFrame.value = null
+        _ambientEdgeFrames.value = AmbientEdgeFrames()
         _activeSession.value = null
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -601,7 +638,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 ambientIntensity = EmulatorSettings.DEFAULT_AMBIENT_INTENSITY,
                 ambientSmoothing = EmulatorSettings.DEFAULT_AMBIENT_SMOOTHING,
                 ambientBlur = EmulatorSettings.DEFAULT_AMBIENT_BLUR,
-                controlPreset = ControlPalettePreset.MATERIAL_TONAL
+                controlPreset = ControlPalettePreset.MONOCHROME
             )
         }
         _statusBanner.value = "Ambient mode settings reset to default"

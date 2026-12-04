@@ -158,23 +158,45 @@ class VmMidpImage(
                     i++
                 }
             }
-            // Keep the native Android Bitmap alive (J2ME-Loader style) for zero-copy Skia blitting!
-            val keptBitmap = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+            // Keep the native Android Bitmap alive (J2ME-Loader style) for zero-copy Skia blitting.
+            // Android Canvas.drawBitmap() throws RuntimeException if a bitmap hasAlpha() && !isPremultiplied,
+            // so always guarantee a premultiplied ARGB_8888 nativeBitmap while keeping unpremultiplied ARGB in px.
+            val needsRebuild = bitmap.config != Bitmap.Config.ARGB_8888 ||
+                (bitmap.hasAlpha() && !bitmap.isPremultiplied)
+            val keptBitmap = if (!needsRebuild) {
                 bitmap
             } else {
-                val converted = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-                if (converted != null && converted !== bitmap && !bitmap.isRecycled) {
+                val rebuilt = runCatching {
+                    if (bitmap.hasAlpha() && !bitmap.isPremultiplied) {
+                        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+                    } else {
+                        bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    }
+                }.getOrNull()
+                if (rebuilt != null && rebuilt !== bitmap && !bitmap.isRecycled) {
                     bitmap.recycle()
                 }
-                converted ?: bitmap
+                rebuilt ?: bitmap
             }
             return VmMidpImage(w, h, px, null, isFullyOpaque = opaque, nativeBitmap = keptBitmap)
         }
 
-        fun createMutable(width: Int, height: Int, fillArgb: Int = 0xFFFFFFFF.toInt()): VmMidpImage {
-            val fb = J2meFramebuffer.createOffscreen(width, height)
+        fun createMutable(
+            width: Int,
+            height: Int,
+            fillArgb: Int = 0xFFFFFFFF.toInt(),
+            hasAlphaChannel: Boolean = false
+        ): VmMidpImage {
+            val fb = J2meFramebuffer.createOffscreen(width, height, hasAlphaChannel = hasAlphaChannel)
             fb.clearRaw(fillArgb)
-            return VmMidpImage(fb.width, fb.height, fb.pixels, fb, isFullyOpaque = false, nativeBitmap = fb.backingBitmap)
+            return VmMidpImage(
+                fb.width,
+                fb.height,
+                fb.pixels,
+                fb,
+                isFullyOpaque = false,
+                nativeBitmap = fb.backingBitmap
+            )
         }
     }
 }

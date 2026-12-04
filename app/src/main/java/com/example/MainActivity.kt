@@ -129,40 +129,58 @@ private fun KafeMEApp(
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
-    // Hide the status bar in landscape mode (swipe from top edge to reveal transiently)
-    // and match system bar icon contrast to active light/dark theme
+    // Hide system bars in landscape games (immersive mode: navigation & status bars appear only
+    // transiently on edge swipe) and hide status bar in general landscape orientation.
     val isLandscapeNow = lockedLandscape == true ||
         (lockedLandscape == null && configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-    DisposableEffect(activity, view, isLandscapeNow, useDarkTheme, lifecycleOwner) {
-        fun applyStatusBarVisibility() {
+    val isLandscapeImmersive = activeSession?.game?.resolution?.isLandscape == true ||
+        customizerOrientation == CustomizerOrientation.LANDSCAPE
+    DisposableEffect(activity, view, isLandscapeNow, isLandscapeImmersive, useDarkTheme, lifecycleOwner) {
+        fun applySystemBarVisibility() {
             val window = activity?.window ?: return
             val controller = WindowCompat.getInsetsController(window, view)
             controller.isAppearanceLightStatusBars = !useDarkTheme
             controller.isAppearanceLightNavigationBars = !useDarkTheme
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (isLandscapeNow) {
-                controller.hide(WindowInsetsCompat.Type.statusBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.statusBars())
+            when {
+                isLandscapeImmersive -> {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                }
+                isLandscapeNow -> {
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                    controller.show(WindowInsetsCompat.Type.navigationBars())
+                }
+                else -> {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
 
-        applyStatusBarVisibility()
+        applySystemBarVisibility()
 
         val resumeObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                applyStatusBarVisibility()
+                applySystemBarVisibility()
+            }
+        }
+        val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) {
+                applySystemBarVisibility()
             }
         }
         lifecycleOwner.lifecycle.addObserver(resumeObserver)
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(resumeObserver)
-            if (isLandscapeNow) {
+            if (view.viewTreeObserver.isAlive) {
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            }
+            if (isLandscapeImmersive || isLandscapeNow) {
                 activity?.window?.let { window ->
                     WindowCompat.getInsetsController(window, view)
-                        .show(WindowInsetsCompat.Type.statusBars())
+                        .show(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }
@@ -222,7 +240,9 @@ private fun KafeMEApp(
                     onToggleAutoSave = viewModel::setAutoSaveEnabled,
                     onSaveNow = viewModel::saveActiveGameNow,
                     onResetGame = viewModel::resetActiveGame,
-                    onExitGame = viewModel::stopActiveSession
+                    onExitGame = viewModel::stopActiveSession,
+                    gameFrameFlow = viewModel.gameFrame,
+                    ambientEdgeFramesFlow = viewModel.ambientEdgeFrames
                 )
             } else if (customizerMode != null) {
                 CustomizeControlsScreen(
@@ -257,6 +277,7 @@ private fun KafeMEApp(
                     onSelectAppAccentColor = viewModel::setAppAccentColor,
                     onResetAppAccentColor = viewModel::resetAppAccentColor,
                     onTogglePureBlackBackground = viewModel::setPureBlackBackground,
+                    onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
                     onAmbientIntensityChange = viewModel::setAmbientIntensity,
                     onAmbientSmoothingChange = viewModel::setAmbientSmoothing,
                     onAmbientBlurChange = viewModel::setAmbientBlur,
@@ -314,7 +335,6 @@ private fun KafeMEApp(
                             onOpenCustomizeControls = { viewModel.openControlCustomizer(landscape = false) },
                             onOpenSubPage = viewModel::openSettingsSubPage,
                             onToggleProgressiveBlur = viewModel::setProgressiveBlur,
-                            onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
                             onToggleHaptics = viewModel::setHapticFeedback,
                             onToggleGameHaptics = viewModel::setGameHaptics,
                             onToggleIntegerScaling = viewModel::setIntegerPixelScaling,

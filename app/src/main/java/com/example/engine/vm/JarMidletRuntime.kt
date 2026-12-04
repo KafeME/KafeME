@@ -124,6 +124,15 @@ class JarMidletRuntime(
         return if (vm.hasRenderedFrame()) vm.currentFrameGeneration() else -1L
     }
 
+    override fun paintToBitmap(target: android.graphics.Bitmap, fallbackFb: J2meFramebuffer): Boolean {
+        val vm = interpreter
+        if (vm != null && vm.hasRenderedFrame()) {
+            vm.copyFrontBufferToBitmap(target)
+            return true
+        }
+        return false
+    }
+
     override fun paint(fb: J2meFramebuffer) {
         val vm = interpreter
         if (vm != null && vm.hasRenderedFrame()) {

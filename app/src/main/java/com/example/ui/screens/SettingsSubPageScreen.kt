@@ -69,21 +69,13 @@ import com.example.data.model.AppColorStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
-import com.example.engine.AmbientEdgeSampler
-import com.example.engine.AmbientPalette
 import com.example.engine.shader.ShaderPreset
-import com.example.ui.components.AmbientControlBackdrop
 import com.example.ui.components.AppAccentPresets
 import com.example.ui.components.ControlBackgroundColorPaletteContent
 import com.example.ui.components.ExpressiveColorPaletteGrid
 import com.example.ui.components.ExpressiveSegmentedButtonRow
-import com.example.ui.components.MaterialCenterMenuButton
-import com.example.ui.components.MaterialDiamondActionCluster
-import com.example.ui.components.MaterialEightWayJoystick
-import com.example.ui.components.MaterialSoftKeyPill
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.components.SegmentedButtonOption
-import com.example.ui.components.rememberResolvedControlTheme
 import com.example.viewmodel.SettingsSubPage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -110,6 +102,7 @@ fun SettingsSubPageScreen(
     onSelectAppAccentColor: (Int) -> Unit,
     onResetAppAccentColor: () -> Unit,
     onTogglePureBlackBackground: (Boolean) -> Unit,
+    onToggleLiveAmbient: (Boolean) -> Unit,
     onAmbientIntensityChange: (Float) -> Unit,
     onAmbientSmoothingChange: (Float) -> Unit,
     onAmbientBlurChange: (Float) -> Unit,
@@ -130,8 +123,7 @@ fun SettingsSubPageScreen(
     val listState = rememberLazyListState()
     val pageTitle = when (page) {
         SettingsSubPage.APPEARANCE -> "Appearance"
-        SettingsSubPage.AMBIENT_STYLE -> "Ambient mode settings"
-        SettingsSubPage.CONTROLS_BACKGROUND_COLOR -> "Controls background colour"
+        SettingsSubPage.CONTROLS_THEME -> "Controls theme"
         SettingsSubPage.SHADERS -> "Shaders engine"
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
     }
@@ -340,212 +332,16 @@ fun SettingsSubPageScreen(
                         }
                     }
 
-                    SettingsSubPage.AMBIENT_STYLE -> {
-                        item(key = "ambient_preview") {
-                            val previewAmbient = remember {
-                                AmbientPalette(
-                                    topColor = Color(0xFF22A6F2),
-                                    bottomColor = Color(0xFF9C47E8),
-                                    dockHighlight = Color(0xFF19D3FF),
-                                    accentGlow = Color(0xFFFF4D9E)
-                                )
-                            }
-                            val previewTheme = rememberResolvedControlTheme(settings, previewAmbient)
-                            val previewEdgeBitmap = remember(settings.ambientBlur) {
-                                AmbientEdgeSampler.createPreviewEdgeBitmap(settings.ambientBlur)
-                            }
-
+                    SettingsSubPage.CONTROLS_THEME -> {
+                        item(key = "controls_style_and_background") {
                             SubPageSectionCard {
                                 Text(
-                                    text = "Live Preview",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                AmbientControlBackdrop(
-                                    theme = previewTheme,
-                                    isLiveAmbient = settings.liveAmbientTheme,
-                                    edgeBitmap = previewEdgeBitmap,
-                                    edgeRevision = (settings.ambientBlur * 1000f).roundToInt().toLong(),
-                                    ambientIntensity = settings.ambientIntensity,
-                                    ambientBlur = settings.ambientBlur,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(164.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                            shape = RoundedCornerShape(20.dp)
-                                        )
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            MaterialSoftKeyPill(
-                                                label = "L",
-                                                theme = previewTheme,
-                                                isPressed = false,
-                                                hapticEnabled = false,
-                                                onPress = {},
-                                                onRelease = {},
-                                                contentDesc = stringResource(R.string.cd_softkey_left),
-                                                testTag = "ambient_preview_soft_left",
-                                                interactive = false,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(34.dp)
-                                            )
-                                            MaterialCenterMenuButton(
-                                                theme = previewTheme,
-                                                hapticEnabled = false,
-                                                onClick = {},
-                                                contentDesc = stringResource(R.string.cd_quick_menu),
-                                                testTag = "ambient_preview_menu",
-                                                interactive = false,
-                                                modifier = Modifier.size(34.dp)
-                                            )
-                                            MaterialSoftKeyPill(
-                                                label = "R",
-                                                theme = previewTheme,
-                                                isPressed = false,
-                                                hapticEnabled = false,
-                                                onPress = {},
-                                                onRelease = {},
-                                                contentDesc = stringResource(R.string.cd_softkey_right),
-                                                testTag = "ambient_preview_soft_right",
-                                                interactive = false,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(34.dp)
-                                            )
-                                        }
-
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f)
-                                                .padding(top = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            MaterialEightWayJoystick(
-                                                theme = previewTheme,
-                                                pressedKeys = emptySet(),
-                                                showHints = false,
-                                                hapticEnabled = false,
-                                                onKeyDown = {},
-                                                onKeyUp = {},
-                                                interactive = false,
-                                                modifier = Modifier.size(96.dp)
-                                            )
-
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = Color.Black.copy(alpha = 0.52f)
-                                                ) {
-                                                    Text(
-                                                        text = if (settings.liveAmbientTheme) "LIVE" else "STATIC",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = Color.Black.copy(alpha = 0.44f)
-                                                ) {
-                                                    Text(
-                                                        text = settings.controlPreset.label,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White.copy(alpha = 0.92f),
-                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            MaterialDiamondActionCluster(
-                                                theme = previewTheme,
-                                                mapping = settings.portraitLayout.actionButtons,
-                                                pressedKeys = emptySet(),
-                                                hapticEnabled = false,
-                                                onKeyDown = {},
-                                                onKeyUp = {},
-                                                buttonSize = 33.dp,
-                                                interactive = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item(key = "ambient_sliders") {
-                            SubPageSectionCard {
-                                AmbientSliderRow(
-                                    title = "Light strength",
-                                    description = "How strong the light is behind the controls",
-                                    valueLabel = "${(settings.ambientIntensity * 100f).roundToInt()}%",
-                                    value = settings.ambientIntensity.coerceIn(0f, 1.0f),
-                                    valueRange = 0f..1.0f,
-                                    onValueChange = onAmbientIntensityChange,
-                                    testTag = "slider_ambient_intensity"
-                                )
-
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                )
-
-                                AmbientSliderRow(
-                                    title = "Light smoothing",
-                                    description = "How long the light takes to follow the game. With 0 it follows the game closely",
-                                    valueLabel = formatAmbientSmoothing(settings.ambientSmoothing),
-                                    value = settings.ambientSmoothing.coerceIn(0f, 2.0f),
-                                    valueRange = 0f..2.0f,
-                                    onValueChange = { raw ->
-                                        // Snap near 0 to exact 0.0s so users can easily choose zero-lag tracking
-                                        val snapped = if (raw < 0.04f) 0f else (raw * 20f).roundToInt() / 20f
-                                        onAmbientSmoothingChange(snapped)
-                                    },
-                                    testTag = "slider_ambient_smoothing"
-                                )
-
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                )
-
-                                AmbientSliderRow(
-                                    title = "Light blur",
-                                    description = "How much the light next to the game is blurred. With 0 it keeps the shapes of the game",
-                                    valueLabel = "${(settings.ambientBlur * 100f).roundToInt()}%",
-                                    value = settings.ambientBlur.coerceIn(0f, 1.0f),
-                                    valueRange = 0f..1.0f,
-                                    onValueChange = onAmbientBlurChange,
-                                    testTag = "slider_ambient_blur"
-                                )
-                            }
-                        }
-
-                        item(key = "ambient_deck_preset") {
-                            SubPageSectionCard {
-                                Text(
-                                    text = "Base Control Deck Style",
+                                    text = "Controls style",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Base tonal palette blended with running game colors",
+                                    text = "Tonal palette applied to virtual controls in both background styles",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -579,40 +375,112 @@ fun SettingsSubPageScreen(
                                     selectedValue = settings.controlPreset,
                                     onSelect = onSelectControlPreset
                                 )
-                            }
-                        }
 
-                        item(key = "ambient_reset_default") {
-                            FilledTonalButton(
-                                onClick = onResetAmbientSettings,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("btn_reset_ambient_settings")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
+
                                 Text(
-                                    text = "Reset to default",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    text = "Background Style",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                ExpressiveSegmentedButtonRow(
+                                    options = listOf(
+                                        SegmentedButtonOption(
+                                            value = true,
+                                            label = "Ambient",
+                                            icon = Icons.Outlined.AutoAwesome,
+                                            testTag = "bg_style_ambient"
+                                        ),
+                                        SegmentedButtonOption(
+                                            value = false,
+                                            label = "Monochrome",
+                                            icon = Icons.Outlined.Contrast,
+                                            testTag = "bg_style_monochrome"
+                                        )
+                                    ),
+                                    selectedValue = settings.liveAmbientTheme,
+                                    onSelect = onToggleLiveAmbient
                                 )
                             }
                         }
-                    }
 
-                    SettingsSubPage.CONTROLS_BACKGROUND_COLOR -> {
-                        item(key = "controls_bg_palette") {
-                            SubPageSectionCard {
-                                ControlBackgroundColorPaletteContent(
-                                    settings = settings,
-                                    onSelectColorArgb = onSelectControlBackgroundColor,
-                                    showHeaderTitle = false
-                                )
+                        if (settings.liveAmbientTheme) {
+                            item(key = "ambient_sliders") {
+                                SubPageSectionCard {
+                                    AmbientSliderRow(
+                                        title = "Light strength",
+                                        description = "How strong the light is behind the controls",
+                                        valueLabel = "${(settings.ambientIntensity * 100f).roundToInt()}%",
+                                        value = settings.ambientIntensity.coerceIn(0f, 1.0f),
+                                        valueRange = 0f..1.0f,
+                                        onValueChange = onAmbientIntensityChange,
+                                        testTag = "slider_ambient_intensity"
+                                    )
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+
+                                    AmbientSliderRow(
+                                        title = "Light smoothing",
+                                        description = "How long the light takes to follow the game. With 0 it follows the game closely",
+                                        valueLabel = formatAmbientSmoothing(settings.ambientSmoothing),
+                                        value = settings.ambientSmoothing.coerceIn(0f, 2.0f),
+                                        valueRange = 0f..2.0f,
+                                        onValueChange = { raw ->
+                                            // Snap near 0 to exact 0.0s so users can easily choose zero-lag tracking
+                                            val snapped = if (raw < 0.04f) 0f else (raw * 20f).roundToInt() / 20f
+                                            onAmbientSmoothingChange(snapped)
+                                        },
+                                        testTag = "slider_ambient_smoothing"
+                                    )
+
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+
+                                    AmbientSliderRow(
+                                        title = "Light blur",
+                                        description = "How much the light next to the game is blurred. With 0 it keeps the shapes of the game",
+                                        valueLabel = "${(settings.ambientBlur * 100f).roundToInt()}%",
+                                        value = settings.ambientBlur.coerceIn(0f, 1.0f),
+                                        valueRange = 0f..1.0f,
+                                        onValueChange = onAmbientBlurChange,
+                                        testTag = "slider_ambient_blur"
+                                    )
+                                }
+                            }
+
+                            item(key = "ambient_reset_default") {
+                                FilledTonalButton(
+                                    onClick = onResetAmbientSettings,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("btn_reset_ambient_settings")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Reset to default",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "controls_bg_palette") {
+                                SubPageSectionCard {
+                                    ControlBackgroundColorPaletteContent(
+                                        settings = settings,
+                                        onSelectColorArgb = onSelectControlBackgroundColor,
+                                        showHeaderTitle = false
+                                    )
+                                }
                             }
                         }
                     }

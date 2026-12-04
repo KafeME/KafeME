@@ -118,7 +118,7 @@ data class EmulatorSettings(
     val ambientIntensity: Float = DEFAULT_AMBIENT_INTENSITY,
     val ambientSmoothing: Float = DEFAULT_AMBIENT_SMOOTHING,
     val ambientBlur: Float = DEFAULT_AMBIENT_BLUR,
-    val controlPreset: ControlPalettePreset = ControlPalettePreset.MATERIAL_TONAL,
+    val controlPreset: ControlPalettePreset = ControlPalettePreset.MONOCHROME,
     val controlBackgroundColorArgb: Int = DEFAULT_CONTROL_BG_COLOR_ARGB,
     val controlOpacity: Float = 0.96f,
     val hapticFeedback: Boolean = true,
