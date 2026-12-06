@@ -313,7 +313,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             repository.markGamePlayed(game.id)
         }
 
-        emulatorLoopJob = viewModelScope.launch(Dispatchers.Default) {
+        emulatorLoopJob = viewModelScope.launch(Dispatchers.IO) {
             var nextRingIdx = 1
             var frameCounter = 1L
             var lastPresentedGen = -1L
@@ -326,6 +326,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             var lastPaletteSampleNs = System.nanoTime()
             var lastPeriodicSaveMs = System.currentTimeMillis()
             var currentAmbient = initialAmbient
+            var nextAllowedPresentNs = System.nanoTime()
 
             while (isActive) {
                 if (midlet.hasRequestedExit) {
@@ -333,8 +334,19 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     break
                 }
 
-                val targetFps = settings.value.targetFps.coerceIn(30, 60)
-                val frameBudgetMs = 1000L / targetFps
+                val curSettings = settings.value
+                val targetFps = curSettings.targetFps.coerceIn(30, 60)
+                val frameBudgetNs = 1_000_000_000L / targetFps
+
+                // Wait event-driven for the VM to publish a new frame (wakes in <0.1ms via notifyAll)
+                var gen = midlet.frameGeneration()
+                if (gen < 0L || gen == lastPresentedGen) {
+                    val waitMs = if (gen < 0L) 33L else 20L
+                    gen = midlet.awaitNextFrame(lastPresentedGen, waitMs)
+                }
+
+                if (!isActive) break
+
                 val loopStartNs = System.nanoTime()
                 val dt = ((loopStartNs - lastTickNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
                 lastTickNs = loopStartNs
@@ -346,7 +358,6 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     break
                 }
 
-                val gen = midlet.frameGeneration()
                 val isBooting = gen < 0L
                 val hasNewFrame = if (isBooting) {
                     (bootTickCounter++ % 6L) == 0L
@@ -354,11 +365,20 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     gen != lastPresentedGen
                 }
 
+                // Cap presentation rate ONLY when a game pushes frames faster than targetFps
+                if (hasNewFrame && !isBooting) {
+                    val remNs = nextAllowedPresentNs - System.nanoTime()
+                    if (remNs > 1_000_000L) {
+                        delay((remNs / 1_000_000L).coerceAtMost(33L))
+                        gen = midlet.frameGeneration()
+                    }
+                }
+
                 val nowNs = System.nanoTime()
 
                 // Periodic auto-save every 15 seconds while playing
                 val nowMs = System.currentTimeMillis()
-                if (settings.value.autoSaveEnabled && nowMs - lastPeriodicSaveMs >= 15_000L) {
+                if (curSettings.autoSaveEnabled && nowMs - lastPeriodicSaveMs >= 15_000L) {
                     lastPeriodicSaveMs = nowMs
                     launch(Dispatchers.IO) {
                         runCatching { midlet.saveProgress() }
@@ -366,18 +386,28 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (hasNewFrame) {
+                    val ambientIntervalNs = if (curSettings.ambientBlur > 0.01f) 100_000_000L else 66_000_000L
+                    val shouldSampleAmbient = curSettings.liveAmbientTheme &&
+                        (nowNs - lastAmbientSampleNs) >= ambientIntervalNs
+
                     val targetBmp = bitmapRing[nextRingIdx]
-                    var directPainted = false
+                    var capturedForAmbient = false
                     synchronized(targetBmp) {
-                        directPainted = midlet.paintToBitmap(targetBmp, fb)
+                        val directPainted = midlet.paintToBitmap(targetBmp, fb)
                         if (!directPainted) {
                             fb.resetState()
                             midlet.paint(fb)
                             fb.copyToBitmap(targetBmp)
                         }
+                        if (shouldSampleAmbient) {
+                            capturedForAmbient = edgeSampler.captureBitmapPixels(targetBmp)
+                        }
                     }
                     if (!isBooting) {
                         lastPresentedGen = gen
+                        // Use 90% of frameBudgetNs so games running right at targetFps never get quantized down
+                        val minIntervalNs = (frameBudgetNs * 9L) / 10L
+                        nextAllowedPresentNs = nowNs + minIntervalNs
                     }
 
                     frameCounter++
@@ -395,27 +425,22 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                         metadataChanged = true
                     }
 
-                    // Sample Live Ambient edges at ~15 Hz (every 66ms) on separate flow so controls never recompose
-                    val curSettings = settings.value
-                    if (curSettings.liveAmbientTheme && (nowNs - lastAmbientSampleNs) >= 66_000_000L) {
+                    // Process Live Ambient outside any lock using the pixels already captured from targetBmp
+                    if (capturedForAmbient) {
                         val ambientDt = ((nowNs - lastAmbientSampleNs) / 1_000_000_000.0)
                             .toFloat()
                             .coerceIn(0.004f, 0.25f)
                         lastAmbientSampleNs = nowNs
-                        if (directPainted) {
-                            midlet.paint(fb)
-                        }
-                        _ambientEdgeFrames.value = edgeSampler.sample(
-                            framebuffer = fb,
+                        _ambientEdgeFrames.value = edgeSampler.sampleCaptured(
                             isLandscape = profile.isLandscape,
                             dtSeconds = ambientDt,
                             smoothingSeconds = curSettings.ambientSmoothing,
                             blurAmount = curSettings.ambientBlur,
                             immediate = false
                         )
-                        if (nowNs - lastPaletteSampleNs >= 400_000_000L) {
+                        if (nowNs - lastPaletteSampleNs >= 450_000_000L) {
                             lastPaletteSampleNs = nowNs
-                            currentAmbient = AmbientColorExtractor.extract(fb)
+                            currentAmbient = edgeSampler.extractCapturedPalette()
                             metadataChanged = true
                         }
                     }
@@ -447,15 +472,6 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-
-                val workMs = (System.nanoTime() - loopStartNs) / 1_000_000L
-                val sleepMs = if (hasNewFrame) {
-                    (frameBudgetMs - workMs).coerceIn(1L, frameBudgetMs)
-                } else {
-                    // Poll rapidly (4ms) when waiting for the VM's next frame so we never add 16-33ms jitter!
-                    4L
-                }
-                delay(sleepMs)
             }
         }
     }

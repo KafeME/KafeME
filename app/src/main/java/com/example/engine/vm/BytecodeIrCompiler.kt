@@ -33,6 +33,15 @@ internal object IrOp {
     const val ALOAD0_ILOAD_PUTFIELD = 0xE1
     const val ILOAD_IF_ZERO = 0xE2
     const val ILOAD_ISTORE = 0xE3
+    const val ALOAD_ILOAD_AALOAD = 0xE4
+    const val GETSTATIC_ILOAD_SALOAD = 0xE5
+    const val GETSTATIC_ILOAD_AALOAD = 0xE6
+    const val ILOAD_CONST_ISUB = 0xE7
+    const val ILOAD_CONST_IMUL = 0xE8
+    const val IINC_ILOAD_ILOAD_IF_ICMP = 0xE9
+    const val ALOAD0_GETFIELD_ILOAD_IALOAD = 0xEA
+    const val ALOAD0_GETFIELD_ILOAD_BALOAD = 0xEB
+    const val ALOAD0_GETFIELD_ILOAD_SALOAD = 0xEC
 
     // Comparison sub-kinds packed into upper 16 bits for fused branches
     const val CMP_EQ = 0
@@ -332,17 +341,67 @@ internal object BytecodeIrCompiler {
                 val has1 = i + 1 < rawCount && !isTarget[rawList[i + 1].pc]
                 val has2 = has1 && i + 2 < rawCount && !isTarget[rawList[i + 2].pc]
 
-                // 3-instruction fusions first!
+                val has3 = has2 && i + 3 < rawCount && !isTarget[rawList[i + 3].pc]
+
+                // 4-instruction fusions first (hot for-loop footers & this.arr[i] indexing)
+                if (has3) {
+                    val b = rawList[i + 1]
+                    val c = rawList[i + 2]
+                    val d = rawList[i + 3]
+
+                    // iinc v, delta + iload v + iload limit + if_icmp*
+                    if (a.op == 0x84 && b.op == 0x15 && c.op == 0x15 && d.op in 0x9F..0xA4 &&
+                        a.argA == b.argA && a.argA <= 0xFFFF && c.argA <= 0xFFFF && a.argB in -128..127
+                    ) {
+                        val cmpKind = d.op - 0x9F
+                        fused.add(
+                            RawInst(
+                                pc = a.pc,
+                                op = IrOp.IINC_ILOAD_ILOAD_IF_ICMP,
+                                argA = (cmpKind shl 16) or a.argA,
+                                argB = ((a.argB and 0xFF) shl 16) or c.argA,
+                                branchTargetPc = d.branchTargetPc
+                            )
+                        )
+                        rawToFused[i + 1] = fused.size - 1
+                        rawToFused[i + 2] = fused.size - 1
+                        rawToFused[i + 3] = fused.size - 1
+                        i += 4
+                        continue
+                    }
+
+                    // aload_0 + getfield + iload y + iaload/baload/saload
+                    if (a.op == 0x19 && a.argA == 0 && b.op == 0xB4 && c.op == 0x15 &&
+                        (d.op == 0x2E || d.op == 0x33 || d.op == 0x35)
+                    ) {
+                        val fOp = when (d.op) {
+                            0x2E -> IrOp.ALOAD0_GETFIELD_ILOAD_IALOAD
+                            0x33 -> IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD
+                            else -> IrOp.ALOAD0_GETFIELD_ILOAD_SALOAD
+                        }
+                        fused.add(RawInst(a.pc, fOp, argB = c.argA, obj = b.obj))
+                        rawToFused[i + 1] = fused.size - 1
+                        rawToFused[i + 2] = fused.size - 1
+                        rawToFused[i + 3] = fused.size - 1
+                        i += 4
+                        continue
+                    }
+                }
+
+                // 3-instruction fusions
                 if (has2) {
                     val b = rawList[i + 1]
                     val c = rawList[i + 2]
 
-                    // aload x + iload y + iaload/baload/saload
-                    if (a.op == 0x19 && b.op == 0x15 && (c.op == 0x2E || c.op == 0x33 || c.op == 0x35)) {
+                    // aload x + iload y + iaload/baload/saload/aaload
+                    if (a.op == 0x19 && b.op == 0x15 &&
+                        (c.op == 0x2E || c.op == 0x33 || c.op == 0x35 || c.op == 0x32)
+                    ) {
                         val fOp = when (c.op) {
                             0x2E -> IrOp.ALOAD_ILOAD_IALOAD
                             0x33 -> IrOp.ALOAD_ILOAD_BALOAD
-                            else -> IrOp.ALOAD_ILOAD_SALOAD
+                            0x35 -> IrOp.ALOAD_ILOAD_SALOAD
+                            else -> IrOp.ALOAD_ILOAD_AALOAD
                         }
                         fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA))
                         rawToFused[i + 1] = fused.size - 1
@@ -351,9 +410,16 @@ internal object BytecodeIrCompiler {
                         continue
                     }
 
-                    // getstatic + iload y + iaload/baload
-                    if (a.op == 0xB2 && b.op == 0x15 && (c.op == 0x2E || c.op == 0x33)) {
-                        val fOp = if (c.op == 0x2E) IrOp.GETSTATIC_ILOAD_IALOAD else IrOp.GETSTATIC_ILOAD_BALOAD
+                    // getstatic + iload y + iaload/baload/saload/aaload
+                    if (a.op == 0xB2 && b.op == 0x15 &&
+                        (c.op == 0x2E || c.op == 0x33 || c.op == 0x35 || c.op == 0x32)
+                    ) {
+                        val fOp = when (c.op) {
+                            0x2E -> IrOp.GETSTATIC_ILOAD_IALOAD
+                            0x33 -> IrOp.GETSTATIC_ILOAD_BALOAD
+                            0x35 -> IrOp.GETSTATIC_ILOAD_SALOAD
+                            else -> IrOp.GETSTATIC_ILOAD_AALOAD
+                        }
                         fused.add(RawInst(a.pc, fOp, argB = b.argA, obj = a.obj))
                         rawToFused[i + 1] = fused.size - 1
                         rawToFused[i + 2] = fused.size - 1
@@ -397,9 +463,14 @@ internal object BytecodeIrCompiler {
                         continue
                     }
 
-                    // iload x + push_int c + iadd
-                    if (a.op == 0x15 && b.op == IrOp.PUSH_INT && c.op == 0x60) {
-                        fused.add(RawInst(a.pc, IrOp.ILOAD_CONST_IADD, argA = a.argA, argB = b.argA))
+                    // iload x + push_int c + iadd / isub / imul
+                    if (a.op == 0x15 && b.op == IrOp.PUSH_INT && (c.op == 0x60 || c.op == 0x64 || c.op == 0x68)) {
+                        val fOp = when (c.op) {
+                            0x60 -> IrOp.ILOAD_CONST_IADD
+                            0x64 -> IrOp.ILOAD_CONST_ISUB
+                            else -> IrOp.ILOAD_CONST_IMUL
+                        }
+                        fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA))
                         rawToFused[i + 1] = fused.size - 1
                         rawToFused[i + 2] = fused.size - 1
                         i += 3
@@ -505,13 +576,14 @@ internal object BytecodeIrCompiler {
             return fused.size
         }
 
-        // Pass 3: Pack flat primitive arrays with resolved IP targets & switch tables
+        // Pass 3: Pack flat primitive arrays with resolved IP targets & trailing RETURN sentinel
         val n = fused.size
-        val ops = ByteArray(n)
-        val argA = IntArray(n)
-        val argB = IntArray(n)
-        val argC = IntArray(n)
-        val objs = arrayOfNulls<Any>(n)
+        val ops = ByteArray(n + 1)
+        val argA = IntArray(n + 1)
+        val argB = IntArray(n + 1)
+        val argC = IntArray(n + 1)
+        val objs = arrayOfNulls<Any>(n + 1)
+        ops[n] = 0xB1.toByte() // Synthetic RETURN sentinel eliminates per-instruction pc bounds check!
         val longList = ArrayList<Long>()
 
         for (ip in 0 until n) {
@@ -534,7 +606,8 @@ internal object BytecodeIrCompiler {
                     IrOp.ILOAD_ILOAD_IF_ICMP,
                     IrOp.ILOAD_CONST_IF_ICMP,
                     IrOp.IINC_GOTO,
-                    IrOp.ILOAD_IF_ZERO -> argC[ip] = targetIp
+                    IrOp.ILOAD_IF_ZERO,
+                    IrOp.IINC_ILOAD_ILOAD_IF_ICMP -> argC[ip] = targetIp
                     0xA8 -> { // jsr: argA = targetIp, argB = returnIp
                         argA[ip] = targetIp
                         argB[ip] = pcToIp(inst.argB)

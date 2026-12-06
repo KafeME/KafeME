@@ -124,6 +124,13 @@ class JarMidletRuntime(
         return if (vm.hasRenderedFrame()) vm.currentFrameGeneration() else -1L
     }
 
+    override fun awaitNextFrame(lastGen: Long, timeoutMs: Long): Long {
+        val vm = interpreter ?: return -1L
+        val waitFrom = if (lastGen < 0L) 0L else lastGen
+        val gen = vm.awaitNextFrame(waitFrom, timeoutMs)
+        return if (vm.hasRenderedFrame()) gen else -1L
+    }
+
     override fun paintToBitmap(target: android.graphics.Bitmap, fallbackFb: J2meFramebuffer): Boolean {
         val vm = interpreter
         if (vm != null && vm.hasRenderedFrame()) {

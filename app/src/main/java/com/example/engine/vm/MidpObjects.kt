@@ -806,10 +806,31 @@ class VmTiledLayer(
     }
 
     fun paintTo(fb: J2meFramebuffer) {
-        if (!visible) return
-        val colsInSheet = maxOf(1, image.width / maxOf(1, tileWidth))
-        for (r in 0 until rows) {
-            for (c in 0 until columns) {
+        if (!visible || tileWidth <= 0 || tileHeight <= 0 || columns <= 0 || rows <= 0) return
+        val baseX = x + fb.translateX
+        val baseY = y + fb.translateY
+        val clipX0 = fb.clipX
+        val clipY0 = fb.clipY
+        val clipX1 = clipX0 + fb.clipW
+        val clipY1 = clipY0 + fb.clipH
+        if (clipX0 >= clipX1 || clipY0 >= clipY1) return
+        if (baseX >= clipX1 || baseY >= clipY1 ||
+            baseX + columns * tileWidth <= clipX0 ||
+            baseY + rows * tileHeight <= clipY0
+        ) {
+            return
+        }
+
+        val startCol = if (clipX0 <= baseX) 0 else (clipX0 - baseX) / tileWidth
+        val endCol = ((clipX1 - 1 - baseX) / tileWidth + 1).coerceAtMost(columns)
+        val startRow = if (clipY0 <= baseY) 0 else (clipY0 - baseY) / tileHeight
+        val endRow = ((clipY1 - 1 - baseY) / tileHeight + 1).coerceAtMost(rows)
+        if (startCol >= endCol || startRow >= endRow) return
+
+        val colsInSheet = maxOf(1, image.width / tileWidth)
+        for (r in startRow until endRow) {
+            val dstY = y + r * tileHeight
+            for (c in startCol until endCol) {
                 val tile = resolveStaticTile(c, r)
                 if (tile <= 0) continue
                 val zeroIdx = tile - 1
@@ -823,7 +844,7 @@ class VmTiledLayer(
                     regionH = tileHeight,
                     transform = 0,
                     dstX = x + c * tileWidth,
-                    dstY = y + r * tileHeight
+                    dstY = dstY
                 )
             }
         }

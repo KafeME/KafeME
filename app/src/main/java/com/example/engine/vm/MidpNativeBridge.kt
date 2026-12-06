@@ -2019,20 +2019,7 @@ class MidpNativeBridge(
                         }
                         is ShortArray -> {
                             val transparency = boolArg(args, 2)
-                            val needed = w * h
-                            val buf = borrowDirectPixelsBuf(needed)
-                            val opaqueFormat = !transparency || format == 444 || format == 555 || format == 565
-                            val pxSize = px.size
-                            var outIdx = 0
-                            for (r in 0 until h) {
-                                val rowBase = offset + r * scan
-                                for (c in 0 until w) {
-                                    val si = rowBase + c
-                                    val s = if (si in 0 until pxSize) (px[si].toInt() and 0xFFFF) else 0
-                                    buf[outIdx++] = decodeNokiaShortPixel(s, format, transparency)
-                                }
-                            }
-                            fb.drawRGB(buf, 0, w, x, y, w, h, !opaqueFormat, transform)
+                            drawNokiaShortPixels(fb, px, transparency, offset, scan, x, y, w, h, transform, format)
                         }
                         is ByteArray -> {
                             val mask = args.getOrNull(2) as? ByteArray
@@ -2141,6 +2128,145 @@ class MidpNativeBridge(
         }
     }
 
+    internal fun drawNokiaShortPixels(
+        fb: J2meFramebuffer,
+        px: ShortArray,
+        transparency: Boolean,
+        offset: Int,
+        scan: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        transform: Int,
+        format: Int
+    ) {
+        if (w <= 0 || h <= 0 || px.isEmpty()) return
+        val swapped = (transform and 4) != 0
+        val outW = if (swapped) h else w
+        val outH = if (swapped) w else h
+        val baseDstX = x + fb.translateX
+        val baseDstY = y + fb.translateY
+        if (baseDstX + outW <= fb.clipX || baseDstX >= fb.clipX + fb.clipW ||
+            baseDstY + outH <= fb.clipY || baseDstY >= fb.clipY + fb.clipH
+        ) {
+            return
+        }
+        val needed = w * h
+        val buf = borrowDirectPixelsBuf(needed)
+        val pxSize = px.size
+        val opaqueFormat = !transparency || format == 444 || format == 555 || format == 565
+        val opaqueMask = 0xFF shl 24
+        var outIdx = 0
+
+        when (format) {
+            444 -> {
+                for (r in 0 until h) {
+                    val rowBase = offset + r * scan
+                    for (c in 0 until w) {
+                        val si = rowBase + c
+                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        val rv = ((s ushr 8) and 0xF) * 17
+                        val gv = ((s ushr 4) and 0xF) * 17
+                        val bv = (s and 0xF) * 17
+                        buf[outIdx++] = opaqueMask or (rv shl 16) or (gv shl 8) or bv
+                    }
+                }
+            }
+            555 -> {
+                val l5 = LUT5
+                for (r in 0 until h) {
+                    val rowBase = offset + r * scan
+                    for (c in 0 until w) {
+                        val si = rowBase + c
+                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        buf[outIdx++] = opaqueMask or
+                            (l5[(s ushr 10) and 0x1F] shl 16) or
+                            (l5[(s ushr 5) and 0x1F] shl 8) or
+                            l5[s and 0x1F]
+                    }
+                }
+            }
+            565 -> {
+                val l5 = LUT5
+                val l6 = LUT6
+                for (r in 0 until h) {
+                    val rowBase = offset + r * scan
+                    for (c in 0 until w) {
+                        val si = rowBase + c
+                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        buf[outIdx++] = opaqueMask or
+                            (l5[(s ushr 11) and 0x1F] shl 16) or
+                            (l6[(s ushr 5) and 0x3F] shl 8) or
+                            l5[s and 0x1F]
+                    }
+                }
+            }
+            1555 -> {
+                val l5 = LUT5
+                if (!transparency) {
+                    for (r in 0 until h) {
+                        val rowBase = offset + r * scan
+                        for (c in 0 until w) {
+                            val si = rowBase + c
+                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                            buf[outIdx++] = opaqueMask or
+                                (l5[(s ushr 10) and 0x1F] shl 16) or
+                                (l5[(s ushr 5) and 0x1F] shl 8) or
+                                l5[s and 0x1F]
+                        }
+                    }
+                } else {
+                    for (r in 0 until h) {
+                        val rowBase = offset + r * scan
+                        for (c in 0 until w) {
+                            val si = rowBase + c
+                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                            val a = if ((s and 0x8000) != 0) opaqueMask else 0
+                            buf[outIdx++] = a or
+                                (l5[(s ushr 10) and 0x1F] shl 16) or
+                                (l5[(s ushr 5) and 0x1F] shl 8) or
+                                l5[s and 0x1F]
+                        }
+                    }
+                }
+            }
+            else -> { // TYPE_USHORT_4444_ARGB (most common Nokia DirectGraphics sprite format!)
+                if (!transparency) {
+                    for (r in 0 until h) {
+                        val rowBase = offset + r * scan
+                        for (c in 0 until w) {
+                            val si = rowBase + c
+                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                            val rv = ((s ushr 8) and 0xF) * 17
+                            val gv = ((s ushr 4) and 0xF) * 17
+                            val bv = (s and 0xF) * 17
+                            buf[outIdx++] = opaqueMask or (rv shl 16) or (gv shl 8) or bv
+                        }
+                    }
+                } else {
+                    for (r in 0 until h) {
+                        val rowBase = offset + r * scan
+                        for (c in 0 until w) {
+                            val si = rowBase + c
+                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                            val av = ((s ushr 12) and 0xF) * 17
+                            if (av == 0) {
+                                buf[outIdx++] = 0
+                            } else {
+                                val rv = ((s ushr 8) and 0xF) * 17
+                                val gv = ((s ushr 4) and 0xF) * 17
+                                val bv = (s and 0xF) * 17
+                                buf[outIdx++] = (av shl 24) or (rv shl 16) or (gv shl 8) or bv
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fb.drawRGB(buf, 0, w, x, y, w, h, !opaqueFormat, transform)
+    }
+
     private fun decodeNokiaShortPixel(s: Int, format: Int, transparency: Boolean): Int = when (format) {
         444 -> { // TYPE_USHORT_444_RGB (always opaque!)
             val r = ((s ushr 8) and 0xF) * 17
@@ -2149,22 +2275,22 @@ class MidpNativeBridge(
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         555 -> { // TYPE_USHORT_555_RGB (always opaque!)
-            val r = ((s ushr 10) and 0x1F) * 255 / 31
-            val g = ((s ushr 5) and 0x1F) * 255 / 31
-            val b = (s and 0x1F) * 255 / 31
+            val r = LUT5[(s ushr 10) and 0x1F]
+            val g = LUT5[(s ushr 5) and 0x1F]
+            val b = LUT5[s and 0x1F]
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         565 -> { // TYPE_USHORT_565_RGB
-            val r = ((s ushr 11) and 0x1F) * 255 / 31
-            val g = ((s ushr 5) and 0x3F) * 255 / 63
-            val b = (s and 0x1F) * 255 / 31
+            val r = LUT5[(s ushr 11) and 0x1F]
+            val g = LUT6[(s ushr 5) and 0x3F]
+            val b = LUT5[s and 0x1F]
             (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
         1555 -> { // TYPE_USHORT_1555_ARGB
             val a = if (!transparency || (s and 0x8000) != 0) 0xFF else 0x00
-            val r = ((s ushr 10) and 0x1F) * 255 / 31
-            val g = ((s ushr 5) and 0x1F) * 255 / 31
-            val b = (s and 0x1F) * 255 / 31
+            val r = LUT5[(s ushr 10) and 0x1F]
+            val g = LUT5[(s ushr 5) and 0x1F]
+            val b = LUT5[s and 0x1F]
             (a shl 24) or (r shl 16) or (g shl 8) or b
         }
         else -> { // TYPE_USHORT_4444_ARGB (4444)
@@ -2774,5 +2900,8 @@ class MidpNativeBridge(
                 }
             }
         }
+
+        private val LUT5 = IntArray(32) { i -> (i * 255) / 31 }
+        private val LUT6 = IntArray(64) { i -> (i * 255) / 63 }
     }
 }

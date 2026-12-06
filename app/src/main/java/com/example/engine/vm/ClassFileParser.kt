@@ -103,6 +103,25 @@ object FastNativeId {
     const val DIS_READ_INT = 49
     const val DIS_READ_BOOL = 50
     const val BAIS_READ_0 = 51
+    const val DG_DRAW_PIXELS_SHORT = 52
+    const val DG_DRAW_PIXELS_INT = 53
+    const val VEC_SIZE = 54
+    const val VEC_ELEMENT_AT = 55
+    const val VEC_ADD_ELEMENT = 56
+    const val SB_APPEND_STR = 57
+    const val SB_APPEND_INT = 58
+    const val SB_APPEND_CHAR = 59
+    const val SB_TO_STRING = 60
+    const val SB_SET_LENGTH = 61
+    const val SB_LENGTH = 62
+    const val CANVAS_REPAINT_0 = 63
+    const val CANVAS_REPAINT_4 = 64
+    const val CANVAS_SERVICE_REPAINTS = 65
+    const val CANVAS_GET_WIDTH = 66
+    const val CANVAS_GET_HEIGHT = 67
+    const val GC_GET_KEY_STATES = 68
+    const val GC_FLUSH_GRAPHICS_0 = 69
+    const val THREAD_SLEEP = 70
 
     fun resolve(owner: String, name: String, desc: String): Int = when (owner) {
         "javax/microedition/lcdui/Graphics", "com/nokia/mid/ui/DirectGraphics" -> when (name) {
@@ -131,6 +150,11 @@ object FastNativeId {
             }
             "drawRegion" -> if (desc == "(Ljavax/microedition/lcdui/Image;IIIIIIII)V") G_DRAW_REGION else NONE
             "drawRGB" -> if (desc == "([IIIIIIIZ)V") G_DRAW_RGB else NONE
+            "drawPixels" -> when (desc) {
+                "([SZIIIIIII)V" -> DG_DRAW_PIXELS_SHORT
+                "([IZIIIIIII)V" -> DG_DRAW_PIXELS_INT
+                else -> NONE
+            }
             "getClipX" -> if (desc == "()I") G_GET_CLIP_X else NONE
             "getClipY" -> if (desc == "()I") G_GET_CLIP_Y else NONE
             "getClipWidth" -> if (desc == "()I") G_GET_CLIP_W else NONE
@@ -143,6 +167,21 @@ object FastNativeId {
         "javax/microedition/lcdui/Image" -> when (name) {
             "getWidth" -> if (desc == "()I") IMG_GET_WIDTH else NONE
             "getHeight" -> if (desc == "()I") IMG_GET_HEIGHT else NONE
+            else -> NONE
+        }
+        "javax/microedition/lcdui/Canvas",
+        "javax/microedition/lcdui/game/GameCanvas",
+        "com/nokia/mid/ui/FullCanvas" -> when (name) {
+            "repaint" -> when (desc) {
+                "()V" -> CANVAS_REPAINT_0
+                "(IIII)V" -> CANVAS_REPAINT_4
+                else -> NONE
+            }
+            "serviceRepaints" -> if (desc == "()V") CANVAS_SERVICE_REPAINTS else NONE
+            "getWidth" -> if (desc == "()I") CANVAS_GET_WIDTH else NONE
+            "getHeight" -> if (desc == "()I") CANVAS_GET_HEIGHT else NONE
+            "getKeyStates" -> if (desc == "()I") GC_GET_KEY_STATES else NONE
+            "flushGraphics" -> if (desc == "()V") GC_FLUSH_GRAPHICS_0 else NONE
             else -> NONE
         }
         "java/lang/System" -> when (name) {
@@ -179,6 +218,27 @@ object FastNativeId {
             }
             else -> NONE
         }
+        "java/lang/StringBuffer", "java/lang/StringBuilder" -> when (name) {
+            "append" -> when (desc) {
+                "(Ljava/lang/String;)Ljava/lang/StringBuffer;",
+                "(Ljava/lang/String;)Ljava/lang/StringBuilder;" -> SB_APPEND_STR
+                "(I)Ljava/lang/StringBuffer;",
+                "(I)Ljava/lang/StringBuilder;" -> SB_APPEND_INT
+                "(C)Ljava/lang/StringBuffer;",
+                "(C)Ljava/lang/StringBuilder;" -> SB_APPEND_CHAR
+                else -> NONE
+            }
+            "toString" -> if (desc == "()Ljava/lang/String;") SB_TO_STRING else NONE
+            "setLength" -> if (desc == "(I)V") SB_SET_LENGTH else NONE
+            "length" -> if (desc == "()I") SB_LENGTH else NONE
+            else -> NONE
+        }
+        "java/util/Vector", "java/util/Stack" -> when (name) {
+            "size" -> if (desc == "()I") VEC_SIZE else NONE
+            "elementAt" -> if (desc == "(I)Ljava/lang/Object;") VEC_ELEMENT_AT else NONE
+            "addElement" -> if (desc == "(Ljava/lang/Object;)V") VEC_ADD_ELEMENT else NONE
+            else -> NONE
+        }
         "java/io/DataInputStream" -> when (name) {
             "readByte" -> if (desc == "()B") DIS_READ_BYTE else NONE
             "readUnsignedByte" -> if (desc == "()I") DIS_READ_UBYTE else NONE
@@ -200,7 +260,11 @@ object FastNativeId {
             }
             else -> NONE
         }
-        "java/lang/Thread" -> if (name == "yield" && desc == "()V") THREAD_YIELD else NONE
+        "java/lang/Thread" -> when (name) {
+            "yield" -> if (desc == "()V") THREAD_YIELD else NONE
+            "sleep" -> if (desc == "(J)V") THREAD_SLEEP else NONE
+            else -> NONE
+        }
         else -> NONE
     }
 }

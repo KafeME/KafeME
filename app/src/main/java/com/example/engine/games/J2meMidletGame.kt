@@ -27,6 +27,7 @@ interface J2meMidletGame {
     fun paint(fb: J2meFramebuffer)
     fun paintToBitmap(target: Bitmap, fallbackFb: J2meFramebuffer): Boolean = false
     fun frameGeneration(): Long = -1L
+    fun awaitNextFrame(lastGen: Long, timeoutMs: Long): Long = frameGeneration()
     fun saveProgress() {}
     fun onPauseLifecycle() { saveProgress() }
     fun onResumeLifecycle() {}
