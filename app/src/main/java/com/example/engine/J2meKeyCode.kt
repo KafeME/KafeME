@@ -27,6 +27,7 @@ object J2meKeyCode {
     const val KEY_FIRE = -5
     const val KEY_SOFT_LEFT = -6
     const val KEY_SOFT_RIGHT = -7
+    const val KEY_CLEAR = -8
 
     // MIDP Canvas game action constants
     const val ACTION_UP = 1
@@ -67,6 +68,7 @@ object J2meKeyCode {
         KEY_POUND -> "#"
         KEY_SOFT_LEFT -> "L"
         KEY_SOFT_RIGHT -> "R"
+        KEY_CLEAR -> "C"
         else -> "?"
     }
 }

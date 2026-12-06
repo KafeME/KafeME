@@ -2,17 +2,18 @@ package com.example.engine.vm
 
 /**
  * Pure-Kotlin AOT/Lazy Bytecode-to-Wordcode IR compiler with basic-block-safe superinstruction
- * fusion (zero dynamic code loading; 100% Google Play Policy compliant).
+ * fusion, compile-time field/static/fast-native specialization, and trivial leaf classification
+ * (zero dynamic code loading; 100% Google Play Policy compliant).
  *
  * Transforms each JVM method's variable-length `ByteArray` bytecode ONCE on first execution into
  * fixed-stride parallel primitive arrays with:
  * - Pre-resolved branch target instruction pointers (no runtime big-endian byte decoding)
- * - Pre-resolved constant pool `ResolvedMember` / `String` / `SwitchTable` references at `objs[ip]`
- * - Normalized local-variable opcodes for a compact ART jump table
- * - 18 fused superinstructions targeting hot Gameloft / J2ME inner-loop patterns
+ * - Pre-resolved flat instance field slot indices & ready `StaticFieldCell` references
+ * - Pre-resolved zero-boxing `FastNativeId` dispatch slots
+ * - 40+ fused superinstructions & quickened opcodes targeting Gameloft / J2ME inner loops
  */
 internal object IrOp {
-    // Normalized / pre-decoded standard opcodes (0xD0..0xE4 are fused superinstructions)
+    // Normalized / fused superinstructions (0xD0..0xFF, 0xCA..0xCF, 0x02..0x0B are unused by standard IR)
     const val PUSH_INT = 0xD0
     const val PUSH_FLOAT = 0xD1
     const val PUSH_REF = 0xD2
@@ -43,6 +44,48 @@ internal object IrOp {
     const val ALOAD0_GETFIELD_ILOAD_BALOAD = 0xEB
     const val ALOAD0_GETFIELD_ILOAD_SALOAD = 0xEC
 
+    // Gameloft / AC3 hot inner-loop superinstructions (unsigned byte decode, fixed-point shifts, array stores)
+    const val ALOAD_ILOAD_BALOAD_U8 = 0xED
+    const val GETSTATIC_ILOAD_BALOAD_U8 = 0xEE
+    const val ALOAD0_GETFIELD_ILOAD_BALOAD_U8 = 0xEF
+    const val BALOAD_U8 = 0xF0
+    const val ILOAD_CONST_ISHR = 0xF1
+    const val ILOAD_CONST_ISHL = 0xF2
+    const val ILOAD_CONST_IAND = 0xF3
+    const val ILOAD_ILOAD_ISUB = 0xF4
+    const val ILOAD_ILOAD_IMUL = 0xF5
+    const val ALOAD_ILOAD_ILOAD_IASTORE = 0xF6
+    const val ALOAD_ILOAD_ILOAD_SASTORE = 0xF7
+    const val ALOAD_ILOAD_ILOAD_BASTORE = 0xF8
+
+    // Compile-time specialized direct-slot field, static, branch, and fast-native opcodes
+    const val Q_ALOAD0_GETFIELD_PRIM = 0xF9
+    const val Q_ALOAD0_GETFIELD_REF = 0xFA
+    const val Q_GETFIELD_PRIM = 0xFB
+    const val Q_GETFIELD_REF = 0xFC
+    const val Q_PUTFIELD_PRIM = 0xFD
+    const val Q_PUTFIELD_REF = 0xFE
+    const val Q_ALOAD0_ILOAD_PUTFIELD = 0xFF
+
+    const val Q_GETSTATIC_PRIM = 0xCA
+    const val Q_GETSTATIC_REF = 0xCB
+    const val Q_PUTSTATIC_PRIM = 0xCC
+    const val Q_PUTSTATIC_REF = 0xCD
+    const val Q_INVOKE_FAST_NATIVE = 0xCE
+    const val Q_ALOAD0_GETFIELD_IF_ZERO = 0xCF
+
+    // Reclaimed iconst/bipush slots (0x02..0x0B are always normalized to PUSH_* in Pass 1)
+    const val Q_GETSTATIC_IF_ZERO = 0x02
+    const val Q_ALOAD0_GETFIELD_ILOAD_IALOAD = 0x03
+    const val Q_ALOAD0_GETFIELD_ILOAD_BALOAD = 0x04
+    const val Q_ALOAD0_GETFIELD_ILOAD_BALOAD_U8 = 0x05
+    const val Q_ALOAD0_GETFIELD_ILOAD_SALOAD = 0x06
+    const val Q_GETSTATIC_ILOAD_IALOAD = 0x07
+    const val Q_GETSTATIC_ILOAD_BALOAD = 0x08
+    const val Q_GETSTATIC_ILOAD_BALOAD_U8 = 0x09
+    const val Q_GETSTATIC_ILOAD_SALOAD = 0x0A
+    const val Q_GETSTATIC_ILOAD_AALOAD = 0x0B
+
     // Comparison sub-kinds packed into upper 16 bits for fused branches
     const val CMP_EQ = 0
     const val CMP_NE = 1
@@ -50,6 +93,17 @@ internal object IrOp {
     const val CMP_GE = 3
     const val CMP_GT = 4
     const val CMP_LE = 5
+}
+
+internal object LeafKind {
+    const val NONE = 0
+    const val EMPTY_VOID = 1
+    const val CONST_INT = 2
+    const val GET_THIS_PRIM = 3
+    const val GET_THIS_REF = 4
+    const val PUT_THIS_PRIM = 5
+    const val GET_STATIC_PRIM = 6
+    const val GET_STATIC_REF = 7
 }
 
 internal class IrTableSwitch(
@@ -76,7 +130,12 @@ internal class CompiledMethodIr(
     val exEndIp: IntArray,
     val exHandlerIp: IntArray,
     val exCatchType: Array<String?>,
-    val hasCat2StackOps: Boolean
+    val hasCat2StackOps: Boolean,
+    val hasMonitorOps: Boolean = false,
+    val leafKind: Int = LeafKind.NONE,
+    val leafIntA: Int = 0,
+    val leafIntB: Int = 0,
+    val leafObj: Any? = null
 ) {
     val length: Int get() = ops.size
 }
@@ -105,7 +164,21 @@ internal object BytecodeIrCompiler {
         val targetPcs: IntArray
     )
 
-    fun compile(cls: ParsedClassFile, method: ParsedMethod): CompiledMethodIr? {
+    private fun isDirectFastNativeVirtualOwner(owner: String): Boolean =
+        owner == "javax/microedition/lcdui/Graphics" ||
+            owner == "com/nokia/mid/ui/DirectGraphics" ||
+            owner == "javax/microedition/lcdui/Image" ||
+            owner == "java/lang/String" ||
+            owner == "java/lang/StringBuffer" ||
+            owner == "java/lang/StringBuilder"
+
+    fun compile(
+        cls: ParsedClassFile,
+        method: ParsedMethod,
+        resolveFieldSlot: ((ResolvedMember) -> FieldSlot?)? = null,
+        resolveReadyStaticCell: ((ResolvedMember, Boolean) -> StaticFieldCell?)? = null,
+        allowFastNative: Boolean = false
+    ): CompiledMethodIr? {
         val code = method.code ?: return null
         val codeLen = code.size
         if (codeLen == 0) return null
@@ -114,12 +187,14 @@ internal object BytecodeIrCompiler {
         val resolvedClassNames = cls.resolvedClassNames
         val resolvedLdcs = cls.resolvedLdcs
         val resolvedLdcKinds = cls.resolvedLdcKinds
+        val allowSameClassStatic = method.name != "<clinit>"
 
         val rawList = ArrayList<RawInst>((codeLen / 2).coerceAtLeast(8))
         val pcToRawIdx = IntArray(codeLen + 1) { -1 }
         val isTarget = BooleanArray(codeLen + 1)
         var hasJsr = false
         var hasCat2StackOps = false
+        var hasMonitorOps = false
 
         // Mark exception handler boundaries as basic-block targets so fusion never crosses them
         for (h in method.exceptionHandlers) {
@@ -304,6 +379,10 @@ internal object BytecodeIrCompiler {
                     nextPc = pc + 2
                     RawInst(pc, 0xBC, argA = code[pc + 1].toInt() and 0xFF)
                 }
+                0xC2, 0xC3 -> { // monitorenter / monitorexit
+                    hasMonitorOps = true
+                    RawInst(pc, op)
+                }
                 0xC4 -> { // wide
                     val subOp = code[pc + 1].toInt() and 0xFF
                     val slot = readU2(code, pc + 2)
@@ -340,10 +419,60 @@ internal object BytecodeIrCompiler {
             if (!hasJsr) {
                 val has1 = i + 1 < rawCount && !isTarget[rawList[i + 1].pc]
                 val has2 = has1 && i + 2 < rawCount && !isTarget[rawList[i + 2].pc]
-
                 val has3 = has2 && i + 3 < rawCount && !isTarget[rawList[i + 3].pc]
+                val has4 = has3 && i + 4 < rawCount && !isTarget[rawList[i + 4].pc]
+                val has5 = has4 && i + 5 < rawCount && !isTarget[rawList[i + 5].pc]
 
-                // 4-instruction fusions first (hot for-loop footers & this.arr[i] indexing)
+                // 6-instruction fusion: aload_0 + getfield + iload y + baload + push_int(0xFF) + iand
+                if (has5) {
+                    val b = rawList[i + 1]
+                    val c = rawList[i + 2]
+                    val d = rawList[i + 3]
+                    val e = rawList[i + 4]
+                    val f = rawList[i + 5]
+                    if (a.op == 0x19 && a.argA == 0 && b.op == 0xB4 && c.op == 0x15 &&
+                        d.op == 0x33 && e.op == IrOp.PUSH_INT && e.argA == 0xFF && f.op == 0x7E
+                    ) {
+                        fused.add(RawInst(a.pc, IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD_U8, argB = c.argA, obj = b.obj))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx
+                        rawToFused[i + 4] = fIdx; rawToFused[i + 5] = fIdx
+                        i += 6
+                        continue
+                    }
+                }
+
+                // 5-instruction fusions: unsigned byte array reads (Gameloft ASprite / tilemap hot loops)
+                if (has4) {
+                    val b = rawList[i + 1]
+                    val c = rawList[i + 2]
+                    val d = rawList[i + 3]
+                    val e = rawList[i + 4]
+
+                    // aload x + iload y + baload + push_int(0xFF) + iand
+                    if (a.op == 0x19 && b.op == 0x15 && c.op == 0x33 &&
+                        d.op == IrOp.PUSH_INT && d.argA == 0xFF && e.op == 0x7E
+                    ) {
+                        fused.add(RawInst(a.pc, IrOp.ALOAD_ILOAD_BALOAD_U8, argA = a.argA, argB = b.argA))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx; rawToFused[i + 4] = fIdx
+                        i += 5
+                        continue
+                    }
+
+                    // getstatic + iload y + baload + push_int(0xFF) + iand
+                    if (a.op == 0xB2 && b.op == 0x15 && c.op == 0x33 &&
+                        d.op == IrOp.PUSH_INT && d.argA == 0xFF && e.op == 0x7E
+                    ) {
+                        fused.add(RawInst(a.pc, IrOp.GETSTATIC_ILOAD_BALOAD_U8, argB = b.argA, obj = a.obj))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx; rawToFused[i + 4] = fIdx
+                        i += 5
+                        continue
+                    }
+                }
+
+                // 4-instruction fusions (hot for-loop footers, this.arr[i], arr[i] = v)
                 if (has3) {
                     val b = rawList[i + 1]
                     val c = rawList[i + 2]
@@ -363,9 +492,8 @@ internal object BytecodeIrCompiler {
                                 branchTargetPc = d.branchTargetPc
                             )
                         )
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
-                        rawToFused[i + 3] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx
                         i += 4
                         continue
                     }
@@ -380,9 +508,24 @@ internal object BytecodeIrCompiler {
                             else -> IrOp.ALOAD0_GETFIELD_ILOAD_SALOAD
                         }
                         fused.add(RawInst(a.pc, fOp, argB = c.argA, obj = b.obj))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
-                        rawToFused[i + 3] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx
+                        i += 4
+                        continue
+                    }
+
+                    // aload arr + iload idx + iload val + iastore/sastore/bastore
+                    if (a.op == 0x19 && b.op == 0x15 && c.op == 0x15 &&
+                        (d.op == 0x4F || d.op == 0x56 || d.op == 0x54)
+                    ) {
+                        val fOp = when (d.op) {
+                            0x4F -> IrOp.ALOAD_ILOAD_ILOAD_IASTORE
+                            0x56 -> IrOp.ALOAD_ILOAD_ILOAD_SASTORE
+                            else -> IrOp.ALOAD_ILOAD_ILOAD_BASTORE
+                        }
+                        fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA, argC = c.argA))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx; rawToFused[i + 3] = fIdx
                         i += 4
                         continue
                     }
@@ -404,8 +547,8 @@ internal object BytecodeIrCompiler {
                             else -> IrOp.ALOAD_ILOAD_AALOAD
                         }
                         fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
@@ -421,8 +564,17 @@ internal object BytecodeIrCompiler {
                             else -> IrOp.GETSTATIC_ILOAD_AALOAD
                         }
                         fused.add(RawInst(a.pc, fOp, argB = b.argA, obj = a.obj))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
+                        i += 3
+                        continue
+                    }
+
+                    // baload + push_int(0xFF) + iand
+                    if (a.op == 0x33 && b.op == IrOp.PUSH_INT && b.argA == 0xFF && c.op == 0x7E) {
+                        fused.add(RawInst(a.pc, IrOp.BALOAD_U8))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
@@ -439,8 +591,8 @@ internal object BytecodeIrCompiler {
                                 branchTargetPc = c.branchTargetPc
                             )
                         )
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
@@ -457,31 +609,41 @@ internal object BytecodeIrCompiler {
                                 branchTargetPc = c.branchTargetPc
                             )
                         )
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
 
-                    // iload x + push_int c + iadd / isub / imul
-                    if (a.op == 0x15 && b.op == IrOp.PUSH_INT && (c.op == 0x60 || c.op == 0x64 || c.op == 0x68)) {
+                    // iload x + push_int c + iadd / isub / imul / ishr / ishl / iand
+                    if (a.op == 0x15 && b.op == IrOp.PUSH_INT &&
+                        (c.op == 0x60 || c.op == 0x64 || c.op == 0x68 || c.op == 0x7A || c.op == 0x78 || c.op == 0x7E)
+                    ) {
                         val fOp = when (c.op) {
                             0x60 -> IrOp.ILOAD_CONST_IADD
                             0x64 -> IrOp.ILOAD_CONST_ISUB
-                            else -> IrOp.ILOAD_CONST_IMUL
+                            0x68 -> IrOp.ILOAD_CONST_IMUL
+                            0x7A -> IrOp.ILOAD_CONST_ISHR
+                            0x78 -> IrOp.ILOAD_CONST_ISHL
+                            else -> IrOp.ILOAD_CONST_IAND
                         }
                         fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
 
-                    // iload x + iload y + iadd
-                    if (a.op == 0x15 && b.op == 0x15 && c.op == 0x60) {
-                        fused.add(RawInst(a.pc, IrOp.ILOAD_ILOAD_IADD, argA = a.argA, argB = b.argA))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                    // iload x + iload y + iadd / isub / imul
+                    if (a.op == 0x15 && b.op == 0x15 && (c.op == 0x60 || c.op == 0x64 || c.op == 0x68)) {
+                        val fOp = when (c.op) {
+                            0x60 -> IrOp.ILOAD_ILOAD_IADD
+                            0x64 -> IrOp.ILOAD_ILOAD_ISUB
+                            else -> IrOp.ILOAD_ILOAD_IMUL
+                        }
+                        fused.add(RawInst(a.pc, fOp, argA = a.argA, argB = b.argA))
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
                     }
@@ -489,10 +651,33 @@ internal object BytecodeIrCompiler {
                     // aload_0 + iload x + putfield
                     if (a.op == 0x19 && a.argA == 0 && b.op == 0x15 && c.op == 0xB5) {
                         fused.add(RawInst(a.pc, IrOp.ALOAD0_ILOAD_PUTFIELD, argA = b.argA, obj = c.obj))
-                        rawToFused[i + 1] = fused.size - 1
-                        rawToFused[i + 2] = fused.size - 1
+                        val fIdx = fused.size - 1
+                        rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
                         i += 3
                         continue
+                    }
+
+                    // aload_0 + getfield(int) + ifeq..ifle (when slot is resolvable)
+                    if (a.op == 0x19 && a.argA == 0 && b.op == 0xB4 && c.op in 0x99..0x9E && resolveFieldSlot != null) {
+                        val m = b.obj as? ResolvedMember
+                        if (m != null && m.fieldKind == VmTypeKind.INT) {
+                            val slot = resolveFieldSlot(m)
+                            if (slot != null && slot.isPrimitive && slot.index <= 0xFFFF) {
+                                val cmpKind = c.op - 0x99
+                                fused.add(
+                                    RawInst(
+                                        pc = a.pc,
+                                        op = IrOp.Q_ALOAD0_GETFIELD_IF_ZERO,
+                                        argA = (cmpKind shl 16) or slot.index,
+                                        branchTargetPc = c.branchTargetPc
+                                    )
+                                )
+                                val fIdx = fused.size - 1
+                                rawToFused[i + 1] = fIdx; rawToFused[i + 2] = fIdx
+                                i += 3
+                                continue
+                            }
+                        }
                     }
                 }
 
@@ -506,6 +691,29 @@ internal object BytecodeIrCompiler {
                         rawToFused[i + 1] = fused.size - 1
                         i += 2
                         continue
+                    }
+
+                    // getstatic(int) + ifeq..ifle (when static cell is already initialized & ready)
+                    if (a.op == 0xB2 && b.op in 0x99..0x9E && resolveReadyStaticCell != null) {
+                        val m = a.obj as? ResolvedMember
+                        if (m != null && m.fieldKind == VmTypeKind.INT) {
+                            val sameClass = allowSameClassStatic && m.owner == cls.thisClassName
+                            val cell = resolveReadyStaticCell(m, sameClass)
+                            if (cell != null && cell.kind == VmTypeKind.INT) {
+                                fused.add(
+                                    RawInst(
+                                        pc = a.pc,
+                                        op = IrOp.Q_GETSTATIC_IF_ZERO,
+                                        argA = b.op - 0x99,
+                                        obj = cell,
+                                        branchTargetPc = b.branchTargetPc
+                                    )
+                                )
+                                rawToFused[i + 1] = fused.size - 1
+                                i += 2
+                                continue
+                            }
+                        }
                     }
 
                     // iinc + goto
@@ -563,6 +771,123 @@ internal object BytecodeIrCompiler {
         }
         rawToFused[rawCount] = fused.size
 
+        // Pass 2.5: Compile-time specialization (resolve field slot indices, ready StaticFieldCells, direct FastNative calls)
+        if (resolveFieldSlot != null || resolveReadyStaticCell != null || allowFastNative) {
+            for (idx in fused.indices) {
+                val inst = fused[idx]
+                val m = inst.obj as? ResolvedMember ?: continue
+                when (inst.op) {
+                    IrOp.ALOAD0_GETFIELD -> {
+                        val slot = resolveFieldSlot?.invoke(m)
+                        if (slot != null) {
+                            inst.op = if (slot.isPrimitive) IrOp.Q_ALOAD0_GETFIELD_PRIM else IrOp.Q_ALOAD0_GETFIELD_REF
+                            inst.argA = slot.index
+                            inst.argB = m.fieldKind.toInt()
+                            inst.obj = null
+                        }
+                    }
+                    0xB4 -> { // getfield
+                        val slot = resolveFieldSlot?.invoke(m)
+                        if (slot != null) {
+                            inst.op = if (slot.isPrimitive) IrOp.Q_GETFIELD_PRIM else IrOp.Q_GETFIELD_REF
+                            inst.argA = slot.index
+                            inst.argB = m.fieldKind.toInt()
+                            inst.obj = null
+                        }
+                    }
+                    0xB5 -> { // putfield
+                        val slot = resolveFieldSlot?.invoke(m)
+                        if (slot != null) {
+                            inst.op = if (slot.isPrimitive) IrOp.Q_PUTFIELD_PRIM else IrOp.Q_PUTFIELD_REF
+                            inst.argA = slot.index
+                            inst.argB = m.fieldStorage.toInt()
+                            inst.obj = null
+                        }
+                    }
+                    IrOp.ALOAD0_ILOAD_PUTFIELD -> {
+                        val slot = resolveFieldSlot?.invoke(m)
+                        if (slot != null && slot.isPrimitive) {
+                            inst.op = IrOp.Q_ALOAD0_ILOAD_PUTFIELD
+                            // argA already holds localSlot
+                            inst.argB = slot.index
+                            inst.argC = m.fieldStorage.toInt()
+                            inst.obj = null
+                        }
+                    }
+                    IrOp.ALOAD0_GETFIELD_ILOAD_IALOAD,
+                    IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD,
+                    IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD_U8,
+                    IrOp.ALOAD0_GETFIELD_ILOAD_SALOAD -> {
+                        val slot = resolveFieldSlot?.invoke(m)
+                        if (slot != null && !slot.isPrimitive) {
+                            inst.op = when (inst.op) {
+                                IrOp.ALOAD0_GETFIELD_ILOAD_IALOAD -> IrOp.Q_ALOAD0_GETFIELD_ILOAD_IALOAD
+                                IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD -> IrOp.Q_ALOAD0_GETFIELD_ILOAD_BALOAD
+                                IrOp.ALOAD0_GETFIELD_ILOAD_BALOAD_U8 -> IrOp.Q_ALOAD0_GETFIELD_ILOAD_BALOAD_U8
+                                else -> IrOp.Q_ALOAD0_GETFIELD_ILOAD_SALOAD
+                            }
+                            inst.argA = slot.index
+                            inst.obj = null
+                        }
+                    }
+                    0xB2 -> { // getstatic
+                        val sameClass = allowSameClassStatic && m.owner == cls.thisClassName
+                        val cell = resolveReadyStaticCell?.invoke(m, sameClass)
+                        if (cell != null) {
+                            inst.op = if (cell.kind == VmTypeKind.REF) IrOp.Q_GETSTATIC_REF else IrOp.Q_GETSTATIC_PRIM
+                            inst.argA = cell.kind.toInt()
+                            inst.obj = cell
+                        }
+                    }
+                    0xB3 -> { // putstatic
+                        val sameClass = allowSameClassStatic && m.owner == cls.thisClassName
+                        val cell = resolveReadyStaticCell?.invoke(m, sameClass)
+                        if (cell != null) {
+                            inst.op = if (cell.kind == VmTypeKind.REF) IrOp.Q_PUTSTATIC_REF else IrOp.Q_PUTSTATIC_PRIM
+                            inst.argA = m.fieldStorage.toInt()
+                            inst.obj = cell
+                        }
+                    }
+                    IrOp.GETSTATIC_ILOAD_IALOAD,
+                    IrOp.GETSTATIC_ILOAD_BALOAD,
+                    IrOp.GETSTATIC_ILOAD_BALOAD_U8,
+                    IrOp.GETSTATIC_ILOAD_SALOAD,
+                    IrOp.GETSTATIC_ILOAD_AALOAD -> {
+                        val sameClass = allowSameClassStatic && m.owner == cls.thisClassName
+                        val cell = resolveReadyStaticCell?.invoke(m, sameClass)
+                        if (cell != null && cell.kind == VmTypeKind.REF) {
+                            inst.op = when (inst.op) {
+                                IrOp.GETSTATIC_ILOAD_IALOAD -> IrOp.Q_GETSTATIC_ILOAD_IALOAD
+                                IrOp.GETSTATIC_ILOAD_BALOAD -> IrOp.Q_GETSTATIC_ILOAD_BALOAD
+                                IrOp.GETSTATIC_ILOAD_BALOAD_U8 -> IrOp.Q_GETSTATIC_ILOAD_BALOAD_U8
+                                IrOp.GETSTATIC_ILOAD_SALOAD -> IrOp.Q_GETSTATIC_ILOAD_SALOAD
+                                else -> IrOp.Q_GETSTATIC_ILOAD_AALOAD
+                            }
+                            inst.obj = cell
+                        }
+                    }
+                    0xB6, 0xB7, 0xB8, 0xB9 -> {
+                        if (allowFastNative && m.fastNativeId != FastNativeId.NONE) {
+                            val canDirect = when (inst.op) {
+                                0xB8 -> true
+                                0xB7 -> m.fastNativeId == FastNativeId.OBJ_INIT
+                                else -> isDirectFastNativeVirtualOwner(m.owner)
+                            }
+                            if (canDirect) {
+                                val origOp = inst.op
+                                val totalArgs = m.argCount + if (origOp == 0xB8) 0 else 1
+                                inst.op = IrOp.Q_INVOKE_FAST_NATIVE
+                                inst.argA = m.fastNativeId
+                                inst.argB = totalArgs
+                                inst.argC = (origOp shl 8) or (if (m.isVoidReturn) 0 else 1)
+                                // keep inst.obj = m for fallback if receiver is null/unexpected
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         fun pcToIp(targetPc: Int): Int {
             if (targetPc < 0) return fused.size
             if (targetPc >= codeLen) return fused.size
@@ -607,7 +932,9 @@ internal object BytecodeIrCompiler {
                     IrOp.ILOAD_CONST_IF_ICMP,
                     IrOp.IINC_GOTO,
                     IrOp.ILOAD_IF_ZERO,
-                    IrOp.IINC_ILOAD_ILOAD_IF_ICMP -> argC[ip] = targetIp
+                    IrOp.IINC_ILOAD_ILOAD_IF_ICMP,
+                    IrOp.Q_ALOAD0_GETFIELD_IF_ZERO,
+                    IrOp.Q_GETSTATIC_IF_ZERO -> argC[ip] = targetIp
                     0xA8 -> { // jsr: argA = targetIp, argB = returnIp
                         argA[ip] = targetIp
                         argB[ip] = pcToIp(inst.argB)
@@ -643,6 +970,54 @@ internal object BytecodeIrCompiler {
             exCatchType[hIdx] = h.catchType
         }
 
+        // Classify trivial leaf methods for zero-frame inline execution at call sites
+        var leafKind = LeafKind.NONE
+        var leafIntA = 0
+        var leafIntB = 0
+        var leafObj: Any? = null
+        if (!method.isSynchronized && exCount == 0 && !hasMonitorOps && !hasCat2StackOps) {
+            val op0 = if (n >= 1) (ops[0].toInt() and 0xFF) else -1
+            val op1 = if (n >= 2) (ops[1].toInt() and 0xFF) else -1
+            val op2 = if (n >= 3) (ops[2].toInt() and 0xFF) else -1
+            when {
+                n == 1 && op0 == 0xB1 -> {
+                    leafKind = LeafKind.EMPTY_VOID
+                }
+                n == 3 && op0 == 0x19 && argA[0] == 0 && op2 == 0xB1 && (
+                    (op1 == IrOp.Q_INVOKE_FAST_NATIVE && argA[1] == FastNativeId.OBJ_INIT) ||
+                        (op1 == 0xB7 && (objs[1] as? ResolvedMember)?.fastNativeId == FastNativeId.OBJ_INIT)
+                    ) -> {
+                    leafKind = LeafKind.EMPTY_VOID
+                }
+                n == 2 && op0 == IrOp.PUSH_INT && op1 == 0xAC -> {
+                    leafKind = LeafKind.CONST_INT
+                    leafIntA = argA[0]
+                }
+                n == 2 && op0 == IrOp.Q_ALOAD0_GETFIELD_PRIM && op1 in 0xAC..0xAF -> {
+                    leafKind = LeafKind.GET_THIS_PRIM
+                    leafIntA = argA[0]
+                    leafIntB = argB[0]
+                }
+                n == 2 && op0 == IrOp.Q_ALOAD0_GETFIELD_REF && op1 == 0xB0 -> {
+                    leafKind = LeafKind.GET_THIS_REF
+                    leafIntA = argA[0]
+                }
+                n == 2 && op0 == IrOp.Q_ALOAD0_ILOAD_PUTFIELD && argA[0] == 1 && op1 == 0xB1 -> {
+                    leafKind = LeafKind.PUT_THIS_PRIM
+                    leafIntA = argB[0]
+                    leafIntB = argC[0]
+                }
+                n == 2 && op0 == IrOp.Q_GETSTATIC_PRIM && op1 in 0xAC..0xAF -> {
+                    leafKind = LeafKind.GET_STATIC_PRIM
+                    leafObj = objs[0]
+                }
+                n == 2 && op0 == IrOp.Q_GETSTATIC_REF && op1 == 0xB0 -> {
+                    leafKind = LeafKind.GET_STATIC_REF
+                    leafObj = objs[0]
+                }
+            }
+        }
+
         return CompiledMethodIr(
             ops = ops,
             argA = argA,
@@ -654,7 +1029,12 @@ internal object BytecodeIrCompiler {
             exEndIp = exEndIp,
             exHandlerIp = exHandlerIp,
             exCatchType = exCatchType,
-            hasCat2StackOps = hasCat2StackOps
+            hasCat2StackOps = hasCat2StackOps,
+            hasMonitorOps = hasMonitorOps,
+            leafKind = leafKind,
+            leafIntA = leafIntA,
+            leafIntB = leafIntB,
+            leafObj = leafObj
         )
     }
 

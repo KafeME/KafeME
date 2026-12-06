@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -123,6 +124,18 @@ private fun KafeMEApp(
         }
     }
 
+    val isInActiveGame = activeSession != null
+    DisposableEffect(activity, isInActiveGame) {
+        if (activity != null && isInActiveGame) {
+            activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
+        onDispose {
+            if (activity != null && isInActiveGame) {
+                activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED)
+            }
+        }
+    }
+
     val useDarkTheme = when (settings.themeMode) {
         AppThemeMode.DARK -> true
         AppThemeMode.LIGHT -> false
@@ -232,6 +245,8 @@ private fun KafeMEApp(
                     settings = settings,
                     onKeyDown = viewModel::onKeyDown,
                     onKeyUp = viewModel::onKeyUp,
+                    onRawKeyDown = viewModel::onRawKeyDown,
+                    onRawKeyUp = viewModel::onRawKeyUp,
                     onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
                     onToggleCrtScanlines = viewModel::setCrtScanlines,
                     onSelectShaderPreset = viewModel::setShaderPreset,

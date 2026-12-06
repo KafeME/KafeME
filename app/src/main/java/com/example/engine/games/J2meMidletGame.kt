@@ -23,6 +23,8 @@ interface J2meMidletGame {
     fun reset()
     fun keyPressed(keyCode: Int)
     fun keyReleased(keyCode: Int)
+    fun rawKeyPressed(keyCode: Int) = keyPressed(keyCode)
+    fun rawKeyReleased(keyCode: Int) = keyReleased(keyCode)
     fun tick(deltaSeconds: Float)
     fun paint(fb: J2meFramebuffer)
     fun paintToBitmap(target: Bitmap, fallbackFb: J2meFramebuffer): Boolean = false

@@ -67,6 +67,7 @@ import com.example.data.model.EmulatorSettings
 import com.example.engine.AmbientEdgeFrames
 import com.example.engine.DetectedInputProfile
 import com.example.engine.shader.ShaderPreset
+import com.example.ui.components.EmulatorKeyboardOverlay
 import com.example.ui.components.J2meGlViewport
 import com.example.ui.components.LandscapeLeftControlPanel
 import com.example.ui.components.LandscapeRightControlPanel
@@ -87,6 +88,8 @@ fun EmulatorScreen(
     settings: EmulatorSettings,
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
+    onRawKeyDown: (Int) -> Unit = onKeyDown,
+    onRawKeyUp: (Int) -> Unit = onKeyUp,
     onToggleLiveAmbient: (Boolean) -> Unit,
     onToggleCrtScanlines: (Boolean) -> Unit,
     onSelectShaderPreset: (ShaderPreset) -> Unit,
@@ -101,12 +104,13 @@ fun EmulatorScreen(
     modifier: Modifier = Modifier
 ) {
     var showQuickMenu by remember { mutableStateOf(false) }
+    var showKeyboard by remember { mutableStateOf(false) }
 
     BackHandler {
-        if (showQuickMenu) {
-            showQuickMenu = false
-        } else {
-            onExitGame()
+        when {
+            showQuickMenu -> showQuickMenu = false
+            showKeyboard -> showKeyboard = false
+            else -> onExitGame()
         }
     }
 
@@ -188,6 +192,8 @@ fun EmulatorScreen(
                         pressedKeys = session.pressedKeyCodes,
                         onKeyDown = onKeyDown,
                         onKeyUp = onKeyUp,
+                        onToggleKeyboard = { showKeyboard = !showKeyboard },
+                        isKeyboardOpen = showKeyboard,
                         endInset = rightInset,
                         edgeBitmap = session.ambientEdgeFrames.rightExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
@@ -247,6 +253,8 @@ fun EmulatorScreen(
                         onKeyDown = onKeyDown,
                         onKeyUp = onKeyUp,
                         onOpenMenu = { showQuickMenu = true },
+                        onToggleKeyboard = { showKeyboard = !showKeyboard },
+                        isKeyboardOpen = showKeyboard,
                         edgeBitmap = session.ambientEdgeFrames.bottomExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
                         ambientEdgeFramesFlow = ambientEdgeFramesFlow,
@@ -257,6 +265,16 @@ fun EmulatorScreen(
                 }
             }
         }
+
+        EmulatorKeyboardOverlay(
+            visible = showKeyboard,
+            onKeyDown = onKeyDown,
+            onKeyUp = onKeyUp,
+            onRawKeyDown = onRawKeyDown,
+            onRawKeyUp = onRawKeyUp,
+            onDismiss = { showKeyboard = false },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
 
         if (showQuickMenu) {
             EmulatorQuickMenuDialog(

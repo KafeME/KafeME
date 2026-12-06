@@ -104,6 +104,14 @@ class JarMidletRuntime(
         eventQueue?.postKeyReleased(keyCode)
     }
 
+    override fun rawKeyPressed(keyCode: Int) {
+        eventQueue?.postKeyPressed(keyCode, raw = true)
+    }
+
+    override fun rawKeyReleased(keyCode: Int) {
+        eventQueue?.postKeyReleased(keyCode, raw = true)
+    }
+
     /**
      * O(1) non-blocking UI sync: never runs game bytecode on Dispatchers.Default!
      */

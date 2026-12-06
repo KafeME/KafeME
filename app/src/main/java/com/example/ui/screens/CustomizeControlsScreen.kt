@@ -99,6 +99,7 @@ import com.example.ui.components.ExpressiveSegmentedButtonRow
 import com.example.ui.components.MaterialCenterMenuButton
 import com.example.ui.components.MaterialDiamondActionCluster
 import com.example.ui.components.MaterialEightWayJoystick
+import com.example.ui.components.MaterialKeyboardButton
 import com.example.ui.components.MaterialSoftKeyPill
 import com.example.ui.components.ResolvedControlTheme
 import com.example.ui.components.SegmentedButtonOption
@@ -812,12 +813,12 @@ private fun PortraitCustomizableDeck(
                 .alpha(settings.controlOpacity),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Locked Top Softkey Row: L | ⋮ | R (controls below cannot overlap this row)
+            // Locked Top Softkey Row: L | ⋮ | ⌨ | R (controls below cannot overlap this row)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MaterialSoftKeyPill(
@@ -840,6 +841,16 @@ private fun PortraitCustomizableDeck(
                     onClick = {},
                     contentDesc = stringResource(R.string.cd_quick_menu),
                     testTag = "preview_menu",
+                    interactive = false,
+                    modifier = Modifier.size(48.dp)
+                )
+                MaterialKeyboardButton(
+                    theme = theme,
+                    hapticEnabled = false,
+                    isActive = false,
+                    onClick = {},
+                    contentDesc = stringResource(R.string.cd_keyboard),
+                    testTag = "preview_keyboard",
                     interactive = false,
                     modifier = Modifier.size(48.dp)
                 )
@@ -1109,20 +1120,36 @@ private fun LandscapeCustomizablePanel(
                     )
                 }
             } else {
-                MaterialSoftKeyPill(
-                    label = "R",
-                    theme = theme,
-                    isPressed = false,
-                    hapticEnabled = false,
-                    onPress = {},
-                    onRelease = {},
-                    contentDesc = stringResource(R.string.cd_softkey_right),
-                    testTag = "preview_soft_right_land",
-                    interactive = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MaterialKeyboardButton(
+                        theme = theme,
+                        hapticEnabled = false,
+                        isActive = false,
+                        onClick = {},
+                        contentDesc = stringResource(R.string.cd_keyboard),
+                        testTag = "preview_keyboard_land",
+                        interactive = false,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    MaterialSoftKeyPill(
+                        label = "R",
+                        theme = theme,
+                        isPressed = false,
+                        hapticEnabled = false,
+                        onPress = {},
+                        onRelease = {},
+                        contentDesc = stringResource(R.string.cd_softkey_right),
+                        testTag = "preview_soft_right_land",
+                        interactive = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))

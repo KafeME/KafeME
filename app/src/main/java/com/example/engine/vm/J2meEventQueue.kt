@@ -17,10 +17,11 @@ class J2meEventQueue(
     private val threadName: String,
     private val vm: JvmInterpreter
 ) {
-    private data class KeyEvent(val keyCode: Int, val pressed: Boolean)
+    private data class KeyEvent(val keyCode: Int, val pressed: Boolean, val raw: Boolean = false)
 
     private data class HeldKeyState(
         val keyCode: Int,
+        val raw: Boolean,
         val pressedAtMs: Long,
         val pressedPaintEpoch: Long,
         var nextRepeatAtMs: Long
@@ -28,6 +29,7 @@ class J2meEventQueue(
 
     private data class DeferredRelease(
         val keyCode: Int,
+        val raw: Boolean,
         val pressedAtMs: Long,
         val pressedPaintEpoch: Long
     )
@@ -79,7 +81,7 @@ class J2meEventQueue(
                                 iter.remove()
                                 didWork = true
                                 try {
-                                    vm.dispatchKeyReleased(d.keyCode)
+                                    vm.dispatchKeyReleased(d.keyCode, d.raw)
                                 } catch (_: Throwable) {
                                 }
                             }
@@ -100,15 +102,16 @@ class J2meEventQueue(
                                 // emit the pending release first so the new press registers cleanly.
                                 val prevDeferred = deferredReleases.remove(ev.keyCode)
                                 if (prevDeferred != null) {
-                                    vm.dispatchKeyReleased(ev.keyCode)
+                                    vm.dispatchKeyReleased(prevDeferred.keyCode, prevDeferred.raw)
                                 }
                                 heldKeys[ev.keyCode] = HeldKeyState(
                                     keyCode = ev.keyCode,
+                                    raw = ev.raw,
                                     pressedAtMs = evNow,
                                     pressedPaintEpoch = evEpoch,
                                     nextRepeatAtMs = evNow + INITIAL_REPEAT_DELAY_MS
                                 )
-                                vm.dispatchKeyPressed(ev.keyCode)
+                                vm.dispatchKeyPressed(ev.keyCode, ev.raw)
                             } else {
                                 val held = heldKeys.remove(ev.keyCode)
                                 val elapsed = if (held != null) evNow - held.pressedAtMs else MAX_TAP_HOLD_MS
@@ -117,10 +120,11 @@ class J2meEventQueue(
                                     elapsed >= MAX_TAP_HOLD_MS
                                 ) {
                                     deferredReleases.remove(ev.keyCode)
-                                    vm.dispatchKeyReleased(ev.keyCode)
+                                    vm.dispatchKeyReleased(ev.keyCode, ev.raw)
                                 } else {
                                     deferredReleases[ev.keyCode] = DeferredRelease(
                                         keyCode = ev.keyCode,
+                                        raw = ev.raw,
                                         pressedAtMs = held!!.pressedAtMs,
                                         pressedPaintEpoch = held.pressedPaintEpoch
                                     )
@@ -138,7 +142,7 @@ class J2meEventQueue(
                                 held.nextRepeatAtMs = repNow + REPEAT_INTERVAL_MS
                                 didWork = true
                                 try {
-                                    vm.dispatchKeyRepeated(held.keyCode)
+                                    vm.dispatchKeyRepeated(held.keyCode, held.raw)
                                 } catch (_: Throwable) {
                                 }
                             }
@@ -223,20 +227,20 @@ class J2meEventQueue(
         }
     }
 
-    fun postKeyPressed(keyCode: Int) {
+    fun postKeyPressed(keyCode: Int, raw: Boolean = false) {
         if (!running.get()) return
         // Immediately set GameCanvas.getKeyStates() bitmask + MIDP tap latch for 0ms response
         vm.updateKeyBitmaskImmediate(keyCode, pressed = true)
-        keyQueue.offer(KeyEvent(keyCode, pressed = true))
+        keyQueue.offer(KeyEvent(keyCode, pressed = true, raw = raw))
         vm.notifyEventLoop()
     }
 
-    fun postKeyReleased(keyCode: Int) {
+    fun postKeyReleased(keyCode: Int, raw: Boolean = false) {
         if (!running.get()) return
         // GameCanvas.getKeyStates() has its own MIDP latchedKeyStateMask for short taps;
         // clear live bitmask immediately while deferring Canvas.keyReleased() by >=1 frame on eventThread.
         vm.updateKeyBitmaskImmediate(keyCode, pressed = false)
-        keyQueue.offer(KeyEvent(keyCode, pressed = false))
+        keyQueue.offer(KeyEvent(keyCode, pressed = false, raw = raw))
         vm.notifyEventLoop()
     }
 

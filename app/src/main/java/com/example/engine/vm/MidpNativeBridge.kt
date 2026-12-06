@@ -179,7 +179,7 @@ class MidpNativeBridge(
                     true to (if (eq) 1 else 0)
                 }
                 "hashCode" -> true to System.identityHashCode(args.getOrNull(0))
-                "toString" -> true to (args.getOrNull(0)?.let { if (it is VmObject && it.getField("__str") != null) unwrapString(it) else it.toString() } ?: "null")
+                "toString" -> true to vmToString(args.getOrNull(0), invokeJavaOverride = false, nullAsText = true)
                 "wait" -> {
                     val target = args.getOrNull(0)
                     val rawMs = if (args.size >= 2) longArg(args, 1) else 0L
@@ -486,7 +486,11 @@ class MidpNativeBridge(
                     }
                     true to parsed
                 }
-                "toString" -> true to longArg(args, if (isStatic) 0 else 1).toString()
+                "toString" -> {
+                    val v = if (isStatic) longArg(args, 0) else ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0L).toLong()
+                    val radix = if (isStatic && args.size >= 2) intArg(args, 1) else 10
+                    true to v.toString(radix.coerceIn(2, 36))
+                }
                 else -> true to 0L
             }
 
@@ -496,6 +500,10 @@ class MidpNativeBridge(
                     true to null
                 }
                 "booleanValue" -> true to (if ((args.getOrNull(0) as? VmObject)?.getField("value") == true) 1 else 0)
+                "toString" -> {
+                    val v = if (isStatic) boolArg(args, 0) else ((args.getOrNull(0) as? VmObject)?.getField("value") == true)
+                    true to v.toString()
+                }
                 else -> true to 0
             }
 
@@ -505,6 +513,10 @@ class MidpNativeBridge(
                     true to null
                 }
                 "charValue" -> true to ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0).toInt()
+                "toString" -> {
+                    val c = if (isStatic) intArg(args, 0) else ((args.getOrNull(0) as? VmObject)?.getField("value") as? Number ?: 0).toInt()
+                    true to c.toChar().toString()
+                }
                 "toLowerCase" -> true to intArg(args, 0).toChar().lowercaseChar().code
                 "toUpperCase" -> true to intArg(args, 0).toChar().uppercaseChar().code
                 "isDigit" -> true to (if (intArg(args, 0).toChar().isDigit()) 1 else 0)
@@ -573,7 +585,7 @@ class MidpNativeBridge(
                 }
                 args[1] is StringBuilder -> (args[1] as StringBuilder).toString()
                 args[1] is StringBuffer -> (args[1] as StringBuffer).toString()
-                else -> args[1]?.toString() ?: ""
+                else -> vmToString(args[1], invokeJavaOverride = true, nullAsText = false)
             }
             self.setField("__str", text)
             return true to null
@@ -591,7 +603,7 @@ class MidpNativeBridge(
                 } else {
                     String(v)
                 }
-                else -> v?.toString() ?: "null"
+                else -> vmToString(v, invokeJavaOverride = true, nullAsText = true)
             }
             return true to str
         }
@@ -686,12 +698,42 @@ class MidpNativeBridge(
         }
     }
 
-    private fun unwrapString(v: Any?): String = when (v) {
+    private fun vmToString(
+        v: Any?,
+        invokeJavaOverride: Boolean = true,
+        nullAsText: Boolean = false
+    ): String = when (v) {
+        null -> if (nullAsText) "null" else ""
         is String -> v
-        is VmObject -> (v.getField("__str") as? String) ?: v.toString()
-        null -> ""
+        is VmObject -> {
+            (v.getField("__str") as? String)
+                ?: (v.getField("__sb") as? StringBuilder)?.toString()
+                ?: when (v.className) {
+                    "java/lang/Integer",
+                    "java/lang/Long",
+                    "java/lang/Short",
+                    "java/lang/Byte",
+                    "java/lang/Float",
+                    "java/lang/Double",
+                    "java/lang/Boolean" -> v.getField("value")?.toString() ?: v.toString()
+                    "java/lang/Character" -> (v.getField("value") as? Number)?.toInt()?.toChar()?.toString() ?: ""
+                    "java/util/Date" -> java.util.Date((v.getField("__time") as? Number)?.toLong() ?: 0L).toString()
+                    "java/io/ByteArrayOutputStream" -> (v.getField("__baos") as? ByteArrayOutputStream)
+                        ?.let { runCatching { it.toString("UTF-8") }.getOrNull() } ?: ""
+                    "javax/microedition/lcdui/TextBox" -> (v.getField("__alertText") as? String) ?: ""
+                    else -> {
+                        if (invokeJavaOverride) {
+                            vm.invokeObjectToString(v) ?: v.toString()
+                        } else {
+                            v.toString()
+                        }
+                    }
+                }
+        }
         else -> v.toString()
     }
+
+    private fun unwrapString(v: Any?): String = vmToString(v, invokeJavaOverride = true, nullAsText = false)
 
     private fun handleStringBuffer(name: String, desc: String, args: Array<Any?>): Pair<Boolean, Any?> {
         val self = args.getOrNull(0) as? VmObject ?: return true to ""
@@ -708,8 +750,16 @@ class MidpNativeBridge(
                 when {
                     desc.startsWith("(C)") -> sb.append(intArg(args, 1).toChar())
                     desc.startsWith("(Z)") -> sb.append(intArg(args, 1) != 0)
-                    v is CharArray -> sb.append(v)
-                    else -> sb.append(unwrapString(v))
+                    v is CharArray -> {
+                        if (args.size >= 4) {
+                            val off = intArg(args, 2).coerceIn(0, v.size)
+                            val len = intArg(args, 3).coerceIn(0, v.size - off)
+                            sb.append(v, off, len)
+                        } else {
+                            sb.append(v)
+                        }
+                    }
+                    else -> sb.append(vmToString(v, invokeJavaOverride = true, nullAsText = true))
                 }
                 true to self
             }
@@ -717,7 +767,7 @@ class MidpNativeBridge(
                 val offset = intArg(args, 1).coerceIn(0, sb.length)
                 val text = if (desc.contains(")Ljava/lang/String") && desc.startsWith("(IC)")) {
                     intArg(args, 2).toChar().toString()
-                } else unwrapString(args.getOrNull(2))
+                } else vmToString(args.getOrNull(2), invokeJavaOverride = true, nullAsText = true)
                 sb.insert(offset, text)
                 true to self
             }
@@ -1728,6 +1778,9 @@ class MidpNativeBridge(
                     self.setField("__selectedIndex", 0)
                 } else if (owner == "javax/microedition/lcdui/Alert" && args.size >= 3) {
                     self.setField("__alertText", unwrapString(args.getOrNull(2)))
+                } else if (owner == "javax/microedition/lcdui/TextBox") {
+                    if (args.size >= 3) self.setField("__alertText", unwrapString(args.getOrNull(2)))
+                    if (args.size >= 4) self.setField("__maxSize", intArg(args, 3).coerceAtLeast(1))
                 } else if (owner == "javax/microedition/lcdui/StringItem" && args.size >= 3) {
                     self.setField("__itemText", unwrapString(args.getOrNull(2)))
                 } else {
@@ -1753,22 +1806,52 @@ class MidpNativeBridge(
                 true to null
             }
             "getString" -> {
-                val items = (self.getField("__items") as? List<String>) ?: emptyList()
-                val idx = intArg(args, 1)
-                true to (items.getOrNull(idx) ?: (self.getField("__alertText") as? String ?: ""))
+                if (owner == "javax/microedition/lcdui/TextBox" || owner == "javax/microedition/lcdui/Alert" || args.size <= 1) {
+                    true to ((self.getField("__alertText") as? String) ?: "")
+                } else {
+                    val items = (self.getField("__items") as? List<String>) ?: emptyList()
+                    val idx = intArg(args, 1)
+                    true to (items.getOrNull(idx) ?: (self.getField("__alertText") as? String ?: ""))
+                }
             }
             "setString" -> {
                 self.setField("__alertText", unwrapString(args.getOrNull(1)))
                 true to null
             }
+            "getMaxSize" -> true to ((self.getField("__maxSize") as? Int) ?: 128)
+            "setMaxSize" -> {
+                val maxSz = intArg(args, 1).coerceAtLeast(1)
+                self.setField("__maxSize", maxSz)
+                true to maxSz
+            }
+            "insert" -> {
+                if (owner == "javax/microedition/lcdui/TextBox") {
+                    val cur = (self.getField("__alertText") as? String) ?: ""
+                    val ins = unwrapString(args.getOrNull(1))
+                    val pos = intArg(args, 2).coerceIn(0, cur.length)
+                    self.setField("__alertText", cur.substring(0, pos) + ins + cur.substring(pos))
+                }
+                true to null
+            }
             "size" -> {
-                val items = (self.getField("__items") as? List<String>) ?: emptyList()
-                true to items.size
+                if (owner == "javax/microedition/lcdui/TextBox") {
+                    true to ((self.getField("__alertText") as? String)?.length ?: 0)
+                } else {
+                    val items = (self.getField("__items") as? List<String>) ?: emptyList()
+                    true to items.size
+                }
             }
             "delete" -> {
-                val items = (self.getField("__items") as? MutableList<String>)
-                val idx = intArg(args, 1)
-                if (items != null && idx in items.indices) items.removeAt(idx)
+                if (owner == "javax/microedition/lcdui/TextBox") {
+                    val cur = (self.getField("__alertText") as? String) ?: ""
+                    val off = intArg(args, 1).coerceIn(0, cur.length)
+                    val len = intArg(args, 2).coerceIn(0, cur.length - off)
+                    self.setField("__alertText", cur.removeRange(off, off + len))
+                } else {
+                    val items = (self.getField("__items") as? MutableList<String>)
+                    val idx = intArg(args, 1)
+                    if (items != null && idx in items.indices) items.removeAt(idx)
+                }
                 true to null
             }
             "deleteAll" -> {
@@ -2157,59 +2240,55 @@ class MidpNativeBridge(
         val pxSize = px.size
         val opaqueFormat = !transparency || format == 444 || format == 555 || format == 565
         val opaqueMask = 0xFF shl 24
+        val inBounds = offset >= 0 && scan >= 0 &&
+            (h == 1 || offset.toLong() + (h - 1).toLong() * scan.toLong() + w.toLong() <= pxSize.toLong()) &&
+            (offset + w <= pxSize)
         var outIdx = 0
 
-        when (format) {
-            444 -> {
-                for (r in 0 until h) {
-                    val rowBase = offset + r * scan
-                    for (c in 0 until w) {
-                        val si = rowBase + c
-                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
-                        val rv = ((s ushr 8) and 0xF) * 17
-                        val gv = ((s ushr 4) and 0xF) * 17
-                        val bv = (s and 0xF) * 17
-                        buf[outIdx++] = opaqueMask or (rv shl 16) or (gv shl 8) or bv
+        val lut: IntArray? = when (format) {
+            444 -> LUT_4444_OPAQUE
+            565 -> LUT_565
+            555, 1555 -> null
+            else -> if (!transparency) LUT_4444_OPAQUE else LUT_4444_ALPHA
+        }
+
+        if (lut != null) {
+            if (inBounds) {
+                if (scan == w) {
+                    var si = offset
+                    var i = 0
+                    while (i < needed) {
+                        buf[i++] = lut[px[si++].toInt() and 0xFFFF]
                     }
-                }
-            }
-            555 -> {
-                val l5 = LUT5
-                for (r in 0 until h) {
-                    val rowBase = offset + r * scan
-                    for (c in 0 until w) {
-                        val si = rowBase + c
-                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
-                        buf[outIdx++] = opaqueMask or
-                            (l5[(s ushr 10) and 0x1F] shl 16) or
-                            (l5[(s ushr 5) and 0x1F] shl 8) or
-                            l5[s and 0x1F]
-                    }
-                }
-            }
-            565 -> {
-                val l5 = LUT5
-                val l6 = LUT6
-                for (r in 0 until h) {
-                    val rowBase = offset + r * scan
-                    for (c in 0 until w) {
-                        val si = rowBase + c
-                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
-                        buf[outIdx++] = opaqueMask or
-                            (l5[(s ushr 11) and 0x1F] shl 16) or
-                            (l6[(s ushr 5) and 0x3F] shl 8) or
-                            l5[s and 0x1F]
-                    }
-                }
-            }
-            1555 -> {
-                val l5 = LUT5
-                if (!transparency) {
+                } else {
                     for (r in 0 until h) {
-                        val rowBase = offset + r * scan
-                        for (c in 0 until w) {
-                            val si = rowBase + c
-                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        var si = offset + r * scan
+                        val sEnd = si + w
+                        while (si < sEnd) {
+                            buf[outIdx++] = lut[px[si++].toInt() and 0xFFFF]
+                        }
+                    }
+                }
+            } else {
+                val oobVal = lut[0]
+                for (r in 0 until h) {
+                    val rowBase = offset + r * scan
+                    for (c in 0 until w) {
+                        val si = rowBase + c
+                        buf[outIdx++] = if (si >= 0 && si < pxSize) lut[px[si].toInt() and 0xFFFF] else oobVal
+                    }
+                }
+            }
+        } else {
+            val l5 = LUT5
+            val alpha1555 = format == 1555 && transparency
+            if (inBounds) {
+                if (!alpha1555) {
+                    for (r in 0 until h) {
+                        var si = offset + r * scan
+                        val sEnd = si + w
+                        while (si < sEnd) {
+                            val s = px[si++].toInt() and 0xFFFF
                             buf[outIdx++] = opaqueMask or
                                 (l5[(s ushr 10) and 0x1F] shl 16) or
                                 (l5[(s ushr 5) and 0x1F] shl 8) or
@@ -2218,10 +2297,10 @@ class MidpNativeBridge(
                     }
                 } else {
                     for (r in 0 until h) {
-                        val rowBase = offset + r * scan
-                        for (c in 0 until w) {
-                            val si = rowBase + c
-                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        var si = offset + r * scan
+                        val sEnd = si + w
+                        while (si < sEnd) {
+                            val s = px[si++].toInt() and 0xFFFF
                             val a = if ((s and 0x8000) != 0) opaqueMask else 0
                             buf[outIdx++] = a or
                                 (l5[(s ushr 10) and 0x1F] shl 16) or
@@ -2230,36 +2309,17 @@ class MidpNativeBridge(
                         }
                     }
                 }
-            }
-            else -> { // TYPE_USHORT_4444_ARGB (most common Nokia DirectGraphics sprite format!)
-                if (!transparency) {
-                    for (r in 0 until h) {
-                        val rowBase = offset + r * scan
-                        for (c in 0 until w) {
-                            val si = rowBase + c
-                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
-                            val rv = ((s ushr 8) and 0xF) * 17
-                            val gv = ((s ushr 4) and 0xF) * 17
-                            val bv = (s and 0xF) * 17
-                            buf[outIdx++] = opaqueMask or (rv shl 16) or (gv shl 8) or bv
-                        }
-                    }
-                } else {
-                    for (r in 0 until h) {
-                        val rowBase = offset + r * scan
-                        for (c in 0 until w) {
-                            val si = rowBase + c
-                            val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
-                            val av = ((s ushr 12) and 0xF) * 17
-                            if (av == 0) {
-                                buf[outIdx++] = 0
-                            } else {
-                                val rv = ((s ushr 8) and 0xF) * 17
-                                val gv = ((s ushr 4) and 0xF) * 17
-                                val bv = (s and 0xF) * 17
-                                buf[outIdx++] = (av shl 24) or (rv shl 16) or (gv shl 8) or bv
-                            }
-                        }
+            } else {
+                for (r in 0 until h) {
+                    val rowBase = offset + r * scan
+                    for (c in 0 until w) {
+                        val si = rowBase + c
+                        val s = if (si >= 0 && si < pxSize) (px[si].toInt() and 0xFFFF) else 0
+                        val a = if (!alpha1555 || (s and 0x8000) != 0) opaqueMask else 0
+                        buf[outIdx++] = a or
+                            (l5[(s ushr 10) and 0x1F] shl 16) or
+                            (l5[(s ushr 5) and 0x1F] shl 8) or
+                            l5[s and 0x1F]
                     }
                 }
             }
@@ -2392,8 +2452,13 @@ class MidpNativeBridge(
                     val processAlpha = boolArg(args, 3)
                     val copy = IntArray(w * h)
                     val count = min(copy.size, rgb.size)
-                    for (i in 0 until count) {
-                        copy[i] = if (processAlpha) rgb[i] else (rgb[i] or (0xFF shl 24))
+                    if (processAlpha) {
+                        System.arraycopy(rgb, 0, copy, 0, count)
+                    } else {
+                        val opaqueMask = 0xFF shl 24
+                        for (i in 0 until count) {
+                            copy[i] = rgb[i] or opaqueMask
+                        }
                     }
                     if (vm.probeMode) vm.probeRecorder?.recordDecodedImage(w, h)
                     return true to VmMidpImage(w, h, copy, null, isFullyOpaque = !processAlpha)
@@ -2903,5 +2968,39 @@ class MidpNativeBridge(
 
         private val LUT5 = IntArray(32) { i -> (i * 255) / 31 }
         private val LUT6 = IntArray(64) { i -> (i * 255) / 63 }
+
+        private val LUT_4444_ALPHA: IntArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            IntArray(65536) { s ->
+                val a = ((s ushr 12) and 0xF) * 17
+                if (a == 0) 0 else {
+                    val r = ((s ushr 8) and 0xF) * 17
+                    val g = ((s ushr 4) and 0xF) * 17
+                    val b = (s and 0xF) * 17
+                    (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+        }
+
+        private val LUT_4444_OPAQUE: IntArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val mask = 0xFF shl 24
+            IntArray(65536) { s ->
+                val r = ((s ushr 8) and 0xF) * 17
+                val g = ((s ushr 4) and 0xF) * 17
+                val b = (s and 0xF) * 17
+                mask or (r shl 16) or (g shl 8) or b
+            }
+        }
+
+        private val LUT_565: IntArray by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val mask = 0xFF shl 24
+            val l5 = LUT5
+            val l6 = LUT6
+            IntArray(65536) { s ->
+                mask or
+                    (l5[(s ushr 11) and 0x1F] shl 16) or
+                    (l6[(s ushr 5) and 0x3F] shl 8) or
+                    l5[s and 0x1F]
+            }
+        }
     }
 }

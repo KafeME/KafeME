@@ -46,7 +46,9 @@ class MidpExtensionsBridge(
 
     private fun strArg(args: Array<Any?>, i: Int): String = when (val v = args.getOrNull(i)) {
         is String -> v
-        is VmObject -> (v.getField("__str") as? String) ?: v.toString()
+        is VmObject -> (v.getField("__str") as? String)
+            ?: (v.getField("__sb") as? StringBuilder)?.toString()
+            ?: v.toString()
         null -> ""
         else -> v.toString()
     }

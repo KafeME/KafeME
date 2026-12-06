@@ -52,4 +52,5 @@
     <string name="cd_clear_selection">Clear selection</string>
     <string name="cd_selected_game">Selected</string>
     <string name="action_back">Back</string>
+    <string name="cd_keyboard">Toggle keyboard</string>
 </resources>

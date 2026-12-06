@@ -8,6 +8,7 @@ import com.example.engine.vm.JvmInterpreter
 import com.example.engine.vm.MidpNativeBridge
 import com.example.engine.vm.VmGraphics
 import com.example.engine.vm.VmMidpImage
+import com.example.engine.vm.VmObject
 import com.example.engine.vm.VmThrowable
 import com.example.engine.vm.VmVideoControl
 import java.io.ByteArrayOutputStream
@@ -772,6 +773,88 @@ class JvmInterpreterTest {
             assertEquals("Infinite callSerially loop must NEVER starve keyPressed delivery", 0xFF22EE66.toInt(), fb.pixels[0])
 
             eq.stop()
+            vm.stopAll()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun vmObjectStringConversionNeverLeaksKotlinVmObjectClassName() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "kafeme_vmstr_test_${System.nanoTime()}").apply { mkdirs() }
+        val jarFile = File(tempDir, "StrDummy_240x320.jar")
+        val rmsDir = File(tempDir, "rms").apply { mkdirs() }
+        try {
+            buildSyntheticMidletJar(jarFile)
+            val vm = JvmInterpreter(jarFile, 240, 320, RetroToneSynth().apply { enabled = false }, rmsDir)
+            val bridge = MidpNativeBridge(vm, rmsDir)
+
+            // 1. VmObject wrapping java/lang/String created via new String(byte[], offset, len)
+            val vmStr = VmObject("java/lang/String")
+            bridge.invokeNative(
+                "java/lang/String",
+                "<init>",
+                "([BII)V",
+                arrayOf(vmStr, "MEET CECILE".toByteArray(Charsets.UTF_8), 0, 11),
+                false
+            )
+            assertEquals("MEET CECILE", vmStr.toString())
+
+            // 2. StringBuffer.append(String) with VmObject("java/lang/String")
+            val sbObj = VmObject("java/lang/StringBuffer")
+            bridge.invokeNative("java/lang/StringBuffer", "<init>", "()V", arrayOf(sbObj), false)
+            bridge.invokeNative(
+                "java/lang/StringBuffer",
+                "append",
+                "(Ljava/lang/String;)Ljava/lang/StringBuffer;",
+                arrayOf(sbObj, vmStr),
+                false
+            )
+            val built = bridge.invokeNative(
+                "java/lang/StringBuffer",
+                "toString",
+                "()Ljava/lang/String;",
+                arrayOf(sbObj),
+                false
+            ).second
+            assertEquals("MEET CECILE", built)
+
+            // 3. new String(StringBuffer)
+            val strFromSb = VmObject("java/lang/String")
+            bridge.invokeNative(
+                "java/lang/String",
+                "<init>",
+                "(Ljava/lang/StringBuffer;)V",
+                arrayOf(strFromSb, sbObj),
+                false
+            )
+            assertEquals("MEET CECILE", strFromSb.getField("__str"))
+
+            // 4. String.valueOf(Object) on VmObject("java/lang/String") and boxed Integer
+            val valOfStr = bridge.invokeNative(
+                "java/lang/String",
+                "valueOf",
+                "(Ljava/lang/Object;)Ljava/lang/String;",
+                arrayOf(vmStr),
+                true
+            ).second
+            assertEquals("MEET CECILE", valOfStr)
+
+            val boxedInt = VmObject("java/lang/Integer").apply { setField("value", 250) }
+            val valOfInt = bridge.invokeNative(
+                "java/lang/String",
+                "valueOf",
+                "(Ljava/lang/Object;)Ljava/lang/String;",
+                arrayOf(boxedInt),
+                true
+            ).second
+            assertEquals("250", valOfInt)
+
+            // 5. Generic VmObject.toString() uses Java class name rather than com.example.engine.vm.VmObject
+            val customObj = VmObject("com/gameloft/Quest")
+            assertFalse(customObj.toString().contains("VmObject", ignoreCase = true))
+            assertTrue(customObj.toString().startsWith("com.gameloft.Quest@"))
+
             vm.stopAll()
         } finally {
             tempDir.deleteRecursively()

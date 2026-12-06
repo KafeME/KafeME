@@ -187,7 +187,15 @@ class JvmInterpreterCoreTest {
             }.toByteArray())
         }
 
-        fun addMethod(flags: Int, name: String, desc: String, maxStack: Int, maxLocals: Int, code: ByteArray) {
+        fun addMethod(
+            flags: Int,
+            name: String,
+            desc: String,
+            maxStack: Int,
+            maxLocals: Int,
+            code: ByteArray,
+            exceptions: List<IntArray> = emptyList()
+        ) {
             val n = utf8(name)
             val d = utf8(desc)
             val codeAttr = utf8("Code")
@@ -198,12 +206,18 @@ class JvmInterpreterCoreTest {
                     writeShort(d)
                     writeShort(1) // 1 attr: Code
                     writeShort(codeAttr)
-                    writeInt(12 + code.size)
+                    writeInt(12 + code.size + exceptions.size * 8)
                     writeShort(maxStack)
                     writeShort(maxLocals)
                     writeInt(code.size)
                     write(code)
-                    writeShort(0) // exception table
+                    writeShort(exceptions.size) // exception table
+                    for (ex in exceptions) {
+                        writeShort(ex[0])
+                        writeShort(ex[1])
+                        writeShort(ex[2])
+                        writeShort(ex[3])
+                    }
                     writeShort(0) // sub-attrs
                 }
             }.toByteArray())
@@ -377,6 +391,329 @@ class JvmInterpreterCoreTest {
                 0xB6.toByte(), (setCurrentRef ushr 8).toByte(), setCurrentRef.toByte(),
                 0xB1.toByte()
             )
+        )
+
+        return b.build()
+    }
+
+    @Test
+    fun superinstructionsLeafInliningAndIterativeFramesWithExceptionUnwinding() {
+        val jarFile = File.createTempFile("kafeme_opt_test_", ".jar")
+        val rmsDir = File.createTempFile("kafeme_opt_rms_", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val engineBytes = buildOptEngineClass()
+            ZipOutputStream(FileOutputStream(jarFile)).use { zip ->
+                zip.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
+                zip.write("Manifest-Version: 1.0\nMIDlet-Name: OptTest\nMIDlet-1: OptTest, , OptMidlet\n".toByteArray())
+                zip.closeEntry()
+
+                zip.putNextEntry(ZipEntry("OptMidlet.class"))
+                zip.write(buildOptMidletClass())
+                zip.closeEntry()
+
+                zip.putNextEntry(ZipEntry("OptEngine.class"))
+                zip.write(engineBytes)
+                zip.closeEntry()
+            }
+
+            val synth = RetroToneSynth().apply { enabled = false }
+            val vm = JvmInterpreter(
+                jarFile = jarFile,
+                screenWidth = 240,
+                screenHeight = 320,
+                synth = synth,
+                rmsRootDir = rmsDir,
+                probeMode = false
+            )
+            assertTrue(vm.loadAndStart("OptMidlet"))
+
+            val engineCls = ClassFileParser.parse(engineBytes)!!
+            val engine = vm.instantiateClass("OptEngine")!!
+
+            // 1. Verify leaf method IR classification & runtime inlining
+            val irNoop = BytecodeIrCompiler.compile(engineCls, engineCls.methods.first { it.name == "noop" })!!
+            assertEquals(LeafKind.EMPTY_VOID, irNoop.leafKind)
+            val irConst = BytecodeIrCompiler.compile(engineCls, engineCls.methods.first { it.name == "const42" })!!
+            assertEquals(LeafKind.CONST_INT, irConst.leafKind)
+            val irGetter = BytecodeIrCompiler.compile(
+                engineCls,
+                engineCls.methods.first { it.name == "getVal" },
+                resolveFieldSlot = { FieldSlot(0, VmTypeKind.INT, true) }
+            )!!
+            assertEquals(LeafKind.GET_THIS_PRIM, irGetter.leafKind)
+            val irSetter = BytecodeIrCompiler.compile(
+                engineCls,
+                engineCls.methods.first { it.name == "setVal" },
+                resolveFieldSlot = { FieldSlot(0, VmTypeKind.INT, true) }
+            )!!
+            assertEquals(LeafKind.PUT_THIS_PRIM, irSetter.leafKind)
+
+            val leafRes = vm.invokeVirtual(engine, "testLeaves", "()I", arrayOf(engine))
+            // setVal(99) -> noop() -> getVal() + const42() = 99 + 42 = 141
+            assertEquals(141, leafRes)
+
+            // 2. Verify unsigned byte reads, fixed-point shifts/masks/math, and fused array stores
+            val localBytes = byteArrayOf(0xFE.toByte(), 0x80.toByte(), 0x7F.toByte())
+            val outInts = IntArray(4)
+            val outShorts = ShortArray(4)
+            val outBytes = ByteArray(4)
+            val superRes = vm.invokeVirtual(
+                engine,
+                "testSuperOps",
+                "([B[I[S[B)I",
+                arrayOf(engine, localBytes, outInts, outShorts, outBytes)
+            )
+            // localBytes[0] & 0xFF = 254
+            // fieldBytes[1] & 0xFF = 200 (0xC8)
+            // staticBytes[0] & 0xFF = 240 (0xF0)
+            // fixed-point: ((254 << 4) >> 2) & 0xFF = (4064 >> 2) & 0xFF = 1016 & 0xFF = 248
+            // diff = 254 - 200 = 54, prod = 54 * 240 = 12960
+            // returns 248 + 12960 = 13208
+            assertEquals(13208, superRes)
+            assertEquals(248, outInts[1])
+            assertEquals(54.toShort(), outShorts[2])
+            assertEquals(0xC8.toByte(), outBytes[3])
+
+            // 3. Verify iterative call-frame stack: recursion + 80-deep chain
+            val fact10 = vm.invokeVirtual(engine, "fact", "(I)I", arrayOf(engine, 10))
+            assertEquals(3628800, fact10)
+            val deepSum = vm.invokeVirtual(engine, "sumTo", "(I)I", arrayOf(engine, 80))
+            assertEquals(3240, deepSum)
+
+            // 4. Verify exception unwinding across 3 iterative call frames (outerCatch -> midCall -> innerThrow)
+            val caught = vm.invokeVirtual(engine, "outerCatch", "(I)I", arrayOf(engine, 77))
+            // outerCatch preserves its local `x = 77` across iterative call + unwind and adds 1000 in catch!
+            assertEquals(1077, caught)
+
+            vm.stopAll()
+        } finally {
+            jarFile.delete()
+            rmsDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun nokiaDirectGraphicsLutDecodes4444And565Accurately() {
+        val jarFile = File.createTempFile("kafeme_lut_test_", ".jar")
+        val rmsDir = File.createTempFile("kafeme_lut_rms_", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            writeSyntheticTestJar(jarFile)
+            val synth = RetroToneSynth().apply { enabled = false }
+            val vm = JvmInterpreter(jarFile, 240, 320, synth, rmsDir)
+            val bridge = MidpNativeBridge(vm, rmsDir)
+            val fb = J2meFramebuffer.createOffscreen(16, 16)
+            fb.clear(0xFF000000.toInt())
+
+            // ARGB4444 with transparency:
+            // 0x0FFF -> alpha=0 (transparent, destination remains black)
+            // 0xFF00 -> opaque red (0xFFFF0000)
+            // 0xF0F0 -> opaque green (0xFF00FF00)
+            // 0xF00F -> opaque blue (0xFF0000FF)
+            val px4444 = shortArrayOf(0x0FFF.toShort(), 0xFF00.toShort(), 0xF0F0.toShort(), 0xF00F.toShort())
+            bridge.drawNokiaShortPixels(fb, px4444, true, 0, 2, 0, 0, 2, 2, 0, 4444)
+            assertEquals(0xFF000000.toInt(), fb.pixels[0])
+            assertEquals(0xFFFF0000.toInt(), fb.pixels[1])
+            assertEquals(0xFF00FF00.toInt(), fb.pixels[16])
+            assertEquals(0xFF0000FF.toInt(), fb.pixels[17])
+
+            // RGB565 with stride > width: pure white (0xFFFF) and pure red (0xF800)
+            val px565 = shortArrayOf(
+                0xFFFF.toShort(), 0xF800.toShort(), 0x0000, // row 0 (stride 3, width 2)
+                0x07E0.toShort(), 0x001F.toShort(), 0x0000  // row 1
+            )
+            bridge.drawNokiaShortPixels(fb, px565, false, 0, 3, 4, 0, 2, 2, 0, 565)
+            assertEquals(0xFFFFFFFF.toInt(), fb.pixels[4])
+            assertEquals(0xFFFF0000.toInt(), fb.pixels[5])
+            assertEquals(0xFF00FF00.toInt(), fb.pixels[16 + 4])
+            assertEquals(0xFF0000FF.toInt(), fb.pixels[16 + 5])
+
+            vm.stopAll()
+        } finally {
+            jarFile.delete()
+            rmsDir.deleteRecursively()
+        }
+    }
+
+    private fun buildOptMidletClass(): ByteArray {
+        val b = MiniClassBuilder("OptMidlet", "javax/microedition/midlet/MIDlet")
+        val superInit = b.methodRef("javax/microedition/midlet/MIDlet", "<init>", "()V")
+        b.addMethod(0x0001, "<init>", "()V", 2, 1, byteArrayOf(0x2A, 0xB7.toByte(), (superInit ushr 8).toByte(), superInit.toByte(), 0xB1.toByte()))
+        b.addMethod(0x0001, "startApp", "()V", 1, 1, byteArrayOf(0xB1.toByte()))
+        return b.build()
+    }
+
+    private fun buildOptEngineClass(): ByteArray {
+        val b = MiniClassBuilder("OptEngine", "java/lang/Object")
+        val objInit = b.methodRef("java/lang/Object", "<init>", "()V")
+        val valField = b.fieldRef("OptEngine", "val", "I")
+        val fBytesField = b.fieldRef("OptEngine", "fBytes", "[B")
+        val sBytesField = b.fieldRef("OptEngine", "sBytes", "[B")
+        val noopRef = b.methodRef("OptEngine", "noop", "()V")
+        val const42Ref = b.methodRef("OptEngine", "const42", "()I")
+        val getValRef = b.methodRef("OptEngine", "getVal", "()I")
+        val setValRef = b.methodRef("OptEngine", "setVal", "(I)V")
+        val factRef = b.methodRef("OptEngine", "fact", "(I)I")
+        val sumToRef = b.methodRef("OptEngine", "sumTo", "(I)I")
+        val midCallRef = b.methodRef("OptEngine", "midCall", "(I)I")
+        val innerThrowRef = b.methodRef("OptEngine", "innerThrow", "(I)I")
+        val rtExClass = b.classRef("java/lang/RuntimeException")
+        val rtExInit = b.methodRef("java/lang/RuntimeException", "<init>", "()V")
+
+        b.addField(0x0001, "val", "I")
+        b.addField(0x0001, "fBytes", "[B")
+        b.addField(0x0009, "sBytes", "[B") // public static
+
+        // <clinit>: sBytes = new byte[] { 0xF0 }
+        b.addMethod(
+            0x0008, "<clinit>", "()V", 4, 0,
+            byteArrayOf(
+                0x04, 0xBC.toByte(), 8, // newarray byte[1]
+                0x59, 0x03, 0x10, 0xF0.toByte(), 0x54, // dup, iconst_0, bipush -16, bastore
+                0xB3.toByte(), (sBytesField ushr 8).toByte(), sBytesField.toByte(),
+                0xB1.toByte()
+            )
+        )
+
+        // <init>: super(); fBytes = new byte[] { 0, 0xC8 }
+        b.addMethod(
+            0x0001, "<init>", "()V", 4, 1,
+            byteArrayOf(
+                0x2A, 0xB7.toByte(), (objInit ushr 8).toByte(), objInit.toByte(),
+                0x2A, 0x05, 0xBC.toByte(), 8, // newarray byte[2]
+                0x59, 0x04, 0x10, 0xC8.toByte(), 0x54, // dup, iconst_1, bipush -56 (0xC8), bastore
+                0xB5.toByte(), (fBytesField ushr 8).toByte(), fBytesField.toByte(),
+                0xB1.toByte()
+            )
+        )
+
+        // Leaf methods
+        b.addMethod(0x0001, "noop", "()V", 1, 1, byteArrayOf(0xB1.toByte()))
+        b.addMethod(0x0001, "const42", "()I", 1, 1, byteArrayOf(0x10, 42, 0xAC.toByte()))
+        b.addMethod(0x0001, "getVal", "()I", 1, 1, byteArrayOf(0x2A, 0xB4.toByte(), (valField ushr 8).toByte(), valField.toByte(), 0xAC.toByte()))
+        b.addMethod(0x0001, "setVal", "(I)V", 2, 2, byteArrayOf(0x2A, 0x1B, 0xB5.toByte(), (valField ushr 8).toByte(), valField.toByte(), 0xB1.toByte()))
+
+        // testLeaves(): setVal(99); noop(); return getVal() + const42();
+        b.addMethod(
+            0x0001, "testLeaves", "()I", 4, 1,
+            byteArrayOf(
+                0x2A, 0x10, 99, 0xB6.toByte(), (setValRef ushr 8).toByte(), setValRef.toByte(),
+                0x2A, 0xB6.toByte(), (noopRef ushr 8).toByte(), noopRef.toByte(),
+                0x2A, 0xB6.toByte(), (getValRef ushr 8).toByte(), getValRef.toByte(),
+                0x2A, 0xB6.toByte(), (const42Ref ushr 8).toByte(), const42Ref.toByte(),
+                0x60, 0xAC.toByte()
+            )
+        )
+
+        // testSuperOps(byte[] localBytes [1], int[] outI [2], short[] outS [3], byte[] outB [4])I
+        // local 5 = idx0 (0), local 6 = idx1 (1), local 7 = a, local 8 = b, local 9 = c, local 10 = fp, local 11 = diff, local 12 = idx2 (2), local 13 = idx3 (3)
+        val superCode = ByteArrayOutputStream().apply {
+            // idx0 = 0, idx1 = 1, idx2 = 2, idx3 = 3
+            write(0x03); write(0x36); write(5) // istore 5 = 0
+            write(0x04); write(0x36); write(6) // istore 6 = 1
+            write(0x05); write(0x36); write(12) // istore 12 = 2
+            write(0x06); write(0x36); write(13) // istore 13 = 3
+            // a = localBytes[idx0] & 0xFF (ALOAD_ILOAD_BALOAD_U8)
+            write(0x2B); write(0x15); write(5); write(0x33); write(0x11); write(0x00); write(0xFF); write(0x7E)
+            write(0x36); write(7)
+            // b = this.fBytes[idx1] & 0xFF (Q_ALOAD0_GETFIELD_ILOAD_BALOAD_U8)
+            write(0x2A); write(0xB4); write(fBytesField ushr 8); write(fBytesField and 0xFF)
+            write(0x15); write(6); write(0x33); write(0x11); write(0x00); write(0xFF); write(0x7E)
+            write(0x36); write(8)
+            // c = sBytes[idx0] & 0xFF (Q_GETSTATIC_ILOAD_BALOAD_U8)
+            write(0xB2); write(sBytesField ushr 8); write(sBytesField and 0xFF)
+            write(0x15); write(5); write(0x33); write(0x11); write(0x00); write(0xFF); write(0x7E)
+            write(0x36); write(9)
+            // fp = ((a << 4) >> 2) & 0xFF (ILOAD_CONST_ISHL, ILOAD_CONST_ISHR, ILOAD_CONST_IAND)
+            write(0x15); write(7); write(0x07); write(0x78) // a << 4
+            write(0x36); write(10)
+            write(0x15); write(10); write(0x05); write(0x7A) // fp >> 2
+            write(0x36); write(10)
+            write(0x15); write(10); write(0x11); write(0x00); write(0xFF); write(0x7E) // fp & 0xFF
+            write(0x36); write(10)
+            // diff = a - b (ILOAD_ILOAD_ISUB)
+            write(0x15); write(7); write(0x15); write(8); write(0x64)
+            write(0x36); write(11)
+            // outI[idx1] = fp (ALOAD_ILOAD_ILOAD_IASTORE)
+            write(0x2C); write(0x15); write(6); write(0x15); write(10); write(0x4F)
+            // outS[idx2] = diff (ALOAD_ILOAD_ILOAD_SASTORE)
+            write(0x2D); write(0x15); write(12); write(0x15); write(11); write(0x56)
+            // outB[idx3] = b (ALOAD_ILOAD_ILOAD_BASTORE)
+            write(0x19); write(4); write(0x15); write(13); write(0x15); write(8); write(0x54)
+            // return fp + (diff * c) (ILOAD_ILOAD_IMUL)
+            write(0x15); write(10)
+            write(0x15); write(11); write(0x15); write(9); write(0x68)
+            write(0x60)
+            write(0xAC)
+        }.toByteArray()
+        b.addMethod(0x0001, "testSuperOps", "([B[I[S[B)I", 6, 14, superCode)
+
+        // fact(int n): if (n <= 1) return 1; return n * fact(n - 1);
+        b.addMethod(
+            0x0001, "fact", "(I)I", 4, 2,
+            byteArrayOf(
+                0x1B, 0x04, 0xA3.toByte(), 0x00, 0x05, // iload_1, iconst_1, if_icmpgt +5 (pc 7)
+                0x04, 0xAC.toByte(), // pc 5..6: iconst_1, ireturn
+                0x1B, 0x2A, 0x1B, 0x04, 0x64, // pc 7..11: iload_1, aload_0, iload_1, iconst_1, isub
+                0xB6.toByte(), (factRef ushr 8).toByte(), factRef.toByte(), // pc 12..14
+                0x68, 0xAC.toByte() // pc 15..16: imul, ireturn
+            )
+        )
+
+        // sumTo(int n): if (n <= 0) return 0; return n + sumTo(n - 1);
+        b.addMethod(
+            0x0001, "sumTo", "(I)I", 4, 2,
+            byteArrayOf(
+                0x1B, 0x9D.toByte(), 0x00, 0x05, // iload_1, ifgt +5 (pc 6)
+                0x03, 0xAC.toByte(), // pc 4..5: iconst_0, ireturn
+                0x1B, 0x2A, 0x1B, 0x04, 0x64, // pc 6..10
+                0xB6.toByte(), (sumToRef ushr 8).toByte(), sumToRef.toByte(), // pc 11..13
+                0x60, 0xAC.toByte() // pc 14..15: iadd, ireturn
+            )
+        )
+
+        // innerThrow(int x): throw new RuntimeException();
+        b.addMethod(
+            0x0001, "innerThrow", "(I)I", 3, 2,
+            byteArrayOf(
+                0xBB.toByte(), (rtExClass ushr 8).toByte(), rtExClass.toByte(),
+                0x59,
+                0xB7.toByte(), (rtExInit ushr 8).toByte(), rtExInit.toByte(),
+                0xBF.toByte()
+            )
+        )
+
+        // midCall(int x): return innerThrow(x + 1);
+        b.addMethod(
+            0x0001, "midCall", "(I)I", 4, 2,
+            byteArrayOf(
+                0x2A, 0x1B, 0x04, 0x60,
+                0xB6.toByte(), (innerThrowRef ushr 8).toByte(), innerThrowRef.toByte(),
+                0xAC.toByte()
+            )
+        )
+
+        // outerCatch(int x): try { return midCall(x); } catch (RuntimeException e) { return x + 1000; }
+        // pc 0..5: aload_0, iload_1, invokevirtual midCall, ireturn
+        // pc 6..13: astore_2, iload_1, sipush 1000, iadd, ireturn
+        b.addMethod(
+            0x0001, "outerCatch", "(I)I", 4, 3,
+            byteArrayOf(
+                0x2A, 0x1B,
+                0xB6.toByte(), (midCallRef ushr 8).toByte(), midCallRef.toByte(),
+                0xAC.toByte(),
+                0x4D, // pc 6: astore_2
+                0x1B, // pc 7: iload_1 (must still be 77!)
+                0x11, 0x03, 0xE8.toByte(), // pc 8..10: sipush 1000
+                0x60, // pc 11: iadd
+                0xAC.toByte() // pc 12: ireturn
+            ),
+            exceptions = listOf(intArrayOf(0, 6, 6, rtExClass))
         )
 
         return b.build()

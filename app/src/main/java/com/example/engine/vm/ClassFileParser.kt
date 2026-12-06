@@ -122,6 +122,22 @@ object FastNativeId {
     const val GC_GET_KEY_STATES = 68
     const val GC_FLUSH_GRAPHICS_0 = 69
     const val THREAD_SLEEP = 70
+    const val OBJ_INIT = 71
+    const val SYS_GC = 72
+    const val DU_GET_DIRECT_GRAPHICS = 73
+    const val G_SET_FONT = 74
+    const val G_GET_FONT = 75
+    const val G_COPY_AREA = 76
+    const val G_DRAW_SUBSTRING = 77
+    const val G_DRAW_CHAR = 78
+    const val DG_FILL_TRIANGLE = 79
+    const val DG_FILL_POLYGON = 80
+    const val IMG_CREATE_RGB = 81
+    const val STR_INDEX_OF_CH_1 = 82
+    const val STR_INDEX_OF_CH_2 = 83
+    const val IS_READ_BYTES_3 = 84
+    const val IS_SKIP = 85
+    const val CANVAS_GET_GAME_ACTION = 86
 
     fun resolve(owner: String, name: String, desc: String): Int = when (owner) {
         "javax/microedition/lcdui/Graphics", "com/nokia/mid/ui/DirectGraphics" -> when (name) {
@@ -143,6 +159,11 @@ object FastNativeId {
             "fillArc" -> if (desc == "(IIIIII)V") G_FILL_ARC else NONE
             "drawLine" -> if (desc == "(IIII)V") G_DRAW_LINE else NONE
             "drawString" -> if (desc == "(Ljava/lang/String;III)V") G_DRAW_STRING else NONE
+            "drawSubstring" -> if (desc == "(Ljava/lang/String;IIIII)V") G_DRAW_SUBSTRING else NONE
+            "drawChar" -> if (desc == "(CIII)V") G_DRAW_CHAR else NONE
+            "copyArea" -> if (desc == "(IIIIIII)V") G_COPY_AREA else NONE
+            "setFont" -> if (desc == "(Ljavax/microedition/lcdui/Font;)V") G_SET_FONT else NONE
+            "getFont" -> if (desc == "()Ljavax/microedition/lcdui/Font;") G_GET_FONT else NONE
             "drawImage" -> when (desc) {
                 "(Ljavax/microedition/lcdui/Image;III)V" -> G_DRAW_IMAGE
                 "(Ljavax/microedition/lcdui/Image;IIII)V" -> DG_DRAW_IMAGE
@@ -161,12 +182,22 @@ object FastNativeId {
             "getClipHeight" -> if (desc == "()I") G_GET_CLIP_H else NONE
             "getTranslateX" -> if (desc == "()I") G_GET_TRANSLATE_X else NONE
             "getTranslateY" -> if (desc == "()I") G_GET_TRANSLATE_Y else NONE
-            "fillTriangle" -> if (desc == "(IIIIII)V") G_FILL_TRIANGLE else NONE
+            "fillTriangle" -> when (desc) {
+                "(IIIIII)V" -> G_FILL_TRIANGLE
+                "(IIIIIII)V" -> DG_FILL_TRIANGLE
+                else -> NONE
+            }
+            "fillPolygon" -> if (desc == "([II[IIII)V") DG_FILL_POLYGON else NONE
+            else -> NONE
+        }
+        "com/nokia/mid/ui/DirectUtils" -> when (name) {
+            "getDirectGraphics" -> if (desc == "(Ljavax/microedition/lcdui/Graphics;)Lcom/nokia/mid/ui/DirectGraphics;") DU_GET_DIRECT_GRAPHICS else NONE
             else -> NONE
         }
         "javax/microedition/lcdui/Image" -> when (name) {
             "getWidth" -> if (desc == "()I") IMG_GET_WIDTH else NONE
             "getHeight" -> if (desc == "()I") IMG_GET_HEIGHT else NONE
+            "createRGBImage" -> if (desc == "([IIIZ)Ljavax/microedition/lcdui/Image;") IMG_CREATE_RGB else NONE
             else -> NONE
         }
         "javax/microedition/lcdui/Canvas",
@@ -182,11 +213,21 @@ object FastNativeId {
             "getHeight" -> if (desc == "()I") CANVAS_GET_HEIGHT else NONE
             "getKeyStates" -> if (desc == "()I") GC_GET_KEY_STATES else NONE
             "flushGraphics" -> if (desc == "()V") GC_FLUSH_GRAPHICS_0 else NONE
+            "getGameAction" -> if (desc == "(I)I") CANVAS_GET_GAME_ACTION else NONE
+            else -> NONE
+        }
+        "java/lang/Object" -> when (name) {
+            "<init>" -> if (desc == "()V") OBJ_INIT else NONE
             else -> NONE
         }
         "java/lang/System" -> when (name) {
             "currentTimeMillis" -> if (desc == "()J") SYS_CURRENT_TIME_MILLIS else NONE
             "arraycopy" -> if (desc == "(Ljava/lang/Object;ILjava/lang/Object;II)V") SYS_ARRAYCOPY else NONE
+            "gc" -> if (desc == "()V") SYS_GC else NONE
+            else -> NONE
+        }
+        "java/lang/Runtime" -> when (name) {
+            "gc" -> if (desc == "()V") SYS_GC else NONE
             else -> NONE
         }
         "java/lang/Math" -> when (name) {
@@ -214,6 +255,11 @@ object FastNativeId {
             "substring" -> when (desc) {
                 "(I)Ljava/lang/String;" -> STR_SUBSTRING_1
                 "(II)Ljava/lang/String;" -> STR_SUBSTRING_2
+                else -> NONE
+            }
+            "indexOf" -> when (desc) {
+                "(I)I" -> STR_INDEX_OF_CH_1
+                "(II)I" -> STR_INDEX_OF_CH_2
                 else -> NONE
             }
             else -> NONE
@@ -249,7 +295,12 @@ object FastNativeId {
             else -> NONE
         }
         "java/io/ByteArrayInputStream", "java/io/InputStream" -> when (name) {
-            "read" -> if (desc == "()I") BAIS_READ_0 else NONE
+            "read" -> when (desc) {
+                "()I" -> BAIS_READ_0
+                "([BII)I" -> IS_READ_BYTES_3
+                else -> NONE
+            }
+            "skip" -> if (desc == "(J)J") IS_SKIP else NONE
             else -> NONE
         }
         "java/util/Random" -> when (name) {
@@ -441,7 +492,7 @@ data class ParsedClassFile(
         for (idx in 1 until constantPool.size) {
             when (val entry = constantPool[idx]) {
                 is CpEntry.ClassRef -> {
-                    val utf = (constantPool.getOrNull(entry.nameIndex) as? CpEntry.Utf8)?.value
+                    val utf = (constantPool.getOrNull(entry.nameIndex) as? CpEntry.Utf8)?.value?.intern()
                     resolvedClassNames[idx] = utf
                     if (utf != null) {
                         resolvedLdcs[idx] = VmClassToken(utf)
@@ -556,6 +607,7 @@ data class ParsedMethod(
         VmTypeKind.fromDescriptorChar(ch)
     }
     val isVoidReturn: Boolean = returnKind == VmTypeKind.VOID
+    val hasNoCat2Params: Boolean = paramKinds.none { VmTypeKind.isCategory2(it) }
     val localSlotsNeeded: Int = maxOf(
         maxLocals + 2,
         (if (isStatic) 0 else 1) + paramKinds.sumOf { if (VmTypeKind.isCategory2(it)) 2 else 1 } + 2
@@ -660,8 +712,8 @@ object ClassFileParser {
             }
 
             dis.readUnsignedShort() // access_flags
-            val thisClass = className(dis.readUnsignedShort()) ?: "UnknownClass"
-            val superClass = className(dis.readUnsignedShort())
+            val thisClass = className(dis.readUnsignedShort())?.intern() ?: "UnknownClass"
+            val superClass = className(dis.readUnsignedShort())?.intern()
 
             val interfacesCount = dis.readUnsignedShort()
             val interfaces = ArrayList<String>(interfacesCount)

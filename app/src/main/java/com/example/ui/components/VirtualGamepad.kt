@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -82,7 +85,7 @@ import kotlin.math.hypot
 
 /**
  * Material 3 Expressive Portrait 240x320 Control Deck:
- * - Top row: Material tonal pill L softkey, circular ⋮ menu button, and R softkey
+ * - Top row: Material tonal pill L softkey, circular ⋮ menu button, circular ⌨ keyboard button, and R softkey
  * - Left: Sculpted Material 3 Expressive 8-way D-pad/joystick (2,4,6,8 + diagonals 1,3,7,9)
  * - Right: Material 3 Expressive morphing diamond action cluster: Top=*, Left=5, Right=0, Bottom=#
  */
@@ -94,6 +97,8 @@ fun PortraitControlDeck(
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
     onOpenMenu: () -> Unit,
+    onToggleKeyboard: () -> Unit = {},
+    isKeyboardOpen: Boolean = false,
     modifier: Modifier = Modifier,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L,
@@ -118,12 +123,12 @@ fun PortraitControlDeck(
                 .alpha(settings.controlOpacity),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Softkey Row: L | ⋮ (three-dot menu) | R
+            // Top Softkey Row: L | ⋮ (three-dot menu) | ⌨ (keyboard) | R
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MaterialSoftKeyPill(
@@ -145,6 +150,15 @@ fun PortraitControlDeck(
                     onClick = onOpenMenu,
                     contentDesc = stringResource(R.string.cd_quick_menu),
                     testTag = "btn_emulator_menu",
+                    modifier = Modifier.size(48.dp)
+                )
+                MaterialKeyboardButton(
+                    theme = theme,
+                    hapticEnabled = settings.hapticFeedback,
+                    isActive = isKeyboardOpen,
+                    onClick = onToggleKeyboard,
+                    contentDesc = stringResource(R.string.cd_keyboard),
+                    testTag = "btn_emulator_keyboard",
                     modifier = Modifier.size(48.dp)
                 )
                 MaterialSoftKeyPill(
@@ -320,7 +334,7 @@ fun LandscapeLeftControlPanel(
 
 /**
  * Material 3 Expressive Landscape 320x240 Right Panel:
- * Full-width R softkey at top (exact same size as L + ⋮ combined on the left) + symmetric safe area
+ * ⌨ keyboard button + R softkey at top (exact mirror of L + ⋮ on the left) + symmetric safe area
  * below holding Action Cluster (default) or Joystick (when swapped).
  */
 @Composable
@@ -330,6 +344,8 @@ fun LandscapeRightControlPanel(
     pressedKeys: Set<Int>,
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
+    onToggleKeyboard: () -> Unit = {},
+    isKeyboardOpen: Boolean = false,
     modifier: Modifier = Modifier,
     endInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
@@ -359,19 +375,34 @@ fun LandscapeRightControlPanel(
                 .alpha(settings.controlOpacity),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            MaterialSoftKeyPill(
-                label = "R",
-                theme = theme,
-                isPressed = J2meKeyCode.KEY_SOFT_RIGHT in pressedKeys,
-                hapticEnabled = settings.hapticFeedback,
-                onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_RIGHT) },
-                onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_RIGHT) },
-                contentDesc = stringResource(R.string.cd_softkey_right),
-                testTag = "btn_soft_right_land",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MaterialKeyboardButton(
+                    theme = theme,
+                    hapticEnabled = settings.hapticFeedback,
+                    isActive = isKeyboardOpen,
+                    onClick = onToggleKeyboard,
+                    contentDesc = stringResource(R.string.cd_keyboard),
+                    testTag = "btn_emulator_keyboard_land",
+                    modifier = Modifier.size(48.dp)
+                )
+                MaterialSoftKeyPill(
+                    label = "R",
+                    theme = theme,
+                    isPressed = J2meKeyCode.KEY_SOFT_RIGHT in pressedKeys,
+                    hapticEnabled = settings.hapticFeedback,
+                    onPress = { onKeyDown(J2meKeyCode.KEY_SOFT_RIGHT) },
+                    onRelease = { onKeyUp(J2meKeyCode.KEY_SOFT_RIGHT) },
+                    contentDesc = stringResource(R.string.cd_softkey_right),
+                    testTag = "btn_soft_right_land",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -536,6 +567,30 @@ private fun DrawScope.drawPhysical3DKeycap(
 }
 
 @Composable
+internal fun MaterialKeyboardButton(
+    theme: ResolvedControlTheme,
+    hapticEnabled: Boolean,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    contentDesc: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true
+) {
+    MaterialCenterMenuButton(
+        theme = theme,
+        hapticEnabled = hapticEnabled,
+        onClick = onClick,
+        contentDesc = contentDesc,
+        testTag = testTag,
+        modifier = modifier,
+        interactive = interactive,
+        icon = if (isActive) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+        isActive = isActive
+    )
+}
+
+@Composable
 internal fun MaterialCenterMenuButton(
     theme: ResolvedControlTheme,
     hapticEnabled: Boolean,
@@ -543,7 +598,9 @@ internal fun MaterialCenterMenuButton(
     contentDesc: String,
     testTag: String,
     modifier: Modifier = Modifier,
-    interactive: Boolean = true
+    interactive: Boolean = true,
+    icon: ImageVector = Icons.Rounded.MoreVert,
+    isActive: Boolean = false
 ) {
     val controlHaptics = rememberControlHaptics()
     val onClickRef by rememberUpdatedState(onClick)
@@ -555,6 +612,18 @@ internal fun MaterialCenterMenuButton(
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 1400f),
         label = "menu_3d_press"
     )
+
+    val faceColor = if (isActive) {
+        lerp(theme.buttonSurface, theme.accent, 0.28f)
+    } else {
+        theme.buttonSurface
+    }
+    val outlineColor = if (isActive) theme.accent else theme.outline
+    val iconTint = if (isActive) {
+        lerp(theme.onButton, theme.accent, 0.32f)
+    } else {
+        theme.onButton
+    }
 
     Box(
         modifier = modifier
@@ -589,16 +658,16 @@ internal fun MaterialCenterMenuButton(
                 topLeft = Offset(left, 0f),
                 keySize = Size(keySide, keySide),
                 cornerRadius = CornerRadius(r, r),
-                faceColor = theme.buttonSurface,
-                outlineColor = theme.outline,
+                faceColor = faceColor,
+                outlineColor = outlineColor,
                 pressProgress = pressProgress,
                 pressedColor = theme.buttonPressed
             )
         }
         Icon(
-            imageVector = Icons.Rounded.MoreVert,
+            imageVector = icon,
             contentDescription = null,
-            tint = theme.onButton.copy(alpha = 1f - 0.12f * pressProgress),
+            tint = iconTint.copy(alpha = 1f - 0.12f * pressProgress),
             modifier = Modifier
                 .size(22.dp)
                 .offset(y = (-2f + 3.6f * pressProgress).dp)

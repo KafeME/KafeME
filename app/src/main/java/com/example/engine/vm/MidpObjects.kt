@@ -58,6 +58,27 @@ open class VmObject(
         map!![name] = value ?: NULL_SENTINEL
     }
 
+    override fun toString(): String {
+        (getField("__str") as? String)?.let { return it }
+        (getField("__sb") as? StringBuilder)?.let { return it.toString() }
+        return when (className) {
+            "java/lang/Integer",
+            "java/lang/Long",
+            "java/lang/Short",
+            "java/lang/Byte",
+            "java/lang/Float",
+            "java/lang/Double",
+            "java/lang/Boolean" -> getField("value")?.toString()
+                ?: "${className.replace('/', '.')}@${Integer.toHexString(System.identityHashCode(this))}"
+            "java/lang/Character" -> (getField("value") as? Number)?.toInt()?.toChar()?.toString() ?: ""
+            "java/util/Date" -> java.util.Date((getField("__time") as? Number)?.toLong() ?: 0L).toString()
+            "java/io/ByteArrayOutputStream" -> (getField("__baos") as? java.io.ByteArrayOutputStream)
+                ?.let { runCatching { it.toString("UTF-8") }.getOrNull() } ?: ""
+            "javax/microedition/lcdui/TextBox" -> (getField("__alertText") as? String) ?: ""
+            else -> "${className.replace('/', '.')}@${Integer.toHexString(System.identityHashCode(this))}"
+        }
+    }
+
     companion object {
         val NULL_SENTINEL = Any()
         private val EMPTY_LONG_ARRAY = LongArray(0)

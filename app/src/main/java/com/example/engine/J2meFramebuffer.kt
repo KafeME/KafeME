@@ -157,15 +157,26 @@ class J2meFramebuffer private constructor(
         return scratchPx
     }
 
-    // Reusable Canvas cache for zero-alloc copyToBitmap(target)
-    private var lastTargetBitmap: Bitmap? = null
-    private var lastTargetCanvas: Canvas? = null
+    // Reusable 4-slot Canvas cache for zero-alloc copyToBitmap(target) across a 3-bitmap presentation ring
+    private val targetBitmaps = arrayOfNulls<Bitmap>(4)
+    private val targetCanvases = arrayOfNulls<Canvas>(4)
+    private var nextTargetSlot: Int = 0
 
     @Volatile
     private var pixelsDirtyFromSkia: Boolean = false
 
     @Volatile
     private var skiaDirtyFromPixels: Boolean = false
+
+    // Lazy Skia clip/translate sync: avoids JNI restore/save/clipRect churn for off-clip culled draws
+    // and consecutive setClip/resetState/translate calls.
+    private var skiaClipDirty: Boolean = false
+    private var syncedClipX: Int = 0
+    private var syncedClipY: Int = 0
+    private var syncedClipW: Int = width
+    private var syncedClipH: Int = height
+    private var syncedTransX: Int = 0
+    private var syncedTransY: Int = 0
 
     var currentColor: Int = 0xFF000000.toInt()
         private set
@@ -219,6 +230,15 @@ class J2meFramebuffer private constructor(
             backingBitmap!!.setPixels(pixels, 0, width, 0, 0, width, height)
             skiaDirtyFromPixels = false
         }
+        if (skiaClipDirty) {
+            if (clipX != syncedClipX || clipY != syncedClipY ||
+                clipW != syncedClipW || clipH != syncedClipH ||
+                translateX != syncedTransX || translateY != syncedTransY
+            ) {
+                syncSkiaClipAndTranslate()
+            }
+            skiaClipDirty = false
+        }
         pixelsDirtyFromSkia = true
     }
 
@@ -227,10 +247,18 @@ class J2meFramebuffer private constructor(
         val c = skiaCanvas!!
         c.restoreToCount(baseSaveCount)
         c.save()
-        c.clipRect(clipX, clipY, clipX + clipW, clipY + clipH)
+        if (clipX != 0 || clipY != 0 || clipW != width || clipH != height) {
+            c.clipRect(clipX, clipY, clipX + clipW, clipY + clipH)
+        }
         if (translateX != 0 || translateY != 0) {
             c.translate(translateX.toFloat(), translateY.toFloat())
         }
+        syncedClipX = clipX
+        syncedClipY = clipY
+        syncedClipW = clipW
+        syncedClipH = clipH
+        syncedTransX = translateX
+        syncedTransY = translateY
     }
 
     fun resetState() {
@@ -244,9 +272,7 @@ class J2meFramebuffer private constructor(
         clipH = height
         currentColor = 0xFF000000.toInt()
         if (useSkia && !unchanged) {
-            val c = skiaCanvas!!
-            c.restoreToCount(baseSaveCount)
-            c.save()
+            skiaClipDirty = true
         }
     }
 
@@ -279,7 +305,7 @@ class J2meFramebuffer private constructor(
         clipY = y0
         clipW = newW
         clipH = newH
-        syncSkiaClipAndTranslate()
+        if (useSkia) skiaClipDirty = true
     }
 
     fun clipRect(x: Int, y: Int, w: Int, h: Int) {
@@ -296,16 +322,14 @@ class J2meFramebuffer private constructor(
         clipY = ny0
         clipW = newW
         clipH = newH
-        syncSkiaClipAndTranslate()
+        if (useSkia) skiaClipDirty = true
     }
 
     fun translate(dx: Int, dy: Int) {
         if (dx == 0 && dy == 0) return
         translateX += dx
         translateY += dy
-        if (useSkia) {
-            skiaCanvas!!.translate(dx.toFloat(), dy.toFloat())
-        }
+        if (useSkia) skiaClipDirty = true
     }
 
     fun clear(argb: Int) {
@@ -901,11 +925,10 @@ class J2meFramebuffer private constructor(
                 6 -> { m.setRotate(270f); m.postTranslate(0f, fw) }
                 7 -> { m.setScale(-1f, 1f); m.postRotate(90f); m.postTranslate(fh, fw) }
             }
+            m.postTranslate(x.toFloat(), y.toFloat())
             sr.set(0, 0, w, h)
             dr.set(0, 0, w, h)
             c.save()
-            c.clipRect(x, y, x + outW, y + outH)
-            c.translate(x.toFloat(), y.toFloat())
             c.concat(m)
             c.drawBitmap(scratchBmp, sr, dr, paint)
             c.restore()
@@ -1080,14 +1103,13 @@ class J2meFramebuffer private constructor(
                 }
             }
 
+            m.postTranslate(dstX.toFloat(), dstY.toFloat())
             val dxOff = safeSrcX - srcX
             val dyOff = safeSrcY - srcY
             sr.set(effSrcX, effSrcY, effEndX, effEndY)
             dr.set(dxOff, dyOff, dxOff + rw, dyOff + rh)
 
             c.save()
-            c.clipRect(dstX, dstY, dstX + outW, dstY + outH)
-            c.translate(dstX.toFloat(), dstY.toFloat())
             c.concat(m)
             c.drawBitmap(effectiveBitmap, sr, dr, paint)
             c.restore()
@@ -1487,15 +1509,21 @@ class J2meFramebuffer private constructor(
         if (useSkia && other.useSkia) {
             other.syncSkiaFromPixels()
             val c = skiaCanvas!!
-            val identityState = translateX == 0 && translateY == 0 &&
-                clipX == 0 && clipY == 0 && clipW == width && clipH == height
-            if (identityState) {
+            val syncedIdentity = syncedTransX == 0 && syncedTransY == 0 &&
+                syncedClipX == 0 && syncedClipY == 0 && syncedClipW == width && syncedClipH == height
+            if (syncedIdentity) {
                 c.drawBitmap(other.backingBitmap!!, 0f, 0f, opaqueBitmapPaint)
             } else {
                 c.restoreToCount(baseSaveCount)
                 c.save()
+                syncedClipX = 0
+                syncedClipY = 0
+                syncedClipW = width
+                syncedClipH = height
+                syncedTransX = 0
+                syncedTransY = 0
                 c.drawBitmap(other.backingBitmap!!, 0f, 0f, opaqueBitmapPaint)
-                syncSkiaClipAndTranslate()
+                skiaClipDirty = true
             }
             skiaDirtyFromPixels = false
             pixelsDirtyFromSkia = true
@@ -1518,22 +1546,29 @@ class J2meFramebuffer private constructor(
         if (x0 >= x1 || y0 >= y1) return
         if (useSkia && other.useSkia) {
             other.syncSkiaFromPixels()
-            prepareSkiaWrite()
+            syncSkiaFromPixels()
             val c = skiaCanvas!!
             val sr = srcRect!!
             val dr = dstRect!!
             sr.set(x0, y0, x1, y1)
             dr.set(x0, y0, x1, y1)
-            val identityState = translateX == 0 && translateY == 0 &&
-                clipX == 0 && clipY == 0 && clipW == width && clipH == height
-            if (identityState) {
+            val syncedIdentity = syncedTransX == 0 && syncedTransY == 0 &&
+                syncedClipX == 0 && syncedClipY == 0 && syncedClipW == width && syncedClipH == height
+            if (syncedIdentity) {
                 c.drawBitmap(other.backingBitmap!!, sr, dr, opaqueBitmapPaint)
             } else {
                 c.restoreToCount(baseSaveCount)
                 c.save()
+                syncedClipX = 0
+                syncedClipY = 0
+                syncedClipW = width
+                syncedClipH = height
+                syncedTransX = 0
+                syncedTransY = 0
                 c.drawBitmap(other.backingBitmap!!, sr, dr, opaqueBitmapPaint)
-                syncSkiaClipAndTranslate()
+                skiaClipDirty = true
             }
+            pixelsDirtyFromSkia = true
             return
         }
         if (other.useSkia) other.syncPixelsFromSkia()
@@ -1549,13 +1584,19 @@ class J2meFramebuffer private constructor(
     fun copyToBitmap(target: Bitmap) {
         if (useSkia) {
             syncSkiaFromPixels()
-            val c = if (lastTargetBitmap === target && lastTargetCanvas != null) {
-                lastTargetCanvas!!
-            } else {
-                Canvas(target).also {
-                    lastTargetBitmap = target
-                    lastTargetCanvas = it
+            var c: Canvas? = null
+            for (i in 0 until 4) {
+                if (targetBitmaps[i] === target) {
+                    c = targetCanvases[i]
+                    break
                 }
+            }
+            if (c == null) {
+                val slot = nextTargetSlot and 3
+                nextTargetSlot = slot + 1
+                c = Canvas(target)
+                targetBitmaps[slot] = target
+                targetCanvases[slot] = c
             }
             c.drawBitmap(backingBitmap!!, 0f, 0f, opaqueBitmapPaint)
             return

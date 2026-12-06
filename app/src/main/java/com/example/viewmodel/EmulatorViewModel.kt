@@ -531,6 +531,14 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onRawKeyDown(keyCode: Int) {
+        activeMidlet?.rawKeyPressed(keyCode)
+    }
+
+    fun onRawKeyUp(keyCode: Int) {
+        activeMidlet?.rawKeyReleased(keyCode)
+    }
+
     fun saveAndExitToLibrary(exitedByGame: Boolean = false) {
         if (!exitInProgress.compareAndSet(false, true)) return
         val sessionTitle = _activeSession.value?.game?.title
