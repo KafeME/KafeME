@@ -11,14 +11,20 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.example.data.model.AppColorStyle
+import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.EmulatorSettings
+
+val LocalAppStyle = compositionLocalOf { AppStyle.KAFEME }
+val LocalIsDarkTheme = compositionLocalOf { true }
 
 private val DarkColorScheme = darkColorScheme(
     primary = M3PrimaryDark,
@@ -225,9 +231,71 @@ private fun ColorScheme.withPureBlackSurfaces(): ColorScheme = copy(
     outlineVariant = Color(0xFF2D2E35)
 )
 
+/**
+ * Apple iOS 26 Liquid Glass surface hierarchy:
+ * - Light mode: Clean iOS systemGroupedBackground (#F2F2F7) canvas with crisp solid white (#FFFFFF)
+ *   content cards, crisp secondary labels (#6C6C70), and Apple iOS Blue accent by default.
+ * - Dark mode: Pure AMOLED #000000 canvas with clean Apple dark grouped cards (#1C1C1E).
+ */
+private fun ColorScheme.withLiquidGlassSurfaces(
+    darkTheme: Boolean,
+    useDefaultAppleBlue: Boolean
+): ColorScheme {
+    val withSurfaces = if (darkTheme) {
+        copy(
+            background = Color(0xFF000000),
+            onBackground = Color(0xFFFFFFFF),
+            surface = Color(0xFF000000),
+            onSurface = Color(0xFFFFFFFF),
+            onSurfaceVariant = Color(0xFF8E8E93),
+            surfaceContainerLowest = Color(0xFF000000),
+            surfaceContainerLow = Color(0xFF141416),
+            surfaceContainer = Color(0xFF1C1C1E),
+            surfaceContainerHigh = Color(0xFF2C2C2E),
+            surfaceContainerHighest = Color(0xFF3A3A3C),
+            surfaceVariant = Color(0xFF2C2C2E),
+            outlineVariant = Color(0xFF38383A)
+        )
+    } else {
+        copy(
+            background = Color(0xFFE6E6EC),
+            onBackground = Color(0xFF000000),
+            surface = Color(0xFFE6E6EC),
+            onSurface = Color(0xFF000000),
+            onSurfaceVariant = Color(0xFF5C5C62),
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFFFFFFF),
+            surfaceContainer = Color(0xFFFFFFFF),
+            surfaceContainerHigh = Color(0xFFDADAE2),
+            surfaceContainerHighest = Color(0xFFCECED8),
+            surfaceVariant = Color(0xFFDADAE2),
+            outlineVariant = Color(0xFFC2C2CC)
+        )
+    }
+    if (!useDefaultAppleBlue) return withSurfaces
+    return if (darkTheme) {
+        withSurfaces.copy(
+            primary = Color(0xFF0A84FF),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFF003B73),
+            onPrimaryContainer = Color(0xFFD6EAFF),
+            tertiary = Color(0xFF5AC8FA)
+        )
+    } else {
+        withSurfaces.copy(
+            primary = Color(0xFF007AFF),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDCEEFF),
+            onPrimaryContainer = Color(0xFF003366),
+            tertiary = Color(0xFF32ADE6)
+        )
+    }
+}
+
 @Composable
 fun KafeMETheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
+    appStyle: AppStyle = AppStyle.KAFEME,
     colorStyle: AppColorStyle = AppColorStyle.MATERIAL_YOU,
     accentColorArgb: Int = EmulatorSettings.NO_ACCENT_COLOR_ARGB,
     pureBlackBackground: Boolean = false,
@@ -261,16 +329,29 @@ fun KafeMETheme(
         }
     }
 
-    val colorScheme = if (useDark && pureBlackBackground) {
-        remember(baseScheme) { baseScheme.withPureBlackSurfaces() }
-    } else {
-        baseScheme
+    val useDefaultAppleBlue = appStyle == AppStyle.LIQUID_GLASS &&
+        colorStyle == AppColorStyle.MONOCHROME &&
+        accentColorArgb == EmulatorSettings.NO_ACCENT_COLOR_ARGB
+
+    val colorScheme = when {
+        appStyle == AppStyle.LIQUID_GLASS -> remember(baseScheme, useDark, useDefaultAppleBlue) {
+            baseScheme.withLiquidGlassSurfaces(useDark, useDefaultAppleBlue)
+        }
+        useDark && pureBlackBackground -> remember(baseScheme) {
+            baseScheme.withPureBlackSurfaces()
+        }
+        else -> baseScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = KafeTypography,
-        shapes = KafeExpressiveShapes,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalAppStyle provides appStyle,
+        LocalIsDarkTheme provides useDark
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = KafeTypography,
+            shapes = KafeExpressiveShapes,
+            content = content
+        )
+    }
 }

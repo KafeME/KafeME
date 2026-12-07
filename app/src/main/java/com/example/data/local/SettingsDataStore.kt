@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppColorStyle
+import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.DiamondButtonMapping
@@ -49,6 +50,7 @@ class SettingsDataStore(private val context: Context) {
         val ENABLE_RETRO_AUDIO = booleanPreferencesKey("enable_retro_audio")
         val AUTO_SAVE_ENABLED = booleanPreferencesKey("auto_save_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val APP_STYLE = stringPreferencesKey("app_style")
         val COLOR_STYLE = stringPreferencesKey("app_color_style")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val APP_ACCENT_COLOR = intPreferencesKey("app_accent_color_argb")
@@ -131,6 +133,9 @@ class SettingsDataStore(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]
                 ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
                 ?: AppThemeMode.DARK,
+            appStyle = prefs[Keys.APP_STYLE]
+                ?.let { runCatching { AppStyle.valueOf(it) }.getOrNull() }
+                ?: AppStyle.KAFEME,
             colorStyle = prefs[Keys.COLOR_STYLE]
                 ?.let { runCatching { AppColorStyle.valueOf(it) }.getOrNull() }
                 ?: AppColorStyle.MATERIAL_YOU,
@@ -179,6 +184,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.ENABLE_RETRO_AUDIO] = next.enableRetroAudio
             prefs[Keys.AUTO_SAVE_ENABLED] = next.autoSaveEnabled
             prefs[Keys.THEME_MODE] = next.themeMode.name
+            prefs[Keys.APP_STYLE] = next.appStyle.name
             prefs[Keys.COLOR_STYLE] = next.colorStyle.name
             prefs[Keys.DYNAMIC_COLOR] = next.colorStyle == AppColorStyle.MATERIAL_YOU
             prefs[Keys.APP_ACCENT_COLOR] = if (next.appAccentColorArgb == EmulatorSettings.NO_ACCENT_COLOR_ARGB) {

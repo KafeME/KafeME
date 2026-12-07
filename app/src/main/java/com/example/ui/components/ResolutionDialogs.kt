@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,37 +22,65 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.engine.JarValidationResult
+import com.example.ui.theme.AdaptiveAppButton
+import com.example.ui.theme.AdaptiveAppCard
+import com.example.ui.theme.AdaptiveAppDialog
+import com.example.ui.theme.AdaptiveGlassBadge
+import com.example.ui.theme.GlassButtonVariant
+import com.example.ui.theme.isLiquidGlassStyle
+import com.example.ui.theme.liquidGlassSurface
 
 /**
- * Material 3 Expressive Rejection Dialog displayed when a game fails KafeME's
- * strict 240x320 Portrait or 320x240 Landscape resolution guard.
+ * Rejection Dialog displayed when a game fails KafeME's strict 240x320 Portrait or 320x240 Landscape
+ * resolution guard. Adapts automatically to KafeME Material 3 Expressive or Liquid Glass.
  */
 @Composable
 fun ResolutionRejectedDialog(
     rejection: JarValidationResult.Rejected,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    val liquid = isLiquidGlassStyle()
+    AdaptiveAppDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(32.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.size(56.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Block,
-                    contentDescription = stringResource(R.string.resolution_rejected_title),
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(14.dp)
-                )
+            if (liquid) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .liquidGlassSurface(
+                            shape = CircleShape,
+                            isDestructive = true,
+                            isElevated = true,
+                            lensClarity = 0.2f
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Block,
+                        contentDescription = stringResource(R.string.resolution_rejected_title),
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Block,
+                        contentDescription = stringResource(R.string.resolution_rejected_title),
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
             }
         },
         title = {
@@ -71,17 +98,11 @@ fun ResolutionRejectedDialog(
                 )
 
                 if (!rejection.detectedResolution.isNullOrBlank()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
-                    ) {
-                        Text(
-                            text = "Detected: ${rejection.detectedResolution}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
+                    AdaptiveGlassBadge(
+                        text = "Detected: ${rejection.detectedResolution}",
+                        isTinted = false,
+                        isDestructive = true
+                    )
                 }
 
                 Text(
@@ -102,9 +123,10 @@ fun ResolutionRejectedDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
+                    AdaptiveAppCard(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        isTinted = true,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.weight(1f)
                     ) {
                         Row(
@@ -115,20 +137,21 @@ fun ResolutionRejectedDialog(
                             Icon(
                                 imageVector = Icons.Rounded.StayCurrentPortrait,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                tint = if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "240×320",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                color = if (liquid) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
 
-                    Surface(
+                    AdaptiveAppCard(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        isTinted = true,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.weight(1f)
                     ) {
                         Row(
@@ -139,13 +162,13 @@ fun ResolutionRejectedDialog(
                             Icon(
                                 imageVector = Icons.Rounded.StayCurrentLandscape,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                tint = if (liquid) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "320×240",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                color = if (liquid) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
@@ -153,9 +176,9 @@ fun ResolutionRejectedDialog(
             }
         },
         confirmButton = {
-            Button(
+            AdaptiveAppButton(
                 onClick = onDismiss,
-                shape = CircleShape,
+                variant = GlassButtonVariant.PRIMARY_TINTED,
                 modifier = Modifier.testTag("dialog_rejection_dismiss")
             ) {
                 Text(stringResource(R.string.resolution_rejected_action))

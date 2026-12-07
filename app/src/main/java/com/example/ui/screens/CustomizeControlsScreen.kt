@@ -82,6 +82,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +106,14 @@ import com.example.ui.components.MaterialSoftKeyPill
 import com.example.ui.components.ResolvedControlTheme
 import com.example.ui.components.SegmentedButtonOption
 import com.example.ui.components.rememberResolvedControlTheme
+import com.example.ui.theme.AdaptiveAppButton
+import com.example.ui.theme.AdaptiveAppCard
+import com.example.ui.theme.AdaptiveAppSlider
+import com.example.ui.theme.AdaptiveAppSwitch
+import com.example.ui.theme.AdaptiveCircleIconButton
+import com.example.ui.theme.GlassButtonVariant
+import com.example.ui.theme.SwiftUiCheckmarkButton
+import com.example.ui.theme.isLiquidGlassStyle
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -499,6 +509,7 @@ private fun CustomizerInspectorPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val liquid = isLiquidGlassStyle()
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -507,20 +518,13 @@ private fun CustomizerInspectorPanel(
         verticalArrangement = Arrangement.spacedBy(if (isLandscapeMode) 8.dp else 12.dp)
     ) {
         // Header Row: Back + Title + Done
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(
+        if (liquid) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                AdaptiveCircleIconButton(
                     onClick = onClose,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("btn_customizer_back")
+                    buttonTestTag = "btn_customizer_back",
+                    size = 42.dp,
+                    modifier = Modifier.align(Alignment.CenterStart)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -528,25 +532,73 @@ private fun CustomizerInspectorPanel(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
                 Text(
                     text = "Customize Controls",
-                    style = if (isLandscapeMode) {
-                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    } else {
-                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-                    },
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = if (isLandscapeMode) 16.sp else 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.25).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 52.dp)
+                )
+
+                SwiftUiCheckmarkButton(
+                    onClick = onClose,
+                    contentDescription = "Done",
+                    size = 42.dp,
+                    iconSize = 21.dp,
+                    buttonTestTag = "btn_customizer_done",
+                    modifier = Modifier.align(Alignment.CenterEnd)
                 )
             }
-
-            Button(
-                onClick = onClose,
-                shape = CircleShape,
-                modifier = Modifier.testTag("btn_customizer_done")
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Done")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AdaptiveCircleIconButton(
+                        onClick = onClose,
+                        buttonTestTag = "btn_customizer_back",
+                        size = 42.dp
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "Customize Controls",
+                        style = if (isLandscapeMode) {
+                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                        } else {
+                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
+                        },
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                AdaptiveAppButton(
+                    onClick = onClose,
+                    variant = GlassButtonVariant.PRIMARY_TINTED,
+                    modifier = Modifier.testTag("btn_customizer_done")
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Done")
+                }
             }
         }
 
@@ -573,9 +625,9 @@ private fun CustomizerInspectorPanel(
 
         // Landscape Swap Sides Action (Joystick ↔ Action Buttons)
         if (isLandscapeMode) {
-            FilledTonalButton(
+            AdaptiveAppButton(
                 onClick = onToggleLandscapeSwapSides,
-                shape = CircleShape,
+                variant = GlassButtonVariant.TONAL_GLASS,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("btn_landscape_swap_sides")
@@ -594,9 +646,8 @@ private fun CustomizerInspectorPanel(
         }
 
         // Global Control Opacity & Per-Group Settings (Joystick vs 5 * # 0)
-        Surface(
+        AdaptiveAppCard(
             shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -622,7 +673,7 @@ private fun CustomizerInspectorPanel(
                     )
                 }
 
-                Slider(
+                AdaptiveAppSlider(
                     value = controlOpacity.coerceIn(0.45f, 1.0f),
                     onValueChange = onControlOpacityChange,
                     valueRange = 0.45f..1.0f,
@@ -666,7 +717,7 @@ private fun CustomizerInspectorPanel(
                     )
                 }
 
-                Slider(
+                AdaptiveAppSlider(
                     value = activeScale.coerceIn(ControlLayoutSolver.MIN_SCALE, ControlLayoutSolver.MAX_SCALE),
                     onValueChange = onScaleChange,
                     onValueChangeFinished = onScaleChangeFinished,
@@ -697,17 +748,10 @@ private fun CustomizerInspectorPanel(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
+                        AdaptiveAppSwitch(
                             checked = showJoystickKeyHints,
                             onCheckedChange = onToggleJoystickHints,
-                            thumbContent = {
-                                Icon(
-                                    imageVector = if (showJoystickKeyHints) Icons.Rounded.Check else Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(SwitchDefaults.IconSize)
-                                )
-                            },
-                            modifier = Modifier.testTag("switch_joystick_hints")
+                            testTag = "switch_joystick_hints"
                         )
                     }
                 }
@@ -760,9 +804,9 @@ private fun CustomizerInspectorPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            FilledTonalButton(
+            AdaptiveAppButton(
                 onClick = onReset,
-                shape = CircleShape,
+                variant = GlassButtonVariant.TONAL_GLASS,
                 modifier = Modifier.testTag("btn_customizer_reset")
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))

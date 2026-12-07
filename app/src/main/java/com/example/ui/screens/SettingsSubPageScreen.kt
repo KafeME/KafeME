@@ -2,8 +2,13 @@ package com.example.ui.screens
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,20 +57,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AppColorStyle
+import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
@@ -76,6 +86,15 @@ import com.example.ui.components.ExpressiveColorPaletteGrid
 import com.example.ui.components.ExpressiveSegmentedButtonRow
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.components.SegmentedButtonOption
+import com.example.ui.theme.AdaptiveAppButton
+import com.example.ui.theme.AdaptiveAppCard
+import com.example.ui.theme.AdaptiveAppSlider
+import com.example.ui.theme.AdaptiveAppSwitch
+import com.example.ui.theme.AdaptiveCircleIconButton
+import com.example.ui.theme.AdaptiveGlassBadge
+import com.example.ui.theme.GlassButtonVariant
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.isLiquidGlassStyle
 import com.example.viewmodel.SettingsSubPage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -97,6 +116,7 @@ fun SettingsSubPageScreen(
     page: SettingsSubPage,
     settings: EmulatorSettings,
     onBack: () -> Unit,
+    onSelectAppStyle: (AppStyle) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onSelectColorStyle: (AppColorStyle) -> Unit,
     onSelectAppAccentColor: (Int) -> Unit,
@@ -120,6 +140,9 @@ fun SettingsSubPageScreen(
 ) {
     BackHandler { onBack() }
 
+    val liquid = isLiquidGlassStyle()
+    val isDark = LocalIsDarkTheme.current
+    val iosSectionHeaderColor = if (isDark) Color(0xFF8E8E93) else Color(0xFF6D6D72)
     val listState = rememberLazyListState()
     val pageTitle = when (page) {
         SettingsSubPage.APPEARANCE -> "Appearance"
@@ -130,30 +153,25 @@ fun SettingsSubPageScreen(
 
     ProgressiveBlurScrollContainer(
         listState = listState,
-        progressiveBlurEnabled = settings.progressiveBlur,
+        progressiveBlurEnabled = settings.effectiveProgressiveBlur,
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (liquid) Modifier else Modifier.background(MaterialTheme.colorScheme.background)
+            )
             .testTag("settings_subpage_${page.name.lowercase()}"),
         header = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(48.dp)
+            if (liquid) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    IconButton(
+                    AdaptiveCircleIconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("btn_settings_subpage_back")
+                        buttonTestTag = "btn_settings_subpage_back",
+                        modifier = Modifier.align(Alignment.CenterStart)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -161,19 +179,55 @@ fun SettingsSubPageScreen(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                }
 
-                Text(
-                    text = pageTitle,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                    Text(
+                        text = pageTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.25).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 60.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AdaptiveCircleIconButton(
+                        onClick = onBack,
+                        buttonTestTag = "btn_settings_subpage_back"
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Text(
+                        text = pageTitle,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     ) { topContentPadding ->
@@ -197,26 +251,77 @@ fun SettingsSubPageScreen(
             ) {
                 when (page) {
                     SettingsSubPage.APPEARANCE -> {
-                        item(key = "appearance_section_header") {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Palette,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                        item(key = "appearance_app_style_card") {
+                            SubPageSectionCard {
                                 Text(
-                                    text = "Theme",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp
-                                    ),
+                                    text = "App Style",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Text(
+                                    text = if (settings.isLiquidGlass) {
+                                        "Refractive optical glass with adaptive canvas & progressive blur always active"
+                                    } else {
+                                        "Expressive Material 3 tactile surfaces and connected controls"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                ExpressiveSegmentedButtonRow(
+                                    options = listOf(
+                                        SegmentedButtonOption(
+                                            value = AppStyle.KAFEME,
+                                            label = AppStyle.KAFEME.label,
+                                            icon = Icons.Outlined.Palette,
+                                            testTag = "app_style_kafeme"
+                                        ),
+                                        SegmentedButtonOption(
+                                            value = AppStyle.LIQUID_GLASS,
+                                            label = AppStyle.LIQUID_GLASS.label,
+                                            icon = Icons.Outlined.WaterDrop,
+                                            testTag = "app_style_liquid_glass"
+                                        )
+                                    ),
+                                    selectedValue = settings.appStyle,
+                                    onSelect = onSelectAppStyle
+                                )
+                            }
+                        }
+
+                        item(key = "appearance_section_header") {
+                            if (liquid) {
+                                Text(
+                                    text = "THEME",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        letterSpacing = 0.45.sp
+                                    ),
+                                    color = iosSectionHeaderColor,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Palette,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Theme",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 
@@ -282,15 +387,19 @@ fun SettingsSubPageScreen(
 
                         if (settings.colorStyle == AppColorStyle.MONOCHROME) {
                             item(key = "appearance_monochrome_accent_and_black") {
+                                val showPureBlack = !settings.isLiquidGlass
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Surface(
-                                        shape = RoundedCornerShape(
-                                            topStart = 24.dp,
-                                            topEnd = 24.dp,
-                                            bottomStart = 6.dp,
-                                            bottomEnd = 6.dp
-                                        ),
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                    AdaptiveAppCard(
+                                        shape = if (showPureBlack) {
+                                            RoundedCornerShape(
+                                                topStart = 24.dp,
+                                                topEnd = 24.dp,
+                                                bottomStart = 6.dp,
+                                                bottomEnd = 6.dp
+                                            )
+                                        } else {
+                                            RoundedCornerShape(24.dp)
+                                        },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
@@ -309,19 +418,21 @@ fun SettingsSubPageScreen(
                                         }
                                     }
 
-                                    PureBlackSwitchCard(
-                                        checked = settings.pureBlackBackground,
-                                        onCheckedChange = onTogglePureBlackBackground,
-                                        shape = RoundedCornerShape(
-                                            topStart = 6.dp,
-                                            topEnd = 6.dp,
-                                            bottomStart = 24.dp,
-                                            bottomEnd = 24.dp
+                                    if (showPureBlack) {
+                                        PureBlackSwitchCard(
+                                            checked = settings.pureBlackBackground,
+                                            onCheckedChange = onTogglePureBlackBackground,
+                                            shape = RoundedCornerShape(
+                                                topStart = 6.dp,
+                                                topEnd = 6.dp,
+                                                bottomStart = 24.dp,
+                                                bottomEnd = 24.dp
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                             }
-                        } else {
+                        } else if (!settings.isLiquidGlass) {
                             item(key = "appearance_pure_black_only") {
                                 PureBlackSwitchCard(
                                     checked = settings.pureBlackBackground,
@@ -418,7 +529,7 @@ fun SettingsSubPageScreen(
                                     )
 
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                                     )
 
                                     AmbientSliderRow(
@@ -436,7 +547,7 @@ fun SettingsSubPageScreen(
                                     )
 
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                                     )
 
                                     AmbientSliderRow(
@@ -452,9 +563,9 @@ fun SettingsSubPageScreen(
                             }
 
                             item(key = "ambient_reset_default") {
-                                FilledTonalButton(
+                                AdaptiveAppButton(
                                     onClick = onResetAmbientSettings,
-                                    shape = CircleShape,
+                                    variant = GlassButtonVariant.TONAL_GLASS,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
@@ -498,29 +609,14 @@ fun SettingsSubPageScreen(
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (settings.shaderPreset.supportsIntensity) {
-                                            MaterialTheme.colorScheme.primaryContainer
+                                    AdaptiveGlassBadge(
+                                        text = if (settings.shaderPreset.supportsIntensity) {
+                                            "${(settings.shaderIntensity * 100f).roundToInt()}%"
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest
-                                        }
-                                    ) {
-                                        Text(
-                                            text = if (settings.shaderPreset.supportsIntensity) {
-                                                "${(settings.shaderIntensity * 100f).roundToInt()}%"
-                                            } else {
-                                                "Fixed"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (settings.shaderPreset.supportsIntensity) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
+                                            "Fixed"
+                                        },
+                                        isTinted = settings.shaderPreset.supportsIntensity
+                                    )
                                 }
                                 Text(
                                     text = if (settings.shaderPreset.supportsIntensity) {
@@ -531,7 +627,7 @@ fun SettingsSubPageScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Slider(
+                                AdaptiveAppSlider(
                                     value = settings.shaderIntensity.coerceIn(0f, 1.0f),
                                     onValueChange = onShaderIntensityChange,
                                     valueRange = 0f..1.0f,
@@ -544,25 +640,39 @@ fun SettingsSubPageScreen(
                         }
 
                         item(key = "shaders_presets_header") {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Tune,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            if (liquid) {
                                 Text(
-                                    text = "OpenGL ES 2.0/3.0 Shaders",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp
+                                    text = "OPENGL ES 2.0/3.0 SHADERS",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        letterSpacing = 0.45.sp
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = iosSectionHeaderColor,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
                                 )
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "OpenGL ES 2.0/3.0 Shaders",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
 
@@ -570,67 +680,174 @@ fun SettingsSubPageScreen(
                             val builtInPresets = remember {
                                 ShaderPreset.entries.filter { it != ShaderPreset.CUSTOM_GLSL }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                builtInPresets.forEachIndexed { idx, preset ->
-                                    val selected = settings.shaderPreset == preset
-                                    val shape = segmentedItemShape(idx, builtInPresets.size)
-                                    Surface(
-                                        onClick = { onSelectShaderPreset(preset) },
-                                        shape = shape,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("shader_preset_${preset.name.lowercase()}")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            if (liquid) {
+                                // Native SwiftUI iOS 26/27 inset-grouped picker list:
+                                // Single unified rounded card, crisp inset hairline dividers,
+                                // and unboxed spring-animated Apple Blue checkmark on selection.
+                                val dividerColor = if (isDark) Color(0xFF38383A) else Color(0xFFC2C2CC)
+                                val dividerThickness = if (isDark) 0.65.dp else 0.9.dp
+                                AdaptiveAppCard(
+                                    shape = RoundedCornerShape(26.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        builtInPresets.forEachIndexed { idx, preset ->
+                                            val selected = settings.shaderPreset == preset
+                                            val interactionSource = remember { MutableInteractionSource() }
+                                            val pressed by interactionSource.collectIsPressedAsState()
+                                            val checkScale by animateFloatAsState(
+                                                targetValue = if (selected) 1f else 0.55f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.58f,
+                                                    stiffness = 560f
+                                                ),
+                                                label = "swiftui_shader_check_scale_${preset.name}"
+                                            )
+                                            val checkAlpha by animateFloatAsState(
+                                                targetValue = if (selected) 1f else 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.85f,
+                                                    stiffness = 520f
+                                                ),
+                                                label = "swiftui_shader_check_alpha_${preset.name}"
+                                            )
+                                            val pressHighlight = if (pressed) {
+                                                if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(pressHighlight)
+                                                    .clickable(
+                                                        interactionSource = interactionSource,
+                                                        indication = ripple(bounded = true),
+                                                        role = Role.RadioButton,
+                                                        onClick = { onSelectShaderPreset(preset) }
+                                                    )
+                                                    .testTag("shader_preset_${preset.name.lowercase()}")
                                             ) {
-                                                Text(
-                                                    text = preset.label,
-                                                    style = MaterialTheme.typography.titleMedium.copy(
-                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                                    ),
-                                                    color = if (selected) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = preset.label,
+                                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                                fontSize = 16.sp,
+                                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = preset.subtitle,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
                                                     }
-                                                )
-                                                Text(
-                                                    text = preset.subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = if (selected) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    Box(
+                                                        modifier = Modifier.size(24.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (checkAlpha > 0.01f) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = if (selected) "Selected" else null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier
+                                                                    .size(22.dp)
+                                                                    .graphicsLayer {
+                                                                        scaleX = checkScale
+                                                                        scaleY = checkScale
+                                                                        alpha = checkAlpha
+                                                                    }
+                                                            )
+                                                        }
                                                     }
+                                                }
+                                            }
+                                            if (idx < builtInPresets.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(start = 18.dp, end = 16.dp),
+                                                    thickness = dividerThickness,
+                                                    color = dividerColor
                                                 )
                                             }
-                                            if (selected) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(26.dp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    builtInPresets.forEachIndexed { idx, preset ->
+                                        val selected = settings.shaderPreset == preset
+                                        val shape = segmentedItemShape(idx, builtInPresets.size)
+                                        AdaptiveAppCard(
+                                            onClick = { onSelectShaderPreset(preset) },
+                                            shape = shape,
+                                            isTinted = selected,
+                                            containerColor = if (selected) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("shader_preset_${preset.name.lowercase()}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Selected",
-                                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
+                                                    Text(
+                                                        text = preset.label,
+                                                        style = MaterialTheme.typography.titleMedium.copy(
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                    Text(
+                                                        text = preset.subtitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                }
+                                                if (selected) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = "Selected",
+                                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -669,56 +886,121 @@ fun SettingsSubPageScreen(
                                 }
 
                                 if (hasCustom) {
-                                    Surface(
-                                        onClick = { onSelectShaderPreset(ShaderPreset.CUSTOM_GLSL) },
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (customSelected) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("shader_preset_custom_glsl")
-                                    ) {
-                                        Row(
+                                    if (liquid) {
+                                        val customCheckScale by animateFloatAsState(
+                                            targetValue = if (customSelected) 1f else 0.55f,
+                                            animationSpec = spring(dampingRatio = 0.58f, stiffness = 560f),
+                                            label = "swiftui_custom_shader_check_scale"
+                                        )
+                                        val customCheckAlpha by animateFloatAsState(
+                                            targetValue = if (customSelected) 1f else 0f,
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+                                            label = "swiftui_custom_shader_check_alpha"
+                                        )
+                                        Surface(
+                                            onClick = { onSelectShaderPreset(ShaderPreset.CUSTOM_GLSL) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (isDark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                .testTag("shader_preset_custom_glsl")
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = settings.customShaderName.ifBlank { "Custom GLSL" },
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = if (customSelected) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = if (customSelected) "Active custom shader" else "Tap to activate imported shader",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            if (customSelected) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(24.dp)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = settings.customShaderName.ifBlank { "Custom GLSL" },
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            fontWeight = if (customSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (customSelected) "Active custom shader" else "Tap to activate imported shader",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier.size(24.dp),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
+                                                    if (customCheckAlpha > 0.01f) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Selected",
-                                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                                            modifier = Modifier.size(15.dp)
+                                                            contentDescription = if (customSelected) "Selected" else null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .graphicsLayer {
+                                                                    scaleX = customCheckScale
+                                                                    scaleY = customCheckScale
+                                                                    alpha = customCheckAlpha
+                                                                }
                                                         )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            onClick = { onSelectShaderPreset(ShaderPreset.CUSTOM_GLSL) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (customSelected) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("shader_preset_custom_glsl")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = settings.customShaderName.ifBlank { "Custom GLSL" },
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = if (customSelected) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (customSelected) "Active custom shader" else "Tap to activate imported shader",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (customSelected) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(24.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = "Selected",
+                                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -730,9 +1012,9 @@ fun SettingsSubPageScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    FilledTonalButton(
+                                    AdaptiveAppButton(
                                         onClick = onImportCustomShaderClick,
-                                        shape = CircleShape,
+                                        variant = GlassButtonVariant.TONAL_GLASS,
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
@@ -752,9 +1034,9 @@ fun SettingsSubPageScreen(
                                     }
 
                                     if (hasCustom) {
-                                        OutlinedButton(
+                                        AdaptiveAppButton(
                                             onClick = onClearCustomShader,
-                                            shape = CircleShape,
+                                            variant = GlassButtonVariant.OUTLINED_CLEAR,
                                             modifier = Modifier
                                                 .height(48.dp)
                                                 .testTag("btn_clear_custom_shader")
@@ -836,9 +1118,8 @@ private fun SubPageSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Surface(
+    AdaptiveAppCard(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -858,10 +1139,9 @@ private fun PureBlackSwitchCard(
     onCheckedChange: (Boolean) -> Unit,
     shape: RoundedCornerShape
 ) {
-    Surface(
+    AdaptiveAppCard(
         onClick = { onCheckedChange(!checked) },
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -895,17 +1175,10 @@ private fun PureBlackSwitchCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
+            AdaptiveAppSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                thumbContent = {
-                    Icon(
-                        imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                },
-                modifier = Modifier.testTag("switch_pure_black_background")
+                testTag = "switch_pure_black_background"
             )
         }
     }
@@ -919,10 +1192,9 @@ private fun SubPageSwitchCard(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
-    Surface(
+    AdaptiveAppCard(
         onClick = { onCheckedChange(!checked) },
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -947,17 +1219,10 @@ private fun SubPageSwitchCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
+            AdaptiveAppSwitch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                thumbContent = {
-                    Icon(
-                        imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                },
-                modifier = Modifier.testTag(testTag)
+                testTag = testTag
             )
         }
     }
@@ -987,24 +1252,17 @@ private fun AmbientSliderRow(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Text(
-                    text = valueLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                )
-            }
+            AdaptiveGlassBadge(
+                text = valueLabel,
+                isTinted = true
+            )
         }
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Slider(
+        AdaptiveAppSlider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,

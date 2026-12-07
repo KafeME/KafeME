@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.KafeDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppColorStyle
+import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
@@ -762,6 +763,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setEnableRetroAudio(enabled: Boolean) = updateSettings { it.copy(enableRetroAudio = enabled) }
     fun setAutoSaveEnabled(enabled: Boolean) = updateSettings { it.copy(autoSaveEnabled = enabled) }
     fun setThemeMode(mode: AppThemeMode) = updateSettings { it.copy(themeMode = mode) }
+    fun setAppStyle(style: AppStyle) = updateSettings { it.copy(appStyle = style) }
     fun setColorStyle(style: AppColorStyle) = updateSettings {
         it.copy(
             colorStyle = style,

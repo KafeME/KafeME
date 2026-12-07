@@ -3,6 +3,7 @@
     <string name="app_tagline">Pixel-Perfect J2ME Engine</string>
     <string name="nav_home">Home</string>
     <string name="nav_settings">Settings</string>
+    <string name="nav_search">Search</string>
     <string name="fab_add_game">Add J2ME Game</string>
     <string name="library_title">Your Vault</string>
     <string name="library_subtitle">Strict 240×320 &amp; 320×240 MIDP-2.0 Engine</string>

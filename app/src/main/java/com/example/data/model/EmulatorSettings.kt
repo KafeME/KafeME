@@ -9,6 +9,11 @@ enum class AppThemeMode(val label: String) {
     SYSTEM("System")
 }
 
+enum class AppStyle(val label: String) {
+    KAFEME("KafeME"),
+    LIQUID_GLASS("Liquid Glass")
+}
+
 enum class AppColorStyle(val label: String) {
     MATERIAL_YOU("Material You"),
     MONOCHROME("Monochrome")
@@ -136,6 +141,7 @@ data class EmulatorSettings(
     val enableRetroAudio: Boolean = true,
     val autoSaveEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val appStyle: AppStyle = AppStyle.KAFEME,
     val colorStyle: AppColorStyle = AppColorStyle.MATERIAL_YOU,
     val dynamicColor: Boolean = true,
     val appAccentColorArgb: Int = NO_ACCENT_COLOR_ARGB,
@@ -143,6 +149,14 @@ data class EmulatorSettings(
     val portraitLayout: PortraitControlLayout = PortraitControlLayout(),
     val landscapeLayout: LandscapeControlLayout = LandscapeControlLayout()
 ) {
+    val isLiquidGlass: Boolean
+        get() = appStyle == AppStyle.LIQUID_GLASS
+
+    val effectivePureBlackBackground: Boolean
+        get() = isLiquidGlass || pureBlackBackground
+
+    val effectiveProgressiveBlur: Boolean
+        get() = isLiquidGlass || progressiveBlur
     companion object {
         const val DEFAULT_AMBIENT_INTENSITY: Float = 0.40f
         const val DEFAULT_AMBIENT_SMOOTHING: Float = 0.20f

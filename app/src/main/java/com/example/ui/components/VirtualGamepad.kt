@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,6 +57,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -102,7 +105,9 @@ fun PortraitControlDeck(
     modifier: Modifier = Modifier,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L,
-    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
+    onMenuButtonBoundsChanged: ((Rect) -> Unit)? = null,
+    menuButtonAlpha: Float = 1f
 ) {
     AmbientControlBackdrop(
         theme = theme,
@@ -150,7 +155,12 @@ fun PortraitControlDeck(
                     onClick = onOpenMenu,
                     contentDesc = stringResource(R.string.cd_quick_menu),
                     testTag = "btn_emulator_menu",
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .alpha(menuButtonAlpha)
+                        .onGloballyPositioned { coords ->
+                            onMenuButtonBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
                 )
                 MaterialKeyboardButton(
                     theme = theme,
@@ -236,7 +246,9 @@ fun LandscapeLeftControlPanel(
     startInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L,
-    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
+    onMenuButtonBoundsChanged: ((Rect) -> Unit)? = null,
+    menuButtonAlpha: Float = 1f
 ) {
     val landscapeLayout = settings.landscapeLayout
     val showActionHere = landscapeLayout.swapSides
@@ -285,7 +297,12 @@ fun LandscapeLeftControlPanel(
                     onClick = onOpenMenu,
                     contentDesc = stringResource(R.string.cd_quick_menu),
                     testTag = "btn_emulator_menu",
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .alpha(menuButtonAlpha)
+                        .onGloballyPositioned { coords ->
+                            onMenuButtonBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
                 )
             }
 

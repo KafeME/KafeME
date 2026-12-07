@@ -37,6 +37,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.isLiquidGlassStyle
 
 /**
  * Scroll container with a floating top header and a real multi-band progressive blur backdrop
@@ -167,9 +169,26 @@ fun ProgressiveBlurScrollContainer(
                     }
 
                     // Translucent top-to-bottom atmospheric veil keeping header controls crisp
-                    val topTintAlpha = if (canUseHardwareBlur) 0.74f else 0.94f
-                    val midTintAlpha = if (canUseHardwareBlur) 0.52f else 0.82f
-                    val lowTintAlpha = if (canUseHardwareBlur) 0.16f else 0.32f
+                    val liquid = isLiquidGlassStyle()
+                    val isDark = LocalIsDarkTheme.current
+                    val topTintAlpha = when {
+                        liquid && canUseHardwareBlur -> 0.64f
+                        liquid -> 0.88f
+                        canUseHardwareBlur -> 0.74f
+                        else -> 0.94f
+                    }
+                    val midTintAlpha = when {
+                        liquid && canUseHardwareBlur -> 0.40f
+                        liquid -> 0.72f
+                        canUseHardwareBlur -> 0.52f
+                        else -> 0.82f
+                    }
+                    val lowTintAlpha = when {
+                        liquid && canUseHardwareBlur -> 0.10f
+                        liquid -> 0.24f
+                        canUseHardwareBlur -> 0.16f
+                        else -> 0.32f
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -182,6 +201,22 @@ fun ProgressiveBlurScrollContainer(
                                 )
                             )
                     )
+                    if (liquid) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(headerHeightDp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.White.copy(alpha = if (isDark) 0.06f else 0.32f),
+                                        0.65f to Color.Transparent,
+                                        0.98f to Color.White.copy(alpha = if (isDark) 0.05f else 0.22f),
+                                        1.00f to Color.Transparent
+                                    )
+                                )
+                        )
+                    }
                 }
             }
         } else {

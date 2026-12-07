@@ -49,12 +49,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.EmulatorSettings
+import com.example.ui.theme.AdaptiveAppButton
+import com.example.ui.theme.AdaptiveCircleIconButton
+import com.example.ui.theme.GlassButtonVariant
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.SwiftUiCheckmarkButton
+import com.example.ui.theme.isLiquidGlassStyle
+import com.example.ui.theme.liquidGlassSurface
 
 data class PaletteColorSwatch(
     val name: String,
@@ -246,6 +253,50 @@ private fun PaletteActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val liquid = com.example.ui.theme.isLiquidGlassStyle()
+    if (liquid) {
+        val ringScale by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isSelected) 1f else 0.94f,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+            label = "swiftui_action_swatch_scale"
+        )
+        Box(
+            modifier = modifier
+                .clip(CircleShape)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 2.2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(if (isSelected) 3.5.dp else 0.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .border(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    shape = CircleShape
+                )
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = contentDesc }
+                .testTag(testTag),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size((21f * ringScale).dp)
+            )
+        }
+        return
+    }
+
     val cornerPercent by animateIntAsState(
         targetValue = if (isSelected) 50 else 28,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
@@ -290,6 +341,47 @@ private fun PaletteSwatchTile(
 ) {
     val swatchColor = Color(preset.argb)
     val checkTint = if (swatchColor.luminance() > 0.52f) Color.Black else Color.White
+    val liquid = com.example.ui.theme.isLiquidGlassStyle()
+    if (liquid) {
+        Box(
+            modifier = modifier
+                .clip(CircleShape)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 2.4.dp,
+                            color = swatchColor,
+                            shape = CircleShape
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(if (isSelected) 3.5.dp else 0.dp)
+                .clip(CircleShape)
+                .background(swatchColor)
+                .border(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    shape = CircleShape
+                )
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "${preset.name} colour" }
+                .testTag(testTag),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = checkTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        return
+    }
+
     val cornerPercent by animateIntAsState(
         targetValue = if (isSelected) 50 else 28,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
@@ -381,8 +473,14 @@ fun CustomColorPickerDialog(
         }
     }
 
+    val liquid = isLiquidGlassStyle()
     val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val scrimColor = if (isDarkSurface) Color(0xF5000000) else MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+    val scrimColor = when {
+        liquid && isDarkSurface -> Color.Black.copy(alpha = 0.64f)
+        liquid -> Color(0xFF0A101C).copy(alpha = 0.36f)
+        isDarkSurface -> Color(0xF5000000)
+        else -> MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+    }
     val previewColor = Color(draftArgb)
 
     Dialog(
@@ -403,19 +501,78 @@ fun CustomColorPickerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 440.dp)
+                    .then(
+                        if (liquid) {
+                            Modifier
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(32.dp),
+                                    isElevated = true,
+                                    lensClarity = 0.08f,
+                                    borderWidth = 1.35.dp
+                                )
+                                .padding(horizontal = 22.dp, vertical = 24.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .testTag("dialog_custom_color_picker"),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center
-                )
+                if (liquid) {
+                    // Native SwiftUI iOS 26/27 modal sheet header:
+                    // Circular glass close orb left, centered title, circular glassy checkmark save button right
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AdaptiveCircleIconButton(
+                            onClick = onDismiss,
+                            size = 44.dp,
+                            buttonTestTag = "btn_color_picker_cancel",
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.25).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 54.dp)
+                        )
+
+                        SwiftUiCheckmarkButton(
+                            onClick = { onSave(draftArgb) },
+                            contentDescription = "Save",
+                            size = 44.dp,
+                            iconSize = 22.dp,
+                            buttonTestTag = "btn_color_picker_save",
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 24.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
                 // Circular colour preview + Outlined #RRGGBB hex field
                 Row(
@@ -488,45 +645,39 @@ fun CustomColorPickerDialog(
                         .testTag("dialog_color_hue_bar")
                 )
 
-                // Equal-width Cancel & Save pill buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onBackground
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("btn_color_picker_cancel")
+                // Equal-width Cancel & Save pill buttons (KafeME mode; Liquid Glass uses top SwiftUI close/checkmark header)
+                if (!liquid) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Cancel",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium)
-                        )
-                    }
+                        AdaptiveAppButton(
+                            onClick = onDismiss,
+                            variant = GlassButtonVariant.OUTLINED_CLEAR,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("btn_color_picker_cancel")
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium)
+                            )
+                        }
 
-                    FilledTonalButton(
-                        onClick = { onSave(draftArgb) },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("btn_color_picker_save")
-                    ) {
-                        Text(
-                            text = "Save",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                        )
+                        AdaptiveAppButton(
+                            onClick = { onSave(draftArgb) },
+                            variant = GlassButtonVariant.TONAL_GLASS,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("btn_color_picker_save")
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
                     }
                 }
             }

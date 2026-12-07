@@ -56,19 +56,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.J2meGame
 import com.example.ui.components.ProgressiveBlurScrollContainer
+import com.example.ui.theme.AdaptiveAppButton
+import com.example.ui.theme.AdaptiveAppCard
+import com.example.ui.theme.AdaptiveCircleIconButton
+import com.example.ui.theme.GlassButtonVariant
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.SwiftUiCheckmarkButton
+import com.example.ui.theme.isLiquidGlassStyle
 import java.io.File
 
 /**
@@ -129,34 +138,31 @@ fun EditGameScreen(
     }
 
     val canSave = gameName.isNotBlank()
+    val liquid = isLiquidGlassStyle()
+    val isDark = LocalIsDarkTheme.current
 
     ProgressiveBlurScrollContainer(
         listState = listState,
         progressiveBlurEnabled = progressiveBlurEnabled,
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (liquid) Modifier else Modifier.background(MaterialTheme.colorScheme.background)
+            )
             .imePadding()
             .testTag("edit_game_screen"),
         header = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.size(48.dp)
+            if (liquid) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    IconButton(
+                    AdaptiveCircleIconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("btn_edit_game_back")
+                        buttonTestTag = "btn_edit_game_back",
+                        modifier = Modifier.align(Alignment.CenterStart)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -164,34 +170,80 @@ fun EditGameScreen(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                }
 
-                Text(
-                    text = stringResource(R.string.edit_game_title),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Button(
-                    onClick = { onSave(gameName.trim(), pickedIconUri) },
-                    enabled = canSave,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("btn_edit_game_save")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = stringResource(R.string.edit_game_title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.25).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 64.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_save))
+
+                    SwiftUiCheckmarkButton(
+                        onClick = { onSave(gameName.trim(), pickedIconUri) },
+                        contentDescription = stringResource(R.string.action_save),
+                        enabled = canSave,
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                        buttonTestTag = "btn_edit_game_save",
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AdaptiveCircleIconButton(
+                        onClick = onBack,
+                        buttonTestTag = "btn_edit_game_back"
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.edit_game_title),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    AdaptiveAppButton(
+                        onClick = { onSave(gameName.trim(), pickedIconUri) },
+                        enabled = canSave,
+                        variant = GlassButtonVariant.PRIMARY_TINTED,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("btn_edit_game_save")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_save))
+                    }
                 }
             }
         }
@@ -216,9 +268,8 @@ fun EditGameScreen(
             ) {
                 // Game Icon Card
                 item(key = "edit_icon_card") {
-                    Surface(
+                    AdaptiveAppCard(
                         shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -280,9 +331,9 @@ fun EditGameScreen(
                                 }
                             }
 
-                            FilledTonalButton(
+                            AdaptiveAppButton(
                                 onClick = launchIconPicker,
-                                shape = CircleShape,
+                                variant = GlassButtonVariant.TONAL_GLASS,
                                 modifier = Modifier.testTag("btn_edit_change_icon")
                             ) {
                                 Icon(
@@ -299,9 +350,8 @@ fun EditGameScreen(
 
                 // Game Name & Info Card
                 item(key = "edit_details_card") {
-                    Surface(
+                    AdaptiveAppCard(
                         shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -333,8 +383,16 @@ fun EditGameScreen(
                                 } else null,
                                 shape = RoundedCornerShape(18.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    focusedContainerColor = if (liquid) {
+                                        if (isDark) Color(0xFF141822).copy(alpha = 0.70f) else Color.White.copy(alpha = 0.78f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    unfocusedContainerColor = if (liquid) {
+                                        if (isDark) Color(0xFF0F1219).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.64f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -346,9 +404,9 @@ fun EditGameScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 GameMetaPill(label = game.vendor)
-                                Surface(
+                                AdaptiveAppCard(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -379,25 +437,27 @@ fun EditGameScreen(
                     }
                 }
 
-                // Bottom Save CTA for effortless one-handed reach
-                item(key = "edit_save_footer") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = { onSave(gameName.trim(), pickedIconUri) },
-                        enabled = canSave,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("btn_edit_game_save_bottom")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Save changes", style = MaterialTheme.typography.titleSmall)
+                // Bottom Save CTA for KafeME mode (Liquid Glass uses the single top-right SwiftUI checkmark orb)
+                if (!liquid) {
+                    item(key = "edit_save_footer") {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AdaptiveAppButton(
+                            onClick = { onSave(gameName.trim(), pickedIconUri) },
+                            enabled = canSave,
+                            variant = GlassButtonVariant.PRIMARY_TINTED,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("btn_edit_game_save_bottom")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Save changes", style = MaterialTheme.typography.titleSmall)
+                        }
                     }
                 }
             }
@@ -410,9 +470,9 @@ private fun GameMetaPill(
     label: String,
     monospace: Boolean = false
 ) {
-    Surface(
+    AdaptiveAppCard(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Text(
             text = label,

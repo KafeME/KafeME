@@ -27,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,7 +50,9 @@ import com.example.ui.screens.EmulatorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsSubPageScreen
+import com.example.ui.theme.AdaptiveSnackbarHost
 import com.example.ui.theme.KafeMETheme
+import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.viewmodel.CustomizerOrientation
 import com.example.viewmodel.EmulatorViewModel
 import com.example.viewmodel.MainTab
@@ -80,6 +84,9 @@ private fun KafeMEApp(
     val editingGame by viewModel.editingGame.collectAsStateWithLifecycle()
     val isImportingJar by viewModel.isImportingJar.collectAsStateWithLifecycle()
 
+    var homeSearchExpanded by remember { mutableStateOf(false) }
+    var settingsSearchExpanded by remember { mutableStateOf(false) }
+    var settingsSearchQuery by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val view = LocalView.current
@@ -131,7 +138,8 @@ private fun KafeMEApp(
         }
         onDispose {
             if (activity != null && isInActiveGame) {
-                activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED)
+                @Suppress("DEPRECATION")
+                activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
         }
     }
@@ -228,7 +236,8 @@ private fun KafeMEApp(
         themeMode = settings.themeMode,
         colorStyle = settings.colorStyle,
         accentColorArgb = settings.appAccentColorArgb,
-        pureBlackBackground = settings.pureBlackBackground
+        pureBlackBackground = settings.effectivePureBlackBackground,
+        appStyle = settings.appStyle
     ) {
         Box(
             modifier = Modifier
@@ -239,6 +248,10 @@ private fun KafeMEApp(
             val customizerMode = customizerOrientation
             val gameToEdit = editingGame
             val settingsPage = activeSettingsSubPage
+
+            if (settings.isLiquidGlass && session == null && customizerMode == null) {
+                LiquidGlassBackdrop(modifier = Modifier.fillMaxSize())
+            }
             if (session != null) {
                 EmulatorScreen(
                     session = session,
@@ -275,7 +288,7 @@ private fun KafeMEApp(
             } else if (gameToEdit != null) {
                 EditGameScreen(
                     game = gameToEdit,
-                    progressiveBlurEnabled = settings.progressiveBlur,
+                    progressiveBlurEnabled = settings.effectiveProgressiveBlur,
                     onSave = { newTitle, newIconUri ->
                         viewModel.updateGameDetails(gameToEdit, newTitle, newIconUri)
                         viewModel.closeEditGame()
@@ -287,6 +300,7 @@ private fun KafeMEApp(
                     page = settingsPage,
                     settings = settings,
                     onBack = viewModel::closeSettingsSubPage,
+                    onSelectAppStyle = viewModel::setAppStyle,
                     onSelectThemeMode = viewModel::setThemeMode,
                     onSelectColorStyle = viewModel::setColorStyle,
                     onSelectAppAccentColor = viewModel::setAppAccentColor,
@@ -326,7 +340,12 @@ private fun KafeMEApp(
                             games = games,
                             searchQuery = searchQuery,
                             sortOrder = sortOrder,
-                            progressiveBlurEnabled = settings.progressiveBlur,
+                            progressiveBlurEnabled = settings.effectiveProgressiveBlur,
+                            searchExpanded = homeSearchExpanded,
+                            onSearchExpandedChange = { expanded ->
+                                homeSearchExpanded = expanded
+                                if (!expanded) viewModel.setSearchQuery("")
+                            },
                             onSearchQueryChange = viewModel::setSearchQuery,
                             onSortOrderChange = viewModel::setSortOrder,
                             onPlayGame = viewModel::launchGame,
@@ -347,6 +366,13 @@ private fun KafeMEApp(
 
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
+                            searchQuery = settingsSearchQuery,
+                            onSearchQueryChange = { settingsSearchQuery = it },
+                            searchExpanded = settingsSearchExpanded,
+                            onSearchExpandedChange = { expanded ->
+                                settingsSearchExpanded = expanded
+                                if (!expanded) settingsSearchQuery = ""
+                            },
                             onOpenCustomizeControls = { viewModel.openControlCustomizer(landscape = false) },
                             onOpenSubPage = viewModel::openSettingsSubPage,
                             onToggleProgressiveBlur = viewModel::setProgressiveBlur,
@@ -359,15 +385,58 @@ private fun KafeMEApp(
                     }
                 }
 
-                // Floating 2-tab Navigation Bar (Home & Settings)
+                // Floating Navigation Bar (2-tab KafeME pill OR native SwiftUI 26/27 Liquid Glass TabView + morphing Search)
+                val activeTabSearchOpen = when (selectedTab) {
+                    MainTab.HOME -> homeSearchExpanded
+                    MainTab.SETTINGS -> settingsSearchExpanded
+                }
+                val activeSearchQuery = when (selectedTab) {
+                    MainTab.HOME -> searchQuery
+                    MainTab.SETTINGS -> settingsSearchQuery
+                }
+                val activeSearchPlaceholder = when (selectedTab) {
+                    MainTab.HOME -> androidx.compose.ui.res.stringResource(R.string.search_games_hint)
+                    MainTab.SETTINGS -> androidx.compose.ui.res.stringResource(R.string.search_settings_hint)
+                }
                 FloatingNavBar(
                     selectedTab = selectedTab,
-                    onSelectTab = viewModel::selectTab,
+                    onSelectTab = { tab ->
+                        if (tab != selectedTab) {
+                            homeSearchExpanded = false
+                            settingsSearchExpanded = false
+                            viewModel.setSearchQuery("")
+                            settingsSearchQuery = ""
+                        }
+                        viewModel.selectTab(tab)
+                    },
+                    isSearchActive = activeTabSearchOpen,
+                    searchQuery = activeSearchQuery,
+                    onSearchQueryChange = { query ->
+                        when (selectedTab) {
+                            MainTab.HOME -> viewModel.setSearchQuery(query)
+                            MainTab.SETTINGS -> settingsSearchQuery = query
+                        }
+                    },
+                    searchPlaceholder = activeSearchPlaceholder,
+                    onToggleSearch = {
+                        when (selectedTab) {
+                            MainTab.HOME -> {
+                                val next = !homeSearchExpanded
+                                homeSearchExpanded = next
+                                if (!next) viewModel.setSearchQuery("")
+                            }
+                            MainTab.SETTINGS -> {
+                                val next = !settingsSearchExpanded
+                                settingsSearchExpanded = next
+                                if (!next) settingsSearchQuery = ""
+                            }
+                        }
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
 
-            SnackbarHost(
+            AdaptiveSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
