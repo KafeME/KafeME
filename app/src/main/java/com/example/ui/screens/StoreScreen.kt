@@ -212,6 +212,27 @@ fun StoreScreen(
             fun getInstalledGames(): String = installedJsonRef
 
             @JavascriptInterface
+            fun resolveLiveAssetBase(): String = runCatching {
+                val url = java.net.URL("https://github.com/KafeME/KafeME-DB.git/info/refs?service=git-upload-pack")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    useCaches = false
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("User-Agent", "KafeME-Android/1.0")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return@runCatching ""
+                    val body = conn.inputStream.bufferedReader(Charsets.ISO_8859_1).use { it.readText() }
+                    val match = Regex("""([0-9a-f]{40}) refs/heads/main(?:\u0000|\n|\r|$)""").find(body)
+                    val sha = match?.groupValues?.get(1) ?: return@runCatching ""
+                    "https://raw.githubusercontent.com/KafeME/KafeME-DB/$sha/"
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault("")
+
+            @JavascriptInterface
             fun downloadGame(payloadJson: String) {
                 runCatching {
                     val obj = JSONObject(payloadJson)

@@ -238,8 +238,10 @@
   function resolveDownloadUrl(path) {
     if (!path) return '';
     if (/^https?:\/\//i.test(path)) return path;
-    // Always use raw.githubusercontent.com for binary JAR downloads
-    return RAW_BASE + path.replace(/^\//, '');
+    const base = /^https:\/\/raw\.githubusercontent\.com\//i.test(state.assetBase)
+      ? state.assetBase
+      : RAW_BASE;
+    return base + path.replace(/^\//, '');
   }
 
   function isLocalhostAppAsset() {
@@ -263,9 +265,20 @@
     dom.errorState.classList.add('hidden');
     dom.storeContent.classList.add('hidden');
 
+    let liveCommitBase = '';
+    if (typeof window.KafeMEBridge?.resolveLiveAssetBase === 'function') {
+      try {
+        const res = window.KafeMEBridge.resolveLiveAssetBase();
+        if (typeof res === 'string' && /^https:\/\/raw\.githubusercontent\.com\/KafeME\/KafeME-DB\/[0-9a-f]{40}\/$/i.test(res)) {
+          liveCommitBase = res;
+        }
+      } catch (_) {}
+    }
+
     const bust = `t=${Date.now()}`;
     const candidates = isLocalhostAppAsset()
       ? [
+          ...(liveCommitBase ? [{ url: `${liveCommitBase}catalog.json`, base: liveCommitBase }] : []),
           { url: `${RAW_BASE}catalog.json?${bust}`, base: RAW_BASE },
           { url: `${CDN_BASE}catalog.json?${bust}`, base: CDN_BASE },
           { url: `./catalog.json?${bust}`, base: '' },
