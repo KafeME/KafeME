@@ -227,8 +227,12 @@
      -------------------------------------------------------------------------- */
   function resolveAssetUrl(url) {
     if (!url) return '';
-    if (/^https?:\/\//i.test(url) || url.startsWith('data:')) return url;
-    return state.assetBase + url.replace(/^\//, '');
+    if (url.startsWith('data:')) return url;
+    const full = /^https?:\/\//i.test(url) ? url : state.assetBase + url.replace(/^\//, '');
+    const ver = state.catalog?.updatedAt;
+    if (!ver) return full;
+    const sep = full.includes('?') ? '&' : '?';
+    return `${full}${sep}v=${encodeURIComponent(ver)}`;
   }
 
   function resolveDownloadUrl(path) {
@@ -259,16 +263,17 @@
     dom.errorState.classList.add('hidden');
     dom.storeContent.classList.add('hidden');
 
+    const bust = `t=${Date.now()}`;
     const candidates = isLocalhostAppAsset()
       ? [
-          { url: `${RAW_BASE}catalog.json`, base: RAW_BASE },
-          { url: `${CDN_BASE}catalog.json`, base: CDN_BASE },
-          { url: './catalog.json', base: '' },
+          { url: `${RAW_BASE}catalog.json?${bust}`, base: RAW_BASE },
+          { url: `${CDN_BASE}catalog.json?${bust}`, base: CDN_BASE },
+          { url: `./catalog.json?${bust}`, base: '' },
         ]
       : [
-          { url: './catalog.json', base: '' },
-          { url: `${RAW_BASE}catalog.json`, base: RAW_BASE },
-          { url: `${CDN_BASE}catalog.json`, base: CDN_BASE },
+          { url: `./catalog.json?${bust}`, base: '' },
+          { url: `${RAW_BASE}catalog.json?${bust}`, base: RAW_BASE },
+          { url: `${CDN_BASE}catalog.json?${bust}`, base: CDN_BASE },
         ];
 
     let loaded = null;
