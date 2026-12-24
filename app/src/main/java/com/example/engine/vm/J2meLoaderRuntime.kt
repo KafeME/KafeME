@@ -1,0 +1,473 @@
+package com.example.engine.vm
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.Log
+import com.android.dx.command.dexer.Main as DexMain
+import com.example.data.model.J2meGame
+import com.example.data.model.ResolutionProfile
+import com.example.engine.DetectedInputProfile
+import com.example.engine.GameHapticsController
+import com.example.engine.J2meFramebuffer
+import com.example.engine.J2meKeyCode
+import com.example.engine.games.J2meMidletGame
+import ru.playsoftware.j2meloader.EmulatorApplication
+import ru.playsoftware.j2meloader.config.Config
+import ru.playsoftware.j2meloader.config.ProfileModel
+import ru.playsoftware.j2meloader.util.FileUtils
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.jar.JarFile
+import java.util.zip.ZipFile
+import javax.microedition.lcdui.Canvas as LcduiCanvas
+import javax.microedition.lcdui.Display
+import javax.microedition.lcdui.Displayable
+import javax.microedition.midlet.MIDlet
+import javax.microedition.shell.MicroActivity
+import javax.microedition.shell.MicroLoader
+import javax.microedition.shell.MidletThread
+import javax.microedition.util.ContextHolder
+
+/**
+ * Full-speed native Android ART J2ME runtime powered by J2ME-Loader (Apache-2.0).
+ *
+ * Converts JAR bytecode to DEX once via `:dexlib` (cached under filesDir/j2me/converted/),
+ * then executes the MIDlet natively via `DexClassLoader` + J2ME-Loader's full MIDP 2.0,
+ * Nokia, Siemens, Sony Ericsson, Motorola, Samsung, M3G (OpenGL ES native), Micro3D,
+ * RMS, and MMAPI (Sonivox EAS MIDI) API stack.
+ *
+ * Frames render into J2ME-Loader's virtual screen Bitmap and flow directly into KafeME's
+ * OpenGL shader viewport, live ambient glow, virtual controls, haptics, and quick menu.
+ */
+class J2meLoaderRuntime(
+    private val context: Context,
+    private val game: J2meGame,
+    private val haptics: GameHapticsController? = null,
+    private val onStatusMessage: ((String) -> Unit)? = null
+) : J2meMidletGame {
+
+    companion object {
+        private const val TAG = "J2meLoaderRuntime"
+        private const val FINGERPRINT_FILE = "jar.fingerprint"
+        private val dexConversionLock = Any()
+    }
+
+    override val resolution: ResolutionProfile =
+        ResolutionProfile.fromDimensions(game.resolution.width, game.resolution.height)
+            ?: throw IllegalArgumentException(
+                "Unsupported resolution ${game.resolution.width}x${game.resolution.height}. Only 240x320 and 320x240 are allowed."
+            )
+
+    override val softKeyLeftLabel: String
+        get() = LcduiCanvas.getActiveHeadlessCanvas()?.headlessSoftKeyLeftLabel?.ifBlank { "Menu" } ?: "Menu"
+
+    override val softKeyRightLabel: String
+        get() = LcduiCanvas.getActiveHeadlessCanvas()?.headlessSoftKeyRightLabel?.ifBlank { "Back" } ?: "Back"
+
+    override val inputProfile: DetectedInputProfile = DetectedInputProfile.NOKIA_DEFAULT
+
+    private val exitRequested = AtomicBoolean(false)
+    override val hasRequestedExit: Boolean get() = exitRequested.get()
+
+    private val destroyed = AtomicBoolean(false)
+    private val paused = AtomicBoolean(false)
+    private val loadingState = AtomicLong(0L) // increments on status text change
+    @Volatile private var statusText: String = "Preparing game…"
+    @Volatile private var errorText: String? = null
+    @Volatile private var exitListener: (() -> Unit)? = null
+    @Volatile private var autoSaveListener: (() -> Unit)? = null
+    @Volatile private var midletInstance: MIDlet? = null
+    @Volatile private var microLoader: MicroLoader? = null
+    @Volatile private var microActivity: MicroActivity? = null
+    @Volatile private var bootThread: Thread? = null
+
+    private val safeId = "game_${game.id}"
+    private val j2meRoot = File(context.applicationContext.filesDir, "j2me")
+    private val appDir = File(j2meRoot, "converted/$safeId")
+
+    private val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+    }
+
+    override fun setExitListener(listener: (() -> Unit)?) {
+        exitListener = listener
+    }
+
+    override fun setAutoSaveListener(listener: (() -> Unit)?) {
+        autoSaveListener = listener
+    }
+
+    override fun startApp() {
+        destroyed.set(false)
+        exitRequested.set(false)
+        paused.set(false)
+        errorText = null
+        updateStatus("Loading ${game.title}…")
+
+        val jarPath = game.jarLocalPath
+        if (jarPath.isNullOrBlank()) {
+            fail("JAR file path missing")
+            return
+        }
+        val jarFile = File(jarPath)
+        if (!jarFile.exists()) {
+            fail("JAR file not found")
+            return
+        }
+
+        EmulatorApplication.init(context.applicationContext)
+        Config.initRoot(j2meRoot)
+        ContextHolder.setVibration(haptics?.enabled ?: true)
+
+        val hostActivity = microActivity ?: MicroActivity(
+            context.applicationContext,
+            MicroActivity.getGlobalHostActivity(),
+            object : MicroActivity.HostCallback {
+                override fun onCurrentChanged(current: Displayable?) {
+                    // Canvas.showHeadless() already wakes KafeME's frame loop.
+                }
+
+                override fun onExitRequested() {
+                    requestHostExit()
+                }
+
+                override fun onToast(message: String) {
+                    onStatusMessage?.invoke(message)
+                }
+            }
+        ).also { microActivity = it }
+
+        hostActivity.setVisible(true)
+        ContextHolder.setCurrentActivity(hostActivity)
+        MidletThread.setExitListener { requestHostExit() }
+        LcduiCanvas.resetHeadlessState()
+
+        val worker = Thread({
+            try {
+                ensureConvertedDex(jarFile)
+                if (destroyed.get()) return@Thread
+
+                updateStatus("Starting engine…")
+                val loader = MicroLoader(context.applicationContext, appDir.absolutePath)
+                microLoader = loader
+
+                val profile = buildProfile()
+                if (!loader.initWithProfile(profile)) {
+                    fail("Failed to initialize J2ME runtime")
+                    return@Thread
+                }
+                loader.applyConfiguration()
+
+                val midlets = loader.loadMIDletList()
+                val mainClass = midlets.keys.firstOrNull()
+                if (mainClass.isNullOrBlank()) {
+                    fail("No MIDlet entry point found in JAR")
+                    return@Thread
+                }
+
+                if (destroyed.get()) return@Thread
+                updateStatus("Launching ${game.title}…")
+
+                val instance = loader.loadMIDlet(mainClass)
+                midletInstance = instance
+                if (destroyed.get()) {
+                    runCatching { instance.destroyApp(true) }
+                    return@Thread
+                }
+
+                instance.startApp()
+                autoSaveListener?.invoke()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to launch ${game.title} via J2ME-Loader", t)
+                if (!destroyed.get()) {
+                    fail(t.message?.take(160) ?: t.javaClass.simpleName)
+                }
+            }
+        }, "KafeME-J2MELoader-${game.id}").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY + 1
+        }
+        bootThread = worker
+        worker.start()
+    }
+
+    private fun ensureConvertedDex(jarFile: File) {
+        synchronized(dexConversionLock) {
+            val dexFile = File(appDir, "converted.dex")
+            val confFile = File(appDir, "converted.dex.conf")
+            val resJar = File(appDir, "res.jar")
+            val fpFile = File(appDir, FINGERPRINT_FILE)
+            val expectedFp = "${jarFile.length()}:${jarFile.lastModified()}"
+
+            if (dexFile.exists() && dexFile.length() > 0 &&
+                confFile.exists() && resJar.exists() &&
+                fpFile.exists() && fpFile.readText().trim() == expectedFp
+            ) {
+                return
+            }
+
+            updateStatus("Optimizing game (first launch)…")
+            val tmpDir = File(j2meRoot, "converted/.tmp_$safeId")
+            FileUtils.deleteDirectory(tmpDir)
+            if (!tmpDir.mkdirs()) {
+                throw IllegalStateException("Cannot create conversion directory: $tmpDir")
+            }
+
+            val tmpDex = File(tmpDir, "converted.dex")
+            val tmpConf = File(tmpDir, "converted.dex.conf")
+            val tmpResJar = File(tmpDir, "res.jar")
+
+            // Copy original JAR as res.jar for fast resource streaming
+            jarFile.inputStream().use { input ->
+                FileOutputStream(tmpResJar).use { output -> input.copyTo(output) }
+            }
+
+            // Extract MANIFEST.MF verbatim for Descriptor parsing
+            ZipFile(jarFile).use { zip ->
+                val mfEntry = zip.getEntry(JarFile.MANIFEST_NAME)
+                    ?: throw IllegalStateException("JAR is missing META-INF/MANIFEST.MF")
+                zip.getInputStream(mfEntry).use { input ->
+                    FileOutputStream(tmpConf).use { output -> input.copyTo(output) }
+                }
+            }
+
+            // Run J2ME-Loader's dexlib converter (ASM bytecode rewriter + dx)
+            DexMain.main(
+                arrayOf(
+                    "--no-optimize",
+                    "--core-library",
+                    "--output=${tmpDex.absolutePath}",
+                    jarFile.absolutePath
+                )
+            )
+
+            if (!tmpDex.exists() || tmpDex.length() == 0L) {
+                throw IllegalStateException("DEX conversion produced no output")
+            }
+
+            File(tmpDir, FINGERPRINT_FILE).writeText(expectedFp)
+
+            FileUtils.deleteDirectory(appDir)
+            if (!tmpDir.renameTo(appDir)) {
+                // Fallback copy if rename crosses mount boundary
+                FileUtils.copyFiles(tmpDir, appDir, null)
+                FileUtils.deleteDirectory(tmpDir)
+            }
+        }
+    }
+
+    private fun buildProfile(): ProfileModel {
+        val model = ProfileModel(File(Config.getConfigsDir(), safeId))
+        model.screenWidth = resolution.width
+        model.screenHeight = resolution.height
+        model.screenBackgroundColor = 0x000000
+        model.screenScaleRatio = 100
+        model.screenScaleType = 1
+        model.screenGravity = 2
+        model.screenFilter = false
+        model.immediateMode = false
+        // Mode 0 renders into offscreenCopy ARGB_8888 Bitmap for KafeME's GL shader viewport + ambient glow
+        model.graphicsMode = 0
+        model.parallelRedrawScreen = false
+        model.forceFullscreen = true
+        model.showFps = false
+        model.fpsLimit = 60
+        model.touchInput = true
+        model.showKeyboard = false
+        model.fontSizeSmall = 12
+        model.fontSizeMedium = 14
+        model.fontSizeLarge = 16
+        model.fontAA = true
+        model.m3gForceDisableLighting = false
+        model.disablePause = false
+        model.systemProperties = runCatching {
+            ContextHolder.getAssetAsString("defaults/system.props")
+        }.getOrDefault(
+            "microedition.platform: Nokia6280/03.65\n" +
+                "microedition.encoding: ISO-8859-1\n" +
+                "microedition.locale: en-US\n"
+        )
+        return model
+    }
+
+    private fun updateStatus(msg: String) {
+        statusText = msg
+        loadingState.incrementAndGet()
+    }
+
+    private fun fail(msg: String) {
+        errorText = msg
+        statusText = msg
+        loadingState.incrementAndGet()
+        onStatusMessage?.invoke("Error: $msg")
+    }
+
+    private fun requestHostExit() {
+        if (exitRequested.compareAndSet(false, true)) {
+            exitListener?.invoke()
+        }
+    }
+
+    override fun reset() {
+        destroyApp()
+        startApp()
+    }
+
+    override fun keyPressed(keyCode: Int) {
+        val canvas = LcduiCanvas.getActiveHeadlessCanvas() ?: return
+        canvas.postKeyPressed(mapKey(keyCode))
+    }
+
+    override fun keyReleased(keyCode: Int) {
+        val canvas = LcduiCanvas.getActiveHeadlessCanvas() ?: return
+        canvas.postKeyReleased(mapKey(keyCode))
+    }
+
+    override fun rawKeyPressed(keyCode: Int) {
+        LcduiCanvas.getActiveHeadlessCanvas()?.postKeyPressed(keyCode)
+    }
+
+    override fun rawKeyReleased(keyCode: Int) {
+        LcduiCanvas.getActiveHeadlessCanvas()?.postKeyReleased(keyCode)
+    }
+
+    private fun mapKey(keyCode: Int): Int = when (keyCode) {
+        J2meKeyCode.KEY_UP -> LcduiCanvas.KEY_UP
+        J2meKeyCode.KEY_DOWN -> LcduiCanvas.KEY_DOWN
+        J2meKeyCode.KEY_LEFT -> LcduiCanvas.KEY_LEFT
+        J2meKeyCode.KEY_RIGHT -> LcduiCanvas.KEY_RIGHT
+        J2meKeyCode.KEY_FIRE -> LcduiCanvas.KEY_FIRE
+        J2meKeyCode.KEY_SOFT_LEFT -> LcduiCanvas.KEY_SOFT_LEFT
+        J2meKeyCode.KEY_SOFT_RIGHT -> LcduiCanvas.KEY_SOFT_RIGHT
+        J2meKeyCode.KEY_CLEAR -> LcduiCanvas.KEY_CLEAR
+        else -> keyCode
+    }
+
+    override fun tick(deltaSeconds: Float) {
+        // J2ME-Loader executes the MIDlet's own native ART threads and EventQueue.
+    }
+
+    override fun paint(fb: J2meFramebuffer) {
+        fb.clear(0xFF000000.toInt())
+    }
+
+    override fun paintToBitmap(target: Bitmap, fallbackFb: J2meFramebuffer): Boolean {
+        val canvas = LcduiCanvas.getActiveHeadlessCanvas()
+        if (canvas != null && errorText == null) {
+            if (canvas.copyHeadlessBitmapTo(target)) {
+                return true
+            }
+        }
+        drawStatusBitmap(target)
+        return true
+    }
+
+    private fun drawStatusBitmap(target: Bitmap) {
+        val c = Canvas(target)
+        c.drawColor(Color.BLACK)
+        val cx = target.width / 2f
+        val cy = target.height / 2f
+        val baseSize = (target.width / 17f).coerceIn(11f, 18f)
+
+        statusPaint.textSize = baseSize
+        statusPaint.color = if (errorText != null) Color.rgb(255, 110, 110) else Color.WHITE
+        val lines = wrapText(statusText, baseSize * 0.56f, target.width - 24f)
+        val lineH = baseSize * 1.35f
+        val startY = cy - ((lines.size - 1) * lineH) / 2f
+        lines.forEachIndexed { i, line ->
+            c.drawText(line, cx, startY + i * lineH, statusPaint)
+        }
+    }
+
+    private fun wrapText(text: String, approxCharW: Float, maxW: Float): List<String> {
+        val maxChars = (maxW / approxCharW).toInt().coerceAtLeast(16)
+        val words = text.split(' ')
+        val out = mutableListOf<String>()
+        var line = StringBuilder()
+        for (w in words) {
+            if (line.isNotEmpty() && line.length + 1 + w.length > maxChars) {
+                out.add(line.toString())
+                line = StringBuilder(w)
+            } else {
+                if (line.isNotEmpty()) line.append(' ')
+                line.append(w)
+            }
+        }
+        if (line.isNotEmpty()) out.add(line.toString())
+        return out.ifEmpty { listOf(text) }
+    }
+
+    override fun frameGeneration(): Long {
+        val canvasGen = LcduiCanvas.getHeadlessFrameGeneration()
+        return if (canvasGen > 0L) canvasGen else -(loadingState.get() + 1L)
+    }
+
+    override fun awaitNextFrame(lastGen: Long, timeoutMs: Long): Long {
+        if (lastGen >= 0L) {
+            return LcduiCanvas.awaitHeadlessNextFrame(lastGen, timeoutMs)
+        }
+        val gen = LcduiCanvas.awaitHeadlessNextFrame(0L, timeoutMs.coerceAtMost(50L))
+        return if (gen > 0L) gen else -(loadingState.get() + 1L)
+    }
+
+    override fun saveProgress() {
+        // J2ME-Loader flushes RMS records directly to disk inside filesDir/j2me/data/<id>/.
+        autoSaveListener?.invoke()
+    }
+
+    override fun onPauseLifecycle() {
+        if (paused.compareAndSet(false, true)) {
+            microActivity?.setVisible(false)
+            LcduiCanvas.getActiveHeadlessCanvas()?.hideHeadless()
+            runCatching { midletInstance?.pauseApp() }
+        }
+    }
+
+    override fun onResumeLifecycle() {
+        if (paused.compareAndSet(true, false)) {
+            microActivity?.setVisible(true)
+            LcduiCanvas.getActiveHeadlessCanvas()?.showHeadless()
+            runCatching { midletInstance?.startApp() }
+        }
+    }
+
+    override fun setAudioEnabled(enabled: Boolean) {
+        // Audio controls are respected by J2ME-Loader's MMAPI players during playback.
+    }
+
+    override fun setGameHapticsEnabled(enabled: Boolean) {
+        ContextHolder.setVibration(enabled)
+    }
+
+    override fun destroyApp() {
+        if (!destroyed.compareAndSet(false, true)) return
+        MidletThread.setExitListener(null)
+        microActivity?.setVisible(false)
+        microActivity?.setHostCallback(null)
+
+        val instance = midletInstance
+        midletInstance = null
+        runCatching { LcduiCanvas.getActiveHeadlessCanvas()?.hideHeadless() }
+        if (instance != null) {
+            val t = Thread({
+                runCatching { instance.destroyApp(true) }
+            }, "KafeME-DestroyMIDlet")
+            t.isDaemon = true
+            t.start()
+            runCatching { t.join(350L) }
+        }
+        runCatching { MidletThread.stopAndReset() }
+        runCatching { Display.initDisplay() }
+        runCatching { LcduiCanvas.resetHeadlessState() }
+        bootThread?.interrupt()
+        bootThread = null
+    }
+}

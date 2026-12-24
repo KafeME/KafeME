@@ -61,9 +61,31 @@ import com.example.viewmodel.MainTab
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        javax.microedition.shell.MicroActivity.setGlobalHostActivity(this)
         enableEdgeToEdge()
         setContent {
             KafeMEApp()
+        }
+    }
+
+    override fun onDestroy() {
+        if (javax.microedition.shell.MicroActivity.getGlobalHostActivity() === this) {
+            javax.microedition.shell.MicroActivity.setGlobalHostActivity(null)
+        }
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == javax.microedition.media.CameraController.REQUEST_CAMERA_PERMISSION) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            javax.microedition.media.CameraController.onPermissionResult(granted)
         }
     }
 }

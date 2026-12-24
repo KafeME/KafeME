@@ -147,7 +147,9 @@ fun EmulatorScreen(
     val liquid = isLiquidGlassStyle()
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     var menuAnchorRect by remember(isLandscapeGame) { mutableStateOf<Rect?>(null) }
+    var keyboardAnchorRect by remember(isLandscapeGame) { mutableStateOf<Rect?>(null) }
     val menuMorphState = rememberLiquidGlassMenuMorphState(visible = liquid && showQuickMenu)
+    val keyboardMorphState = rememberLiquidGlassMenuMorphState(visible = liquid && showKeyboard)
     val menuButtonAlpha = if (liquid && menuMorphState.isMounted) 0f else 1f
     val quickMenuBackdropBlur = if (liquid) {
         (8f * menuMorphState.heightProgress.coerceIn(0f, 1f)).dp
@@ -198,7 +200,10 @@ fun EmulatorScreen(
                         pressedKeys = session.pressedKeyCodes,
                         onKeyDown = onKeyDown,
                         onKeyUp = onKeyUp,
-                        onOpenMenu = { showQuickMenu = true },
+                        onOpenMenu = {
+                            showKeyboard = false
+                            showQuickMenu = true
+                        },
                         startInset = leftInset,
                         edgeBitmap = session.ambientEdgeFrames.leftExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
@@ -241,12 +246,16 @@ fun EmulatorScreen(
                         pressedKeys = session.pressedKeyCodes,
                         onKeyDown = onKeyDown,
                         onKeyUp = onKeyUp,
-                        onToggleKeyboard = { showKeyboard = !showKeyboard },
+                        onToggleKeyboard = {
+                            if (!showKeyboard) showQuickMenu = false
+                            showKeyboard = !showKeyboard
+                        },
                         isKeyboardOpen = showKeyboard,
                         endInset = rightInset,
                         edgeBitmap = session.ambientEdgeFrames.rightExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
                         ambientEdgeFramesFlow = ambientEdgeFramesFlow,
+                        onKeyboardButtonBoundsChanged = { keyboardAnchorRect = it },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -302,13 +311,20 @@ fun EmulatorScreen(
                         pressedKeys = session.pressedKeyCodes,
                         onKeyDown = onKeyDown,
                         onKeyUp = onKeyUp,
-                        onOpenMenu = { showQuickMenu = true },
-                        onToggleKeyboard = { showKeyboard = !showKeyboard },
+                        onOpenMenu = {
+                            showKeyboard = false
+                            showQuickMenu = true
+                        },
+                        onToggleKeyboard = {
+                            if (!showKeyboard) showQuickMenu = false
+                            showKeyboard = !showKeyboard
+                        },
                         isKeyboardOpen = showKeyboard,
                         edgeBitmap = session.ambientEdgeFrames.bottomExtension,
                         edgeRevision = session.ambientEdgeFrames.revision,
                         ambientEdgeFramesFlow = ambientEdgeFramesFlow,
                         onMenuButtonBoundsChanged = { menuAnchorRect = it },
+                        onKeyboardButtonBoundsChanged = { keyboardAnchorRect = it },
                         menuButtonAlpha = menuButtonAlpha,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -320,12 +336,17 @@ fun EmulatorScreen(
 
         EmulatorKeyboardOverlay(
             visible = showKeyboard,
+            liquidStyle = liquid,
+            morphState = keyboardMorphState,
+            isLandscape = isLandscapeGame,
+            anchorRectInRoot = keyboardAnchorRect,
+            rootBoundsInRoot = rootBounds,
+            theme = resolvedTheme,
+            pressedKeys = session.pressedKeyCodes,
+            hapticEnabled = settings.hapticFeedback,
             onKeyDown = onKeyDown,
             onKeyUp = onKeyUp,
-            onRawKeyDown = onRawKeyDown,
-            onRawKeyUp = onRawKeyUp,
-            onDismiss = { showKeyboard = false },
-            modifier = Modifier.align(Alignment.BottomCenter)
+            onDismiss = { showKeyboard = false }
         )
 
         if (liquid) {

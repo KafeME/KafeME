@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.MoreVert
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -107,6 +110,7 @@ fun PortraitControlDeck(
     edgeRevision: Long = 0L,
     ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
     onMenuButtonBoundsChanged: ((Rect) -> Unit)? = null,
+    onKeyboardButtonBoundsChanged: ((Rect) -> Unit)? = null,
     menuButtonAlpha: Float = 1f
 ) {
     AmbientControlBackdrop(
@@ -128,7 +132,7 @@ fun PortraitControlDeck(
                 .alpha(settings.controlOpacity),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Softkey Row: L | ⋮ (three-dot menu) | ⌨ (keyboard) | R
+            // Top Softkey Row: L | ⋮ (three-dot menu) | ⌨/✕ (keyboard) | R
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -167,9 +171,13 @@ fun PortraitControlDeck(
                     hapticEnabled = settings.hapticFeedback,
                     isActive = isKeyboardOpen,
                     onClick = onToggleKeyboard,
-                    contentDesc = stringResource(R.string.cd_keyboard),
+                    contentDesc = if (isKeyboardOpen) stringResource(R.string.action_close) else stringResource(R.string.cd_keyboard),
                     testTag = "btn_emulator_keyboard",
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .onGloballyPositioned { coords ->
+                            onKeyboardButtonBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
                 )
                 MaterialSoftKeyPill(
                     label = "R",
@@ -367,7 +375,8 @@ fun LandscapeRightControlPanel(
     endInset: Dp = 0.dp,
     edgeBitmap: Bitmap? = null,
     edgeRevision: Long = 0L,
-    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null
+    ambientEdgeFramesFlow: StateFlow<AmbientEdgeFrames>? = null,
+    onKeyboardButtonBoundsChanged: ((Rect) -> Unit)? = null
 ) {
     val landscapeLayout = settings.landscapeLayout
     val showJoystickHere = landscapeLayout.swapSides
@@ -402,9 +411,13 @@ fun LandscapeRightControlPanel(
                     hapticEnabled = settings.hapticFeedback,
                     isActive = isKeyboardOpen,
                     onClick = onToggleKeyboard,
-                    contentDesc = stringResource(R.string.cd_keyboard),
+                    contentDesc = if (isKeyboardOpen) stringResource(R.string.action_close) else stringResource(R.string.cd_keyboard),
                     testTag = "btn_emulator_keyboard_land",
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .onGloballyPositioned { coords ->
+                            onKeyboardButtonBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
                 )
                 MaterialSoftKeyPill(
                     label = "R",
@@ -469,7 +482,7 @@ fun LandscapeRightControlPanel(
  * and plunges vertically down into its socket with inverted concave lighting when pressed (pressProgress = 1f),
  * keeping its exact shape and tonal color without Material ripple/morph/flash effects.
  */
-private fun DrawScope.drawPhysical3DKeycap(
+internal fun DrawScope.drawPhysical3DKeycap(
     topLeft: Offset,
     keySize: Size,
     cornerRadius: CornerRadius,
@@ -602,8 +615,9 @@ internal fun MaterialKeyboardButton(
         testTag = testTag,
         modifier = modifier,
         interactive = interactive,
-        icon = if (isActive) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-        isActive = isActive
+        icon = if (isActive) androidx.compose.material.icons.Icons.Rounded.Close else Icons.Rounded.Keyboard,
+        isActive = isActive,
+        animateIconRotation = true
     )
 }
 
@@ -617,7 +631,8 @@ internal fun MaterialCenterMenuButton(
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
     icon: ImageVector = Icons.Rounded.MoreVert,
-    isActive: Boolean = false
+    isActive: Boolean = false,
+    animateIconRotation: Boolean = false
 ) {
     val controlHaptics = rememberControlHaptics()
     val onClickRef by rememberUpdatedState(onClick)
@@ -681,14 +696,51 @@ internal fun MaterialCenterMenuButton(
                 pressedColor = theme.buttonPressed
             )
         }
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint.copy(alpha = 1f - 0.12f * pressProgress),
-            modifier = Modifier
-                .size(22.dp)
-                .offset(y = (-2f + 3.6f * pressProgress).dp)
-        )
+        if (animateIconRotation) {
+            val rotation by animateFloatAsState(
+                targetValue = if (isActive) 90f else 0f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                label = "kbd_icon_rotate"
+            )
+            androidx.compose.animation.AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (androidx.compose.animation.fadeIn(
+                        animationSpec = androidx.compose.animation.core.tween(160)
+                    ) + androidx.compose.animation.scaleIn(
+                        initialScale = 0.62f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f)
+                    )) togetherWith (androidx.compose.animation.fadeOut(
+                        animationSpec = androidx.compose.animation.core.tween(120)
+                    ) + androidx.compose.animation.scaleOut(
+                        targetScale = 0.62f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                    ))
+                },
+                label = "kbd_to_close_icon",
+                modifier = Modifier.offset(y = (-2f + 3.6f * pressProgress).dp)
+            ) { targetIcon ->
+                Icon(
+                    imageVector = targetIcon,
+                    contentDescription = null,
+                    tint = iconTint.copy(alpha = 1f - 0.12f * pressProgress),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            rotationZ = if (isActive) rotation - 90f else rotation
+                        }
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint.copy(alpha = 1f - 0.12f * pressProgress),
+                modifier = Modifier
+                    .size(22.dp)
+                    .offset(y = (-2f + 3.6f * pressProgress).dp)
+            )
+        }
     }
 }
 

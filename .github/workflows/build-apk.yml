@@ -16,6 +16,13 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Ensure NDK 29 is available for native M3G, Micro3D, and Sonivox EAS audio libraries.
+      - name: Install Android NDK 29
+        run: |
+          if [ ! -d "$ANDROID_SDK_ROOT/ndk/29.0.14206865" ]; then
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+          fi
+
       # The zip has no gradlew / gradle-wrapper.jar, so install Gradle directly.
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -36,4 +43,3 @@ jobs:
         with:
           name: KafeME-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          

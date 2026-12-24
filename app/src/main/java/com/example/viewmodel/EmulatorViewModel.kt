@@ -30,6 +30,7 @@ import com.example.engine.RetroToneSynth
 import com.example.engine.games.J2meMidletGame
 import com.example.engine.shader.J2meShaderLibrary
 import com.example.engine.shader.ShaderPreset
+import com.example.engine.vm.J2meLoaderRuntime
 import com.example.engine.vm.JarMidletRuntime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -442,7 +443,12 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         val appFilesDir = getApplication<Application>().filesDir
         val rmsRoot = File(appFilesDir, "rms").apply { mkdirs() }
         gameHapticsController.enabled = settings.value.gameHaptics
-        val midlet: J2meMidletGame = JarMidletRuntime(game, rmsRoot, toneSynth, gameHapticsController)
+        val midlet: J2meMidletGame = J2meLoaderRuntime(
+            context = getApplication(),
+            game = game,
+            haptics = gameHapticsController,
+            onStatusMessage = { msg -> _statusBanner.value = msg }
+        )
 
         // Hook in-game exit (MIDlet.notifyDestroyed / System.exit) -> save and return to library
         midlet.setExitListener {

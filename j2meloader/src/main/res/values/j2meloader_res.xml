@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primary">#212121</color>
+    <color name="accent">#ff2e51</color>
+    <color name="background">#fafafa</color>
+
+    <string name="close">Close</string>
+    <string name="author">Author: </string>
+    <string name="version">Version: </string>
+    <string name="action_settings">Settings</string>
+    <string name="midlet_name"><b>Name: </b></string>
+    <string name="midlet_size"><b>Size: </b></string>
+    <string name="midlet_vendor"><b>Vendor: </b></string>
+    <string name="midlet_version"><b>Version: </b></string>
+    <string name="converting_wait">Converting JAR...</string>
+    <string name="install">install</string>
+    <string name="install_done">Application successfully installed!</string>
+    <string name="loading_info">loading info…</string>
+    <string name="START_CMD">Start</string>
+    <string name="PREF_LIMIT_FPS">Limit FPS</string>
+    <string name="error">Error</string>
+    <string name="reset">Reset</string>
+    <string name="unlimited">unlimited</string>
+    <string name="FORCE_CLOSE_CONFIRMATION">Force-closing the application may result in data loss or even break it completely!\nProceed?</string>
+    <string name="CONFIRMATION_REQUIRED">Confirmation required</string>
+    <string name="select_dialog_title">Select MIDlet</string>
+    <string name="layout_edit_finished">Edit mode finished</string>
+    <string name="layout_edit_mode">Keylayout edit mode</string>
+    <string name="layout_scale_mode">Keylayout resize mode</string>
+    <string name="layout_switch">Switch keylayout</string>
+    <string name="hide_buttons">Hide buttons</string>
+    <string name="screenshot_saved">Screenshot has been saved to</string>
+    <string name="log_saved">Log has been saved</string>
+    <string name="pref_vk_save_alert">Custom keyboard will be replaced by current\nSave?</string>
+    <string name="opt_save_screen_params">save screen params</string>
+    <string name="cmd_menu">Menu</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="show">Show</string>
+    <string name="msg_error_loading_shader">Unsupported shader, default shader is used!</string>
+    <string name="msg_immediate_mode_disabled">Immediate mode disabled due to stack overflow</string>
+    <string name="msg_mascot_capsule" translatable="false">Mascot Capsule 3D!</string>
+    <string name="msg_unsupported_soundbank">Unsupported soundbank, default bank is used!</string>
+</resources>

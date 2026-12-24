@@ -1,0 +1,17 @@
+-keep class javax.microedition.** { *; }
+-keep class com.nokia.** { *; }
+-keep class com.siemens.** { *; }
+-keep class com.sonyericsson.** { *; }
+-keep class com.motorola.** { *; }
+-keep class com.samsung.** { *; }
+-keep class com.mascotcapsule.** { *; }
+-keep class com.vodafone.** { *; }
+-keep class com.jblend.** { *; }
+-keep class com.kddi.** { *; }
+-keep class com.j_phone.** { *; }
+-keep class com.sprintpcs.** { *; }
+-keep class com.mexa.** { *; }
+-keep class com.sun.** { *; }
+-keep class mmpp.** { *; }
+-keep class org.microemu.** { *; }
+-keep class ru.woesss.** { *; }
