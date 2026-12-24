@@ -383,6 +383,7 @@ private fun KafeMEApp(
                                 installEvent = storeInstallEvent,
                                 onDownloadStoreGame = viewModel::downloadAndInstallStoreGame,
                                 onOpenInstalledGame = viewModel::launchGameById,
+                                onConsumeInstallEvent = viewModel::consumeStoreInstallEvent,
                                 onSwitchTab = { tabName ->
                                     when (tabName) {
                                         "home" -> viewModel.selectTab(MainTab.HOME)

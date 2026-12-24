@@ -345,6 +345,12 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun consumeStoreInstallEvent(seq: Long) {
+        if (_storeInstallEvent.value?.seq == seq) {
+            _storeInstallEvent.value = null
+        }
+    }
+
     private fun downloadUrlToFile(urlString: String, target: File) {
         var currentUrl = urlString
         var redirects = 0

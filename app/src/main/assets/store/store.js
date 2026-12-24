@@ -31,6 +31,7 @@
     isEmbedded: false,
     activeNavTab: 'store',
     heroIndex: 0,
+    savedScrollY: 0,
   };
 
   const dom = {};
@@ -70,8 +71,12 @@
     dom.searchResultsCount = $('searchResultsCount');
     dom.searchResultsList = $('searchResultsList');
     dom.searchEmptyState = $('searchEmptyState');
-    dom.detailBackdrop = $('detailBackdrop');
-    dom.detailCloseBtn = $('detailCloseBtn');
+    dom.detailPage = $('detailPage');
+    dom.detailTopbar = $('detailTopbar');
+    dom.detailTopbarIcon = $('detailTopbarIcon');
+    dom.detailTopbarTitle = $('detailTopbarTitle');
+    dom.detailTopbarGetBtn = $('detailTopbarGetBtn');
+    dom.detailBackBtn = $('detailBackBtn');
     dom.detailBanner = $('detailBanner');
     dom.detailIcon = $('detailIcon');
     dom.detailTitle = $('detailTitle');
@@ -296,6 +301,10 @@
     refreshInstalledFromBridge();
     renderAll();
     dom.storeContent.classList.remove('hidden');
+    if (location.hash.startsWith('#game/')) {
+      const gid = decodeURIComponent(location.hash.slice(6));
+      openGameDetail(gid, true);
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -595,26 +604,44 @@
   }
 
   /* --------------------------------------------------------------------------
-     Game Detail Sheet
+     Game Detail Page (separate full-screen view)
      -------------------------------------------------------------------------- */
-  function openGameDetail(gameId) {
+  function openGameDetail(gameId, fromHash = false) {
     const game = state.games.find((g) => g.id === gameId);
     if (!game) return;
+    if (!state.activeGame) {
+      state.savedScrollY = window.scrollY || 0;
+    }
     state.activeGame = game;
     const pref = preferredVariant(game);
     const idx = Math.max(0, (game.variants || []).findIndex((v) => v.resolution === pref?.resolution));
     state.activeVariantIndex = idx;
     renderDetailContent();
-    dom.detailBackdrop.classList.remove('hidden');
-    dom.detailBackdrop.setAttribute('aria-hidden', 'false');
-    document.body.style.overflow = 'hidden';
+    document.body.classList.add('is-detail-open');
+    dom.detailPage.classList.remove('hidden');
+    dom.detailPage.setAttribute('aria-hidden', 'false');
+    dom.detailTopbar.classList.remove('scrolled');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (!fromHash && !state.isEmbedded) {
+      try {
+        history.pushState({ gameId }, '', `#game/${encodeURIComponent(gameId)}`);
+      } catch (_) {}
+    }
   }
 
-  function closeGameDetail() {
-    dom.detailBackdrop.classList.add('hidden');
-    dom.detailBackdrop.setAttribute('aria-hidden', 'true');
+  function closeGameDetail(fromHistory = false) {
+    if (!state.activeGame && dom.detailPage.classList.contains('hidden')) return;
+    dom.detailPage.classList.add('hidden');
+    dom.detailPage.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('is-detail-open');
+    dom.detailTopbar.classList.remove('scrolled');
     state.activeGame = null;
-    document.body.style.overflow = '';
+    window.scrollTo({ top: state.savedScrollY || 0, behavior: 'instant' });
+    if (!fromHistory && !state.isEmbedded && location.hash.startsWith('#game/')) {
+      try {
+        history.replaceState(null, '', location.pathname + location.search);
+      } catch (_) {}
+    }
   }
 
   function renderDetailContent() {
@@ -631,6 +658,8 @@
     dom.detailTitle.textContent = game.title;
     dom.detailSubtitle.textContent = game.subtitle || '';
     dom.detailVendor.textContent = game.vendor || 'Unknown Studio';
+    if (dom.detailTopbarIcon) dom.detailTopbarIcon.src = resolveAssetUrl(game.iconUrl);
+    if (dom.detailTopbarTitle) dom.detailTopbarTitle.textContent = game.title;
 
     const actState = getActionState(game, variant);
     dom.detailGetBtn.className = `get-btn large${actState === 'open' ? ' open' : ''}${actState === 'downloading' ? ' downloading' : ''}`;
@@ -639,6 +668,14 @@
       : actState === 'downloading'
         ? '<span class="btn-spinner"></span><span>INSTALLING</span>'
         : `GET · ${formatBytes(variant.sizeBytes)}`;
+    if (dom.detailTopbarGetBtn) {
+      dom.detailTopbarGetBtn.className = `get-btn detail-topbar-get${actState === 'open' ? ' open' : ''}${actState === 'downloading' ? ' downloading' : ''}`;
+      dom.detailTopbarGetBtn.innerHTML = actState === 'open'
+        ? 'OPEN'
+        : actState === 'downloading'
+          ? '<span class="btn-spinner"></span>'
+          : 'GET';
+    }
 
     dom.detailVariantControl.innerHTML = variants.map((v, i) => {
       const label = v.orientation === 'landscape' ? `Landscape ${v.resolution.replace('x', '×')}` : `Portrait ${v.resolution.replace('x', '×')}`;
@@ -797,11 +834,13 @@
     if (tabName === 'settings') {
       openPrefsSheet();
     } else if (tabName === 'home') {
+      if (state.activeGame) closeGameDetail();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       showToast('Preview mode: Store tab is active');
     } else {
       closePrefsSheet();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (state.activeGame) closeGameDetail();
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
 
@@ -875,8 +914,21 @@
      -------------------------------------------------------------------------- */
   function wireEvents() {
     window.addEventListener('scroll', () => {
-      dom.stickyTopbar.classList.toggle('visible', window.scrollY > 56);
+      if (state.activeGame) {
+        dom.detailTopbar.classList.toggle('scrolled', window.scrollY > 170);
+      } else {
+        dom.stickyTopbar.classList.toggle('visible', window.scrollY > 56);
+      }
     }, { passive: true });
+
+    window.addEventListener('popstate', () => {
+      if (location.hash.startsWith('#game/')) {
+        const gid = decodeURIComponent(location.hash.slice(6));
+        openGameDetail(gid, true);
+      } else if (state.activeGame) {
+        closeGameDetail(true);
+      }
+    });
 
     dom.featuredTrack.addEventListener('scroll', () => {
       const track = dom.featuredTrack;
@@ -932,18 +984,22 @@
       btn.addEventListener('click', () => setStandaloneTab(btn.dataset.navTab));
     });
 
-    dom.detailCloseBtn.addEventListener('click', closeGameDetail);
-    dom.detailBackdrop.addEventListener('click', (e) => {
-      if (e.target === dom.detailBackdrop) closeGameDetail();
+    dom.detailBackBtn.addEventListener('click', () => closeGameDetail(false));
+    document.querySelectorAll('[data-dismiss="prefs"]').forEach((el) => {
+      el.addEventListener('click', closePrefsSheet);
     });
-    dom.detailGetBtn.addEventListener('click', () => {
+    const triggerDetailAction = () => {
       if (!state.activeGame) return;
       const v = (state.activeGame.variants || [])[state.activeVariantIndex];
       if (v) handlePrimaryAction(state.activeGame.id, v.resolution);
-    });
+    };
+    dom.detailGetBtn.addEventListener('click', triggerDetailAction);
+    if (dom.detailTopbarGetBtn) {
+      dom.detailTopbarGetBtn.addEventListener('click', triggerDetailAction);
+    }
     dom.detailShareBtn.addEventListener('click', async () => {
       if (!state.activeGame) return;
-      const url = `${location.origin}${location.pathname}#${state.activeGame.id}`;
+      const url = `${location.origin}${location.pathname}#game/${encodeURIComponent(state.activeGame.id)}`;
       try {
         if (navigator.share) {
           await navigator.share({ title: state.activeGame.title, url });
@@ -969,7 +1025,7 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (!dom.detailBackdrop.classList.contains('hidden')) closeGameDetail();
+        if (state.activeGame) closeGameDetail(false);
         else if (!dom.prefsBackdrop.classList.contains('hidden')) closePrefsSheet();
         else if (state.searchOpen) setLgSearchExpanded(false);
       }
@@ -1000,9 +1056,13 @@
         state.downloadingKeys.delete(payload.key);
         if (payload.status === 'installed') {
           refreshInstalledFromBridge();
-          showToast(`Installed ${payload.title || 'game'}`);
+          if (!state.isEmbedded) {
+            showToast(`Installed ${payload.title || 'game'}`);
+          }
         } else if (payload.status === 'error') {
-          showToast(payload.message || 'Install failed');
+          if (!state.isEmbedded) {
+            showToast(payload.message || 'Install failed');
+          }
         }
       }
       renderAll();
@@ -1011,8 +1071,8 @@
       loadCatalog();
     },
     handleBack() {
-      if (!dom.detailBackdrop.classList.contains('hidden')) {
-        closeGameDetail();
+      if (state.activeGame && !dom.detailPage.classList.contains('hidden')) {
+        closeGameDetail(false);
         return true;
       }
       if (!dom.prefsBackdrop.classList.contains('hidden')) {

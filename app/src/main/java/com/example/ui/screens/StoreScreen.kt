@@ -74,6 +74,7 @@ fun StoreScreen(
     ) -> Unit,
     onOpenInstalledGame: (Long) -> Unit,
     onSwitchTab: (String) -> Unit,
+    onConsumeInstallEvent: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -127,6 +128,7 @@ fun StoreScreen(
     val onDownloadRef by rememberUpdatedState(onDownloadStoreGame)
     val onOpenRef by rememberUpdatedState(onOpenInstalledGame)
     val onSwitchTabRef by rememberUpdatedState(onSwitchTab)
+    val onConsumeInstallEventRef by rememberUpdatedState(onConsumeInstallEvent)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageReady by remember { mutableStateOf(false) }
@@ -172,7 +174,7 @@ fun StoreScreen(
         }
     }
 
-    // Push download/install completion events straight into Store UI
+    // Push download/install completion events straight into Store UI (consumed once so tab return won't replay)
     LaunchedEffect(pageReady, installEvent?.seq) {
         val ev = installEvent ?: return@LaunchedEffect
         if (pageReady) {
@@ -186,6 +188,7 @@ fun StoreScreen(
                 "window.KafeMEStore && window.KafeMEStore.onInstallStateChanged($payload);",
                 null
             )
+            onConsumeInstallEventRef(ev.seq)
         }
     }
 
