@@ -12,6 +12,9 @@ android {
         buildConfigField("boolean", "FULL_EMULATOR", "true")
         buildConfigField("String", "VERSION_NAME", "\"1.9.1-kafeme\"")
         consumerProguardFiles("consumer-rules.pro")
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     externalNativeBuild {
