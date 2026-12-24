@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -144,7 +145,8 @@ fun FloatingNavBar(
     Surface(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .widthIn(max = 368.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
         tonalElevation = 6.dp,
@@ -155,8 +157,10 @@ fun FloatingNavBar(
         )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FloatingNavPillItem(
@@ -164,14 +168,24 @@ fun FloatingNavBar(
                 icon = Icons.Rounded.Apps,
                 selected = selectedTab == MainTab.HOME,
                 onClick = { onSelectTab(MainTab.HOME) },
-                testTag = "nav_tab_home"
+                testTag = "nav_tab_home",
+                modifier = Modifier.weight(1f)
             )
             FloatingNavPillItem(
                 label = stringResource(R.string.nav_settings),
                 icon = Icons.Outlined.Settings,
                 selected = selectedTab == MainTab.SETTINGS,
                 onClick = { onSelectTab(MainTab.SETTINGS) },
-                testTag = "nav_tab_settings"
+                testTag = "nav_tab_settings",
+                modifier = Modifier.weight(1f)
+            )
+            FloatingNavPillItem(
+                label = stringResource(R.string.nav_store),
+                icon = Icons.Rounded.Storefront,
+                selected = selectedTab == MainTab.STORE,
+                onClick = { onSelectTab(MainTab.STORE) },
+                testTag = "nav_tab_store",
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -240,10 +254,21 @@ private fun SwiftUiLiquidGlassTabBar(
             label = stringResource(R.string.nav_settings),
             icon = Icons.Rounded.Settings,
             testTag = "nav_tab_settings"
+        ),
+        SwiftUiTabEntry(
+            index = 2,
+            tab = MainTab.STORE,
+            label = stringResource(R.string.nav_store),
+            icon = Icons.Rounded.Storefront,
+            testTag = "nav_tab_store"
         )
     )
 
-    val activeIndex = if (selectedTab == MainTab.HOME) 0 else 1
+    val activeIndex = when (selectedTab) {
+        MainTab.HOME -> 0
+        MainTab.SETTINGS -> 1
+        MainTab.STORE -> 2
+    }
     val activeIndexRef by rememberUpdatedState(activeIndex)
 
     // Smooth SwiftUI spring morph (0f = normal [Home|Settings] + (🔍), 1f = (ActiveTab) + [🔍 Search...])
@@ -309,7 +334,7 @@ private fun SwiftUiLiquidGlassTabBar(
         contentAlignment = Alignment.Center
     ) {
         val availableWidth = maxWidth
-        val expandedTabPillWidth = 212.dp.coerceAtMost((availableWidth - 74.dp).coerceAtLeast(160.dp))
+        val expandedTabPillWidth = 268.dp.coerceAtMost((availableWidth - 74.dp).coerceAtLeast(196.dp))
         val collapsedTabOrbWidth = 56.dp
         val collapsedSearchOrbWidth = 60.dp
         val expandedSearchPillWidth = (availableWidth - collapsedTabOrbWidth - gapWidth).coerceAtLeast(180.dp)
@@ -569,7 +594,7 @@ private fun SwiftUiLiquidGlassTabBar(
                     )
                 }
 
-                // Layer 3A: Expanded 2-Tab Items (Home & Settings)
+                // Layer 3A: Expanded 3-Tab Items (Home, Store & Settings)
                 if (searchMorph < 0.65f) {
                     val itemsAlpha = (1f - searchMorph * 1.8f).coerceIn(0f, 1f)
                     Row(
@@ -605,11 +630,15 @@ private fun SwiftUiLiquidGlassTabBar(
                 // Layer 3B: Collapsed Active-Tab Orb Icon (visible while Search is expanded)
                 if (searchMorph > 0.35f) {
                     val orbAlpha = ((searchMorph - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                    val activeIcon = if (selectedTab == MainTab.HOME) Icons.Rounded.GridView else Icons.Rounded.Settings
-                    val activeLabel = if (selectedTab == MainTab.HOME) {
-                        stringResource(R.string.nav_home)
-                    } else {
-                        stringResource(R.string.nav_settings)
+                    val activeIcon = when (selectedTab) {
+                        MainTab.HOME -> Icons.Rounded.GridView
+                        MainTab.STORE -> Icons.Rounded.Storefront
+                        MainTab.SETTINGS -> Icons.Rounded.Settings
+                    }
+                    val activeLabel = when (selectedTab) {
+                        MainTab.HOME -> stringResource(R.string.nav_home)
+                        MainTab.STORE -> stringResource(R.string.nav_store)
+                        MainTab.SETTINGS -> stringResource(R.string.nav_settings)
                     }
                     Box(
                         modifier = Modifier
@@ -921,7 +950,8 @@ private fun FloatingNavPillItem(
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
@@ -954,10 +984,9 @@ private fun FloatingNavPillItem(
         shape = CircleShape,
         color = containerColor,
         border = if (selected) BorderStroke(1.2.dp, borderColor) else null,
-        modifier = Modifier
+        modifier = modifier
             .testTag(testTag)
-            .width(124.dp)
-            .defaultMinSize(minHeight = 62.dp)
+            .defaultMinSize(minHeight = 60.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -966,7 +995,7 @@ private fun FloatingNavPillItem(
             )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -980,10 +1009,12 @@ private fun FloatingNavPillItem(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                 ),
-                color = contentColor
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

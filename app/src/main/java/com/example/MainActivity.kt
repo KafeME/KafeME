@@ -50,6 +50,7 @@ import com.example.ui.screens.EmulatorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsSubPageScreen
+import com.example.ui.screens.StoreScreen
 import com.example.ui.theme.AdaptiveSnackbarHost
 import com.example.ui.theme.KafeMETheme
 import com.example.ui.theme.LiquidGlassBackdrop
@@ -83,8 +84,11 @@ private fun KafeMEApp(
     val activeSettingsSubPage by viewModel.activeSettingsSubPage.collectAsStateWithLifecycle()
     val editingGame by viewModel.editingGame.collectAsStateWithLifecycle()
     val isImportingJar by viewModel.isImportingJar.collectAsStateWithLifecycle()
+    val storeInstallEvent by viewModel.storeInstallEvent.collectAsStateWithLifecycle()
 
     var homeSearchExpanded by remember { mutableStateOf(false) }
+    var storeSearchExpanded by remember { mutableStateOf(false) }
+    var storeSearchQuery by remember { mutableStateOf("") }
     var settingsSearchExpanded by remember { mutableStateOf(false) }
     var settingsSearchQuery by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -364,6 +368,31 @@ private fun KafeMEApp(
                             isImportingJar = isImportingJar
                         )
 
+                        MainTab.STORE -> {
+                            val accentHex = if (settings.appAccentColorArgb != com.example.data.model.EmulatorSettings.NO_ACCENT_COLOR_ARGB) {
+                                String.format("#%06X", 0xFFFFFF and settings.appAccentColorArgb)
+                            } else {
+                                null
+                            }
+                            StoreScreen(
+                                settings = settings,
+                                isDarkTheme = useDarkTheme,
+                                accentHex = accentHex,
+                                games = games,
+                                searchQuery = storeSearchQuery,
+                                installEvent = storeInstallEvent,
+                                onDownloadStoreGame = viewModel::downloadAndInstallStoreGame,
+                                onOpenInstalledGame = viewModel::launchGameById,
+                                onSwitchTab = { tabName ->
+                                    when (tabName) {
+                                        "home" -> viewModel.selectTab(MainTab.HOME)
+                                        "settings" -> viewModel.selectTab(MainTab.SETTINGS)
+                                        else -> viewModel.selectTab(MainTab.STORE)
+                                    }
+                                }
+                            )
+                        }
+
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
                             searchQuery = settingsSearchQuery,
@@ -385,17 +414,20 @@ private fun KafeMEApp(
                     }
                 }
 
-                // Floating Navigation Bar (2-tab KafeME pill OR native SwiftUI 26/27 Liquid Glass TabView + morphing Search)
+                // Floating Navigation Bar (3-tab KafeME pill OR native SwiftUI 26/27 Liquid Glass TabView + morphing Search)
                 val activeTabSearchOpen = when (selectedTab) {
                     MainTab.HOME -> homeSearchExpanded
+                    MainTab.STORE -> storeSearchExpanded
                     MainTab.SETTINGS -> settingsSearchExpanded
                 }
                 val activeSearchQuery = when (selectedTab) {
                     MainTab.HOME -> searchQuery
+                    MainTab.STORE -> storeSearchQuery
                     MainTab.SETTINGS -> settingsSearchQuery
                 }
                 val activeSearchPlaceholder = when (selectedTab) {
                     MainTab.HOME -> androidx.compose.ui.res.stringResource(R.string.search_games_hint)
+                    MainTab.STORE -> androidx.compose.ui.res.stringResource(R.string.search_store_hint)
                     MainTab.SETTINGS -> androidx.compose.ui.res.stringResource(R.string.search_settings_hint)
                 }
                 FloatingNavBar(
@@ -403,8 +435,10 @@ private fun KafeMEApp(
                     onSelectTab = { tab ->
                         if (tab != selectedTab) {
                             homeSearchExpanded = false
+                            storeSearchExpanded = false
                             settingsSearchExpanded = false
                             viewModel.setSearchQuery("")
+                            storeSearchQuery = ""
                             settingsSearchQuery = ""
                         }
                         viewModel.selectTab(tab)
@@ -414,6 +448,7 @@ private fun KafeMEApp(
                     onSearchQueryChange = { query ->
                         when (selectedTab) {
                             MainTab.HOME -> viewModel.setSearchQuery(query)
+                            MainTab.STORE -> storeSearchQuery = query
                             MainTab.SETTINGS -> settingsSearchQuery = query
                         }
                     },
@@ -424,6 +459,11 @@ private fun KafeMEApp(
                                 val next = !homeSearchExpanded
                                 homeSearchExpanded = next
                                 if (!next) viewModel.setSearchQuery("")
+                            }
+                            MainTab.STORE -> {
+                                val next = !storeSearchExpanded
+                                storeSearchExpanded = next
+                                if (!next) storeSearchQuery = ""
                             }
                             MainTab.SETTINGS -> {
                                 val next = !settingsSearchExpanded

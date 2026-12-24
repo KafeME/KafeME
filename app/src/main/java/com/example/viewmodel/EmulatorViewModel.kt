@@ -46,8 +46,17 @@ import kotlinx.coroutines.launch
 
 enum class MainTab {
     HOME,
-    SETTINGS
+    SETTINGS,
+    STORE
 }
+
+data class StoreInstallEvent(
+    val key: String,
+    val status: String, // "downloading" | "installed" | "error"
+    val title: String,
+    val message: String? = null,
+    val seq: Long = System.nanoTime()
+)
 
 enum class CustomizerOrientation {
     PORTRAIT,
@@ -145,6 +154,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     private val _isImportingJar = MutableStateFlow(false)
     val isImportingJar: StateFlow<Boolean> = _isImportingJar.asStateFlow()
 
+    private val _storeInstallEvent = MutableStateFlow<StoreInstallEvent?>(null)
+    val storeInstallEvent: StateFlow<StoreInstallEvent?> = _storeInstallEvent.asStateFlow()
+
     @Volatile
     private var activeMidlet: J2meMidletGame? = null
     private var activeFramebuffer: J2meFramebuffer? = null
@@ -208,6 +220,163 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 _isImportingJar.value = false
             }
         }
+    }
+
+    fun launchGameById(gameId: Long) {
+        val game = games.value.firstOrNull { it.id == gameId } ?: return
+        launchGame(game)
+    }
+
+    fun downloadAndInstallStoreGame(
+        key: String,
+        title: String,
+        fileName: String,
+        downloadUrl: String,
+        iconUrl: String?,
+        expectedSha256: String?
+    ) {
+        val allowedHosts = setOf(
+            "raw.githubusercontent.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "cdn.jsdelivr.net",
+            "kafeme.github.io"
+        )
+        val parsedUri = android.net.Uri.parse(downloadUrl)
+        if (parsedUri.scheme != "https" || parsedUri.host?.lowercase() !in allowedHosts) {
+            _storeInstallEvent.value = StoreInstallEvent(
+                key = key,
+                status = "error",
+                title = title,
+                message = "Untrusted download host"
+            )
+            _statusBanner.value = "Blocked download from untrusted host."
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _storeInstallEvent.value = StoreInstallEvent(
+                key = key,
+                status = "downloading",
+                title = title
+            )
+            val app = getApplication<Application>()
+            val jarsDir = File(app.filesDir, "jars").apply { mkdirs() }
+            val iconsDir = File(app.filesDir, "icons").apply { mkdirs() }
+            val safeFileName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "store_game.jar" }
+            val stagingJar = File(jarsDir, "store_${java.util.UUID.randomUUID()}.jar")
+            var stagingIcon: File? = null
+
+            try {
+                downloadUrlToFile(downloadUrl, stagingJar)
+
+                if (!expectedSha256.isNullOrBlank()) {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    stagingJar.inputStream().use { input ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            digest.update(buf, 0, read)
+                        }
+                    }
+                    val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualHex.equals(expectedSha256.trim(), ignoreCase = true)) {
+                        stagingJar.delete()
+                        _storeInstallEvent.value = StoreInstallEvent(
+                            key = key,
+                            status = "error",
+                            title = title,
+                            message = "SHA-256 verification failed"
+                        )
+                        _statusBanner.value = "Checksum mismatch for $title."
+                        return@launch
+                    }
+                }
+
+                if (!iconUrl.isNullOrBlank()) {
+                    val iconUri = android.net.Uri.parse(iconUrl)
+                    if (iconUri.scheme == "https" && iconUri.host?.lowercase() in allowedHosts) {
+                        val tmpIcon = File(iconsDir, "tmp_icon_${java.util.UUID.randomUUID()}.png")
+                        if (runCatching { downloadUrlToFile(iconUrl, tmpIcon) }.isSuccess && tmpIcon.length() > 0L) {
+                            stagingIcon = tmpIcon
+                        } else {
+                            tmpIcon.delete()
+                        }
+                    }
+                }
+
+                when (val result = repository.importJarFile(
+                    stagingJar = stagingJar,
+                    displayName = safeFileName,
+                    customIconFile = stagingIcon,
+                    titleOverride = title
+                )) {
+                    is JarValidationResult.Accepted -> {
+                        _storeInstallEvent.value = StoreInstallEvent(
+                            key = key,
+                            status = "installed",
+                            title = result.title
+                        )
+                        _statusBanner.value = "Installed ${result.title} (${result.resolution.label})"
+                    }
+                    is JarValidationResult.Rejected -> {
+                        _storeInstallEvent.value = StoreInstallEvent(
+                            key = key,
+                            status = "error",
+                            title = title,
+                            message = result.reason
+                        )
+                        _rejectionDialog.value = result
+                    }
+                }
+            } catch (e: Exception) {
+                stagingJar.delete()
+                stagingIcon?.delete()
+                val msg = e.message ?: "Download failed"
+                _storeInstallEvent.value = StoreInstallEvent(
+                    key = key,
+                    status = "error",
+                    title = title,
+                    message = msg
+                )
+                _statusBanner.value = "Failed to download $title: $msg"
+            }
+        }
+    }
+
+    private fun downloadUrlToFile(urlString: String, target: File) {
+        var currentUrl = urlString
+        var redirects = 0
+        while (redirects < 5) {
+            val conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "KafeME-Android/1.0")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val loc = conn.getHeaderField("Location") ?: error("Redirect missing Location header")
+                    currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    error("HTTP $code")
+                }
+                conn.inputStream.use { src ->
+                    target.outputStream().use { dst ->
+                        src.copyTo(dst)
+                    }
+                }
+                return
+            } finally {
+                conn.disconnect()
+            }
+        }
+        error("Too many redirects")
     }
 
     fun deleteGame(game: J2meGame) {

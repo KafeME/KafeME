@@ -53,24 +53,60 @@ class GameRepository(
                 tempFile.outputStream().use { dst -> src.copyTo(dst) }
             }
 
-            val validation = JarResolutionValidator.validateJarFile(tempFile, displayName)
+            importJarFile(tempFile, displayName, customIconFile = null, titleOverride = null)
+        } catch (e: Exception) {
+            tempFile.delete()
+            JarValidationResult.Rejected(
+                title = displayName,
+                detectedResolution = null,
+                reason = "Failed to import archive: ${e.message ?: "Unexpected I/O error"}"
+            )
+        }
+    }
+
+    suspend fun importJarFile(
+        stagingJar: File,
+        displayName: String,
+        customIconFile: File? = null,
+        titleOverride: String? = null
+    ): JarValidationResult = withContext(Dispatchers.IO) {
+        val jarsDir = File(context.filesDir, "jars").apply { mkdirs() }
+        val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
+
+        try {
+            val validation = JarResolutionValidator.validateJarFile(stagingJar, displayName)
             when (validation) {
                 is JarValidationResult.Rejected -> {
-                    tempFile.delete()
+                    stagingJar.delete()
+                    customIconFile?.delete()
                     validation
                 }
                 is JarValidationResult.Accepted -> {
                     val finalJar = File(jarsDir, "${UUID.randomUUID()}.jar")
-                    tempFile.renameTo(finalJar)
+                    if (!stagingJar.renameTo(finalJar)) {
+                        stagingJar.copyTo(finalJar, overwrite = true)
+                        stagingJar.delete()
+                    }
 
-                    val extractedIconPath = extractIconFromJar(finalJar, validation.iconEntryPath, iconsDir)
+                    val resolvedTitle = titleOverride?.trim()?.takeIf { it.isNotEmpty() } ?: validation.title
+                    val extractedIconPath = if (customIconFile != null && customIconFile.exists() && customIconFile.length() > 0L) {
+                        val destIcon = File(iconsDir, "store_icon_${UUID.randomUUID()}.png")
+                        if (!customIconFile.renameTo(destIcon)) {
+                            customIconFile.copyTo(destIcon, overwrite = true)
+                            customIconFile.delete()
+                        }
+                        destIcon.absolutePath
+                    } else {
+                        customIconFile?.delete()
+                        extractIconFromJar(finalJar, validation.iconEntryPath, iconsDir)
+                    }
 
                     val accentPalette = listOf(0xFF56E2FF, 0xFFFF7CE5, 0xFFB39DFF, 0xFF39D353, 0xFFFF9F1C)
-                    val accent = accentPalette[kotlin.math.abs(validation.title.hashCode()) % accentPalette.size]
+                    val accent = accentPalette[kotlin.math.abs(resolvedTitle.hashCode()) % accentPalette.size]
 
                     gameDao.insertGame(
                         J2meGame(
-                            title = validation.title,
+                            title = resolvedTitle,
                             vendor = validation.vendor,
                             version = validation.version,
                             midletClass = validation.midletClass,
@@ -83,11 +119,12 @@ class GameRepository(
                             addedAt = System.currentTimeMillis()
                         )
                     )
-                    validation
+                    validation.copy(title = resolvedTitle)
                 }
             }
         } catch (e: Exception) {
-            tempFile.delete()
+            stagingJar.delete()
+            customIconFile?.delete()
             JarValidationResult.Rejected(
                 title = displayName,
                 detectedResolution = null,
