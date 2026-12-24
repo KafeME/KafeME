@@ -12,12 +12,31 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,33 +46,65 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.model.AppStyle
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.J2meGame
 import com.example.viewmodel.StoreInstallEvent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLConnection
 
 private const val STORE_ORIGIN_HOST = "appassets.androidplatform.net"
 private const val STORE_ENTRY_URL = "https://$STORE_ORIGIN_HOST/store/index.html?embedded=1"
 
+private fun fetchLiveAssetBaseFromGit(): String = runCatching {
+    val url = URL("https://github.com/KafeME/KafeME-DB.git/info/refs?service=git-upload-pack")
+    val conn = (url.openConnection() as HttpURLConnection).apply {
+        connectTimeout = 4_000
+        readTimeout = 4_000
+        useCaches = false
+        setRequestProperty("Cache-Control", "no-cache")
+        setRequestProperty("User-Agent", "KafeME-Android/1.0")
+    }
+    try {
+        if (conn.responseCode !in 200..299) return@runCatching ""
+        val body = conn.inputStream.bufferedReader(Charsets.ISO_8859_1).use { it.readText() }
+        val match = Regex("""([0-9a-f]{40}) refs/heads/main(?:\u0000|\n|\r|$)""").find(body)
+        val sha = match?.groupValues?.get(1) ?: return@runCatching ""
+        "https://raw.githubusercontent.com/KafeME/KafeME-DB/$sha/"
+    } finally {
+        conn.disconnect()
+    }
+}.getOrDefault("")
+
 /**
  * Full-bleed App Store–style J2ME Store screen hosted inside an Android WebView.
  *
- * - Loads the lightweight storefront shell instantaneously from `assets/store/` over a secure
- *   intercepted HTTPS origin while fetching live `catalog.json`, icons, banners, and `.jar` ROMs
- *   directly from `KafeME/KafeME-DB` on GitHub.
+ * - Renders an instant native Compose shimmer skeleton on frame 0 so switching to the Store tab
+ *   never flashes a black screen while Chromium boots.
+ * - Loads the storefront shell from `assets/store/` over a secure intercepted HTTPS origin while
+ *   fetching live `catalog.json`, icons, banners, and `.jar` ROMs from `KafeME/KafeME-DB` off the
+ *   WebView main thread via [KafeMEBridge.requestLiveAssetBase].
  * - Dynamically synchronizes KafeME (Material 3 Expressive) vs Liquid Glass (iOS 26/27) themes,
- *   dark/light polarity, accent color, safe-area insets, Liquid Glass Search orb queries, and
- *   installed-game states without reloading the page.
+ *   dark/light polarity, accent color, safe-area insets, Search queries, and installed-game states.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -81,9 +132,8 @@ fun StoreScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
-    val statusTopPx = with(density) {
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx().toInt()
-    }
+    val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTopPx = with(density) { statusTopDp.toPx().toInt() }
     val navBottomPx = with(density) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx().toInt()
     }
@@ -91,9 +141,28 @@ fun StoreScreen(
     val floatingBarOffsetPx = with(density) { 96f.let { (it * density.density).toInt() } }
     val safeBottomPx = navBottomPx + floatingBarOffsetPx
 
-    val styleKey = if (settings.appStyle == AppStyle.LIQUID_GLASS) "liquid_glass" else "kafeme"
+    val isLiquid = settings.appStyle == AppStyle.LIQUID_GLASS
+    val styleKey = if (isLiquid) "liquid_glass" else "kafeme"
     val themeKey = if (isDarkTheme) "dark" else "light"
     val pureBlack = settings.effectivePureBlackBackground
+
+    // Match Store CSS exact base background so there is zero color flash during handoff
+    val storeBgColor = remember(isLiquid, isDarkTheme, pureBlack) {
+        when {
+            !isDarkTheme && isLiquid -> Color(0xFFE6E6EC)
+            !isDarkTheme -> Color(0xFFF6F6FB)
+            isLiquid || pureBlack -> Color(0xFF000000)
+            else -> Color(0xFF111217)
+        }
+    }
+    val storeBgInt = remember(isLiquid, isDarkTheme, pureBlack) {
+        when {
+            !isDarkTheme && isLiquid -> AndroidColor.parseColor("#E6E6EC")
+            !isDarkTheme -> AndroidColor.parseColor("#F6F6FB")
+            isLiquid || pureBlack -> AndroidColor.BLACK
+            else -> AndroidColor.parseColor("#111217")
+        }
+    }
 
     val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, statusTopPx, safeBottomPx) {
         JSONObject().apply {
@@ -132,8 +201,20 @@ fun StoreScreen(
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageReady by remember { mutableStateOf(false) }
+    var visualReady by remember { mutableStateOf(false) }
 
-    // Android Back button closes open Game Detail sheet / clears search inside WebView first
+    val webViewAlpha by animateFloatAsState(
+        targetValue = if (visualReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "store_webview_reveal"
+    )
+    val skeletonAlpha by animateFloatAsState(
+        targetValue = if (visualReady) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "store_skeleton_fade"
+    )
+
+    // Android Back button closes open Game Detail page / clears search inside WebView first
     BackHandler(enabled = pageReady && webViewRef != null) {
         val wv = webViewRef ?: return@BackHandler
         wv.evaluateJavascript("window.KafeMEStore ? window.KafeMEStore.handleBack() : false") { result ->
@@ -211,26 +292,24 @@ fun StoreScreen(
             @JavascriptInterface
             fun getInstalledGames(): String = installedJsonRef
 
+            // Non-blocking HEAD SHA resolution so Chromium paints the skeleton immediately
             @JavascriptInterface
-            fun resolveLiveAssetBase(): String = runCatching {
-                val url = java.net.URL("https://github.com/KafeME/KafeME-DB.git/info/refs?service=git-upload-pack")
-                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 4_000
-                    readTimeout = 4_000
-                    useCaches = false
-                    setRequestProperty("Cache-Control", "no-cache")
-                    setRequestProperty("User-Agent", "KafeME-Android/1.0")
+            fun requestLiveAssetBase() {
+                scope.launch {
+                    val resolved = withContext(Dispatchers.IO) {
+                        fetchLiveAssetBaseFromGit()
+                    }
+                    val quoted = JSONObject.quote(resolved)
+                    webViewRef?.evaluateJavascript(
+                        "window.__kafemeLiveBaseCb && window.__kafemeLiveBaseCb($quoted);",
+                        null
+                    )
                 }
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching ""
-                    val body = conn.inputStream.bufferedReader(Charsets.ISO_8859_1).use { it.readText() }
-                    val match = Regex("""([0-9a-f]{40}) refs/heads/main(?:\u0000|\n|\r|$)""").find(body)
-                    val sha = match?.groupValues?.get(1) ?: return@runCatching ""
-                    "https://raw.githubusercontent.com/KafeME/KafeME-DB/$sha/"
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrDefault("")
+            }
+
+            // Kept for backward compatibility with older cached WebView pages
+            @JavascriptInterface
+            fun resolveLiveAssetBase(): String = ""
 
             @JavascriptInterface
             fun downloadGame(payloadJson: String) {
@@ -283,13 +362,17 @@ fun StoreScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(storeBgColor)
             .testTag("store_webview_screen")
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(webViewAlpha),
+            update = { wv -> wv.setBackgroundColor(storeBgInt) },
             factory = { ctx ->
                 WebView(ctx).apply {
-                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    setBackgroundColor(storeBgInt)
                     overScrollMode = WebView.OVER_SCROLL_NEVER
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
@@ -353,9 +436,15 @@ fun StoreScreen(
                             return true
                         }
 
+                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                            super.onPageCommitVisible(view, url)
+                            visualReady = true
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             pageReady = true
+                            visualReady = true
                             view?.evaluateJavascript(
                                 "window.KafeMEStore && window.KafeMEStore.applyConfig($configJsonRef);",
                                 null
@@ -372,5 +461,166 @@ fun StoreScreen(
                 }
             }
         )
+
+        // Instant frame-0 native skeleton shown while Chromium initializes the WebView process
+        if (skeletonAlpha > 0.01f) {
+            StoreNativeLoadingSkeleton(
+                bgColor = storeBgColor,
+                isDark = isDarkTheme,
+                isLiquid = isLiquid,
+                topInsetDp = statusTopDp.value,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(skeletonAlpha)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StoreNativeLoadingSkeleton(
+    bgColor: Color,
+    isDark: Boolean,
+    isLiquid: Boolean,
+    topInsetDp: Float,
+    modifier: Modifier = Modifier
+) {
+    val shimmerBase = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.055f)
+    val shimmerHighlight = if (isDark) Color.White.copy(alpha = 0.13f) else Color.Black.copy(alpha = 0.11f)
+    val transition = rememberInfiniteTransition(label = "store_native_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 1100f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "store_shimmer_shift"
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(shimmerBase, shimmerHighlight, shimmerBase),
+        start = Offset(shift - 240f, 0f),
+        end = Offset(shift + 240f, 200f)
+    )
+
+    Column(
+        modifier = modifier
+            .background(bgColor)
+            .padding(top = (topInsetDp + 18f).dp, start = 20.dp, end = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // Editorial header skeleton (mirrors "KAFEME STORE / Store" + 2 circle action buttons)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(126.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(brush)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(brush)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(brush)
+                )
+            }
+        }
+
+        // Inline search bar placeholder (shown in KafeME style only)
+        if (!isLiquid) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(brush)
+            )
+        }
+
+        // Featured hero banner skeleton
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(brush)
+        )
+
+        // Category pills skeleton
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(64.dp, 82.dp, 76.dp, 72.dp).forEach { w ->
+                Box(
+                    modifier = Modifier
+                        .width(w)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(brush)
+                )
+            }
+        }
+
+        // App rows skeleton
+        Spacer(modifier = Modifier.height(2.dp))
+        repeat(3) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(brush)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(brush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.40f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(brush)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(brush)
+                )
+            }
+        }
     }
 }

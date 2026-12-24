@@ -260,20 +260,50 @@
     }
   }
 
+  function resolveLiveAssetBaseAsync(timeoutMs = 3000) {
+    return new Promise((resolve) => {
+      if (typeof window.KafeMEBridge?.requestLiveAssetBase === 'function') {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            window.__kafemeLiveBaseCb = null;
+            resolve('');
+          }
+        }, timeoutMs);
+        window.__kafemeLiveBaseCb = (res) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          window.__kafemeLiveBaseCb = null;
+          if (typeof res === 'string' && /^https:\/\/raw\.githubusercontent\.com\/KafeME\/KafeME-DB\/[0-9a-f]{40}\/$/i.test(res)) {
+            resolve(res);
+          } else {
+            resolve('');
+          }
+        };
+        try {
+          window.KafeMEBridge.requestLiveAssetBase();
+        } catch (_) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            window.__kafemeLiveBaseCb = null;
+            resolve('');
+          }
+        }
+        return;
+      }
+      resolve('');
+    });
+  }
+
   async function loadCatalog() {
     dom.loadingSkeleton.classList.remove('hidden');
     dom.errorState.classList.add('hidden');
     dom.storeContent.classList.add('hidden');
 
-    let liveCommitBase = '';
-    if (typeof window.KafeMEBridge?.resolveLiveAssetBase === 'function') {
-      try {
-        const res = window.KafeMEBridge.resolveLiveAssetBase();
-        if (typeof res === 'string' && /^https:\/\/raw\.githubusercontent\.com\/KafeME\/KafeME-DB\/[0-9a-f]{40}\/$/i.test(res)) {
-          liveCommitBase = res;
-        }
-      } catch (_) {}
-    }
+    const liveCommitBase = await resolveLiveAssetBaseAsync();
 
     const bust = `t=${Date.now()}`;
     const candidates = isLocalhostAppAsset()
@@ -1109,6 +1139,6 @@
     cacheDom();
     readInitialConfig();
     wireEvents();
-    loadCatalog();
+    requestAnimationFrame(() => loadCatalog());
   });
 })();
