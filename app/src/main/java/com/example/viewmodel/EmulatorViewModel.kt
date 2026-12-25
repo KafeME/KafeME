@@ -890,7 +890,6 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 is UpdateCheckResult.Error -> {
-                    lastUpdateCheckMs = System.currentTimeMillis()
                     _updateUiState.update { current ->
                         if (current.status == AppUpdateStatus.UPDATE_AVAILABLE) {
                             current

@@ -8,9 +8,14 @@ import androidx.core.content.FileProvider
 import com.example.data.model.AppReleaseInfo
 import com.example.data.model.AppVersionUtils
 import java.io.File
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,6 +31,7 @@ object AppUpdateManager {
     const val GITHUB_REPO_URL = "https://github.com/KafeME/KafeME"
     const val GITHUB_RELEASES_URL = "https://github.com/KafeME/KafeME/releases"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/KafeME/KafeME/releases/latest"
+    private const val LATEST_RELEASE_WEB = "https://github.com/KafeME/KafeME/releases/latest"
     const val SNOOZE_DURATION_MS = 24L * 60L * 60L * 1000L
 
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
@@ -35,36 +41,198 @@ object AppUpdateManager {
         "raw.githubusercontent.com"
     )
 
+    private val RELEASE_TAG_REGEX = Regex("/releases/tag/([^/?#]+)")
+    private val MARKDOWN_BODY_REGEX = Regex(
+        """<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>(.*?)</div>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    )
+
     suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val userAgent = "KafeME-Android/${AppVersionUtils.normalize(currentVersion).ifEmpty { "1.0.0" }}"
+        var lastError: String? = null
+
+        // 1) Try GitHub Releases REST API with a retry (handles transient mobile socket drops / 5G handoffs).
+        for (attempt in 1..2) {
+            when (val apiResult = fetchLatestViaApi(currentVersion, userAgent)) {
+                is UpdateCheckResult.UpdateAvailable,
+                UpdateCheckResult.UpToDate -> return@withContext apiResult
+                is UpdateCheckResult.Error -> {
+                    lastError = apiResult.message
+                    if (attempt < 2) delay(650L)
+                }
+            }
+        }
+
+        // 2) Fallback to github.com/KafeME/KafeME/releases/latest redirect (bypasses api.github.com
+        //    IP hiccups and unauthenticated rate limits on shared carrier IPs).
+        when (val webResult = fetchLatestViaWebRedirect(currentVersion, userAgent)) {
+            is UpdateCheckResult.UpdateAvailable,
+            UpdateCheckResult.UpToDate -> return@withContext webResult
+            is UpdateCheckResult.Error -> {
+                UpdateCheckResult.Error(lastError ?: webResult.message)
+            }
+        }
+    }
+
+    private fun fetchLatestViaApi(currentVersion: String, userAgent: String): UpdateCheckResult {
         val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            useCaches = false
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "KafeME-Android/${AppVersionUtils.normalize(currentVersion).ifEmpty { "1.0.0" }}")
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Connection", "close")
         }
-        try {
+        return try {
             val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return@withContext UpdateCheckResult.UpToDate
-            }
-            if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code")
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val release = parseReleaseJson(body)
-                ?: return@withContext UpdateCheckResult.Error("Invalid release metadata")
-
-            if (AppVersionUtils.isNewer(release.versionName, currentVersion)) {
-                UpdateCheckResult.UpdateAvailable(release)
-            } else {
-                UpdateCheckResult.UpToDate
+            when {
+                code == HttpURLConnection.HTTP_NOT_FOUND -> UpdateCheckResult.UpToDate
+                code == HttpURLConnection.HTTP_FORBIDDEN || code == 429 ->
+                    UpdateCheckResult.Error("GitHub rate limit reached. Tap to retry.")
+                code !in 200..299 ->
+                    UpdateCheckResult.Error("GitHub returned HTTP $code")
+                else -> {
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val release = parseReleaseJson(body)
+                        ?: return UpdateCheckResult.Error("Invalid release metadata")
+                    if (AppVersionUtils.isNewer(release.versionName, currentVersion)) {
+                        UpdateCheckResult.UpdateAvailable(release)
+                    } else {
+                        UpdateCheckResult.UpToDate
+                    }
+                }
             }
         } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "Unable to reach GitHub")
+            UpdateCheckResult.Error(friendlyNetworkError(e))
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun fetchLatestViaWebRedirect(currentVersion: String, userAgent: String): UpdateCheckResult {
+        val conn = (URL(LATEST_RELEASE_WEB).openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"
+            instanceFollowRedirects = false
+            useCaches = false
+            connectTimeout = 10_000
+            readTimeout = 12_000
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Connection", "close")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return UpdateCheckResult.UpToDate
+            }
+            val location = conn.getHeaderField("Location").orEmpty()
+            if (code !in 300..399 || location.isEmpty()) {
+                return UpdateCheckResult.Error("Couldn't reach GitHub. Tap to retry.")
+            }
+            val tagName = extractTagFromLocation(location)
+                ?: return UpdateCheckResult.UpToDate
+            val normalizedVersion = AppVersionUtils.normalize(tagName).ifEmpty { tagName }
+            if (!AppVersionUtils.isNewer(normalizedVersion, currentVersion)) {
+                return UpdateCheckResult.UpToDate
+            }
+
+            val htmlUrl = if (location.startsWith("https://")) location else "$GITHUB_RELEASES_URL/tag/$tagName"
+            val candidateFileName = "KafeME-$tagName.apk"
+            val candidateUrl = "$GITHUB_RELEASES_URL/download/$tagName/$candidateFileName"
+            val verifiedApkSize = probeApkAssetSize(candidateUrl, userAgent)
+            val notes = fetchBestEffortReleaseNotes(htmlUrl, userAgent)
+
+            UpdateCheckResult.UpdateAvailable(
+                AppReleaseInfo(
+                    versionName = normalizedVersion,
+                    tagName = tagName,
+                    title = "KafeME $tagName",
+                    body = notes,
+                    publishedAtIso = null,
+                    htmlUrl = htmlUrl,
+                    apkDownloadUrl = if (verifiedApkSize != null) candidateUrl else null,
+                    apkFileName = if (verifiedApkSize != null) candidateFileName else null,
+                    apkSizeBytes = verifiedApkSize?.takeIf { it > 0L }
+                )
+            )
+        } catch (e: Exception) {
+            UpdateCheckResult.Error(friendlyNetworkError(e))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun probeApkAssetSize(url: String, userAgent: String): Long? {
+        return runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = true
+                useCaches = false
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Connection", "close")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 200..299 || code in 300..399) {
+                    conn.contentLengthLong.takeIf { it > 0L } ?: 0L
+                } else {
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchBestEffortReleaseNotes(tagUrl: String, userAgent: String): String {
+        return runCatching {
+            val conn = (URL(tagUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                useCaches = false
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Connection", "close")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching ""
+                val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                extractReleaseNotesFromHtml(html)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault("")
+    }
+
+    internal fun extractTagFromLocation(location: String): String? {
+        return RELEASE_TAG_REGEX.find(location)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    internal fun extractReleaseNotesFromHtml(html: String): String {
+        val raw = MARKDOWN_BODY_REGEX.find(html)?.groupValues?.getOrNull(1) ?: return ""
+        return raw
+            .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "\n- ")
+            .replace(Regex("</?(h[1-6]|p|br|ul|ol|div)[^>]*>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    internal fun friendlyNetworkError(error: Throwable): String = when (error) {
+        is SocketTimeoutException -> "Connection timed out. Tap to retry."
+        is UnknownHostException -> "No internet connection. Tap to retry."
+        is ConnectException -> "Couldn't reach GitHub. Tap to retry."
+        is SSLException -> "Secure connection failed. Tap to retry."
+        else -> "Couldn't reach GitHub. Tap to retry."
     }
 
     /**
@@ -144,9 +312,11 @@ object AppUpdateManager {
                 }
                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
+                    useCaches = false
                     connectTimeout = 15_000
                     readTimeout = 60_000
                     setRequestProperty("User-Agent", "KafeME-Android/${release.versionName}")
+                    setRequestProperty("Connection", "close")
                 }
                 try {
                     val code = conn.responseCode

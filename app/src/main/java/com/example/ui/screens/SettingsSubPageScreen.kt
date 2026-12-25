@@ -467,6 +467,12 @@ fun SettingsSubPageScreen(
                                 ExpressiveSegmentedButtonRow(
                                     options = listOf(
                                         SegmentedButtonOption(
+                                            value = ControlPalettePreset.MONOCHROME,
+                                            label = "Mono",
+                                            icon = Icons.Outlined.Contrast,
+                                            testTag = "preset_monochrome"
+                                        ),
+                                        SegmentedButtonOption(
                                             value = ControlPalettePreset.MATERIAL_TONAL,
                                             label = "Tonal",
                                             icon = Icons.Outlined.AutoAwesome,
@@ -483,12 +489,6 @@ fun SettingsSubPageScreen(
                                             label = ControlPalettePreset.TEAL_SURFACE.label,
                                             icon = Icons.Outlined.WaterDrop,
                                             testTag = "preset_teal_surface"
-                                        ),
-                                        SegmentedButtonOption(
-                                            value = ControlPalettePreset.MONOCHROME,
-                                            label = "Mono",
-                                            icon = Icons.Outlined.Contrast,
-                                            testTag = "preset_monochrome"
                                         )
                                     ),
                                     selectedValue = settings.controlPreset,

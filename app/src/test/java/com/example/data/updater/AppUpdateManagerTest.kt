@@ -54,4 +54,36 @@ class AppUpdateManagerTest {
         assertEquals("1.0.3", AppVersionUtils.normalize("V1.0.3-beta+build7"))
         assertEquals("1.0.12", AppVersionUtils.normalize("release-1.0.12"))
     }
+
+    @Test
+    fun extractTagFromLocationHandlesFullAndRelativeUrls() {
+        assertEquals("v1.0.1", AppUpdateManager.extractTagFromLocation("https://github.com/KafeME/KafeME/releases/tag/v1.0.1"))
+        assertEquals("v1.0.12", AppUpdateManager.extractTagFromLocation("/KafeME/KafeME/releases/tag/v1.0.12?ref=latest"))
+        assertNull(AppUpdateManager.extractTagFromLocation("https://github.com/KafeME/KafeME/releases"))
+    }
+
+    @Test
+    fun extractReleaseNotesFromHtmlFormatsBulletsCleanly() {
+        val html = """
+            <div class="markdown-body my-3">
+              <h2>What's New</h2>
+              <ul>
+                <li>Faster &amp; smoother updates</li>
+                <li>Fixed <code>api.github.com</code> fallback</li>
+              </ul>
+            </div>
+        """.trimIndent()
+        val notes = AppUpdateManager.extractReleaseNotesFromHtml(html)
+        assertTrue(notes.contains("What's New"))
+        assertTrue(notes.contains("- Faster & smoother updates"))
+        assertTrue(notes.contains("- Fixed api.github.com fallback"))
+    }
+
+    @Test
+    fun friendlyNetworkErrorHidesRawIpDetails() {
+        val timeout = AppUpdateManager.friendlyNetworkError(java.net.SocketTimeoutException("failed to connect to api.github.com/20.207.73.85"))
+        val connect = AppUpdateManager.friendlyNetworkError(java.net.ConnectException("failed to connect to api.github.com/20.207.73.85"))
+        assertFalse(timeout.contains("20.207"))
+        assertFalse(connect.contains("20.207"))
+    }
 }

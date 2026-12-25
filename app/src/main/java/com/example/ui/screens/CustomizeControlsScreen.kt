@@ -690,7 +690,7 @@ private fun CustomizerInspectorPanel(
                         ),
                         SegmentedButtonOption(
                             value = ControlGroupTarget.ACTION_CLUSTER,
-                            label = "5 * # 0",
+                            label = "Actions",
                             icon = Icons.Rounded.TouchApp,
                             testTag = "chip_select_actions"
                         )
