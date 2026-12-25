@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.AppThemeMode
 import com.example.ui.components.FloatingNavBar
 import com.example.ui.components.ResolutionRejectedDialog
+import com.example.ui.components.UpdateAvailableBottomPopup
 import com.example.ui.screens.CustomizeControlsScreen
 import com.example.ui.screens.EditGameScreen
 import com.example.ui.screens.EmulatorScreen
@@ -57,6 +58,7 @@ import com.example.ui.theme.LiquidGlassBackdrop
 import com.example.viewmodel.CustomizerOrientation
 import com.example.viewmodel.EmulatorViewModel
 import com.example.viewmodel.MainTab
+import com.example.viewmodel.SettingsSubPage
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +109,7 @@ private fun KafeMEApp(
     val editingGame by viewModel.editingGame.collectAsStateWithLifecycle()
     val isImportingJar by viewModel.isImportingJar.collectAsStateWithLifecycle()
     val storeInstallEvent by viewModel.storeInstallEvent.collectAsStateWithLifecycle()
+    val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
 
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var storeSearchExpanded by remember { mutableStateOf(false) }
@@ -353,7 +356,12 @@ private fun KafeMEApp(
                     onClearCustomShader = viewModel::clearCustomShader,
                     onSelectTargetFps = viewModel::setTargetFps,
                     onToggleFpsCounter = viewModel::setShowFpsCounter,
-                    onToggleRetroAudio = viewModel::setEnableRetroAudio
+                    onToggleRetroAudio = viewModel::setEnableRetroAudio,
+                    updateUiState = updateUiState,
+                    onOpenUpdateInfoPage = { viewModel.openSettingsSubPage(SettingsSubPage.UPDATE_INFO) },
+                    onRetryUpdateCheck = { viewModel.checkForAppUpdate(force = true, allowPopup = false) },
+                    onStartUpdateDownload = viewModel::startUpdateDownload,
+                    onInstallUpdate = viewModel::installDownloadedUpdate
                 )
             } else {
                 Crossfade(
@@ -418,6 +426,8 @@ private fun KafeMEApp(
 
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = settings,
+                            currentVersion = updateUiState.currentVersion,
+                            showAboutUpdateDot = updateUiState.showUpdateDot,
                             searchQuery = settingsSearchQuery,
                             onSearchQueryChange = { settingsSearchQuery = it },
                             searchExpanded = settingsSearchExpanded,
@@ -495,6 +505,7 @@ private fun KafeMEApp(
                             }
                         }
                     },
+                    showSettingsBadge = updateUiState.showUpdateDot,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -513,6 +524,18 @@ private fun KafeMEApp(
                     onDismiss = viewModel::dismissRejectionDialog
                 )
             }
+
+            UpdateAvailableBottomPopup(
+                visible = updateUiState.showUpdatePopup &&
+                    activeSession == null &&
+                    customizerOrientation == null &&
+                    editingGame == null &&
+                    activeSettingsSubPage != SettingsSubPage.UPDATE_INFO,
+                currentVersion = updateUiState.currentVersion,
+                release = updateUiState.latestRelease,
+                onUpdateNow = viewModel::openUpdateInfoFromPopup,
+                onUpdateLater = viewModel::dismissUpdatePopupFor24Hours
+            )
         }
     }
 }

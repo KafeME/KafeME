@@ -126,6 +126,7 @@ fun FloatingNavBar(
     onSearchQueryChange: (String) -> Unit = {},
     searchPlaceholder: String = "Search",
     onToggleSearch: () -> Unit = {},
+    showSettingsBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (isLiquidGlassStyle()) {
@@ -137,6 +138,7 @@ fun FloatingNavBar(
             onSearchQueryChange = onSearchQueryChange,
             searchPlaceholder = searchPlaceholder,
             onToggleSearch = onToggleSearch,
+            showSettingsBadge = showSettingsBadge,
             modifier = modifier
         )
         return
@@ -177,6 +179,7 @@ fun FloatingNavBar(
                 selected = selectedTab == MainTab.SETTINGS,
                 onClick = { onSelectTab(MainTab.SETTINGS) },
                 testTag = "nav_tab_settings",
+                showBadge = showSettingsBadge,
                 modifier = Modifier.weight(1f)
             )
             FloatingNavPillItem(
@@ -208,6 +211,7 @@ private fun SwiftUiLiquidGlassTabBar(
     onSearchQueryChange: (String) -> Unit,
     searchPlaceholder: String,
     onToggleSearch: () -> Unit,
+    showSettingsBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -614,6 +618,7 @@ private fun SwiftUiLiquidGlassTabBar(
                                 lensProximity = proximity,
                                 dropletClarity = dropletClarity,
                                 isSelected = entry.index == activeIndex,
+                                showBadge = showSettingsBadge && entry.tab == MainTab.SETTINGS,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectTab(entry.tab)
@@ -647,12 +652,21 @@ private fun SwiftUiLiquidGlassTabBar(
                             .alpha(orbAlpha),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = activeIcon,
-                            contentDescription = activeLabel,
-                            tint = if (isDark) Color.White else Color(0xFF1C1C1E),
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box {
+                            Icon(
+                                imageVector = activeIcon,
+                                contentDescription = activeLabel,
+                                tint = if (isDark) Color.White else Color(0xFF1C1C1E),
+                                modifier = Modifier.size(24.dp)
+                            )
+                            if (showSettingsBadge && selectedTab == MainTab.SETTINGS) {
+                                NavUpdateRedDot(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -887,6 +901,7 @@ private fun SwiftUiTabItem(
     isSelected: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    showBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -923,12 +938,21 @@ private fun SwiftUiTabItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tintColor,
-            modifier = Modifier.size(23.dp)
-        )
+        Box {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tintColor,
+                modifier = Modifier.size(23.dp)
+            )
+            if (showBadge) {
+                NavUpdateRedDot(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 3.dp, y = (-2).dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
@@ -951,6 +975,7 @@ private fun FloatingNavPillItem(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    showBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val containerColor by animateColorAsState(
@@ -999,12 +1024,21 @@ private fun FloatingNavPillItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(23.dp)
-            )
+            Box {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(23.dp)
+                )
+                if (showBadge) {
+                    NavUpdateRedDot(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 3.dp, y = (-2).dp)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = label,
@@ -1018,4 +1052,15 @@ private fun FloatingNavPillItem(
             )
         }
     }
+}
+
+@Composable
+private fun NavUpdateRedDot(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(9.dp)
+            .clip(CircleShape)
+            .background(Color(0xFFFF3B30))
+            .testTag("badge_nav_settings_update")
+    )
 }

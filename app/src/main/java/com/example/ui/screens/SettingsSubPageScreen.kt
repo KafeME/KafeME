@@ -77,6 +77,7 @@ import com.example.R
 import com.example.data.model.AppColorStyle
 import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
+import com.example.data.model.AppUpdateUiState
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
 import com.example.engine.shader.ShaderPreset
@@ -136,6 +137,11 @@ fun SettingsSubPageScreen(
     onSelectTargetFps: (Int) -> Unit,
     onToggleFpsCounter: (Boolean) -> Unit,
     onToggleRetroAudio: (Boolean) -> Unit,
+    updateUiState: AppUpdateUiState = AppUpdateUiState(currentVersion = "1.0.0"),
+    onOpenUpdateInfoPage: () -> Unit = {},
+    onRetryUpdateCheck: () -> Unit = {},
+    onStartUpdateDownload: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -149,6 +155,8 @@ fun SettingsSubPageScreen(
         SettingsSubPage.CONTROLS_THEME -> "Controls theme"
         SettingsSubPage.SHADERS -> "Shaders engine"
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
+        SettingsSubPage.ABOUT_KAFEME -> "KafeME"
+        SettingsSubPage.UPDATE_INFO -> "Update available"
     }
 
     ProgressiveBlurScrollContainer(
@@ -1104,6 +1112,26 @@ fun SettingsSubPageScreen(
                                 checked = settings.enableRetroAudio,
                                 onCheckedChange = onToggleRetroAudio,
                                 testTag = "switch_retro_audio"
+                            )
+                        }
+                    }
+
+                    SettingsSubPage.ABOUT_KAFEME -> {
+                        item(key = "about_kafeme_content") {
+                            AboutKafeMeContent(
+                                updateState = updateUiState,
+                                onOpenUpdateInfo = onOpenUpdateInfoPage,
+                                onRetryCheck = onRetryUpdateCheck
+                            )
+                        }
+                    }
+
+                    SettingsSubPage.UPDATE_INFO -> {
+                        item(key = "update_info_content") {
+                            UpdateInfoPageContent(
+                                updateState = updateUiState,
+                                onStartDownload = onStartUpdateDownload,
+                                onInstallUpdate = onInstallUpdate
                             )
                         }
                     }

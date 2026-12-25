@@ -6,11 +6,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.KafeDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.model.AppColorStyle
 import com.example.data.model.AppStyle
 import com.example.data.model.AppThemeMode
+import com.example.data.model.AppUpdateDownloadState
+import com.example.data.model.AppUpdateStatus
+import com.example.data.model.AppUpdateUiState
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.J2meGame
@@ -18,6 +22,8 @@ import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
 import com.example.data.model.ResolutionProfile
 import com.example.data.repository.GameRepository
+import com.example.data.updater.AppUpdateManager
+import com.example.data.updater.UpdateCheckResult
 import com.example.engine.AmbientColorExtractor
 import com.example.engine.AmbientEdgeFrames
 import com.example.engine.AmbientEdgeSampler
@@ -68,7 +74,9 @@ enum class SettingsSubPage {
     APPEARANCE,
     CONTROLS_THEME,
     SHADERS,
-    ENGINE_PERFORMANCE
+    ENGINE_PERFORMANCE,
+    ABOUT_KAFEME,
+    UPDATE_INFO
 }
 
 enum class LibraryResolutionFilter(val label: String) {
@@ -158,10 +166,19 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     private val _storeInstallEvent = MutableStateFlow<StoreInstallEvent?>(null)
     val storeInstallEvent: StateFlow<StoreInstallEvent?> = _storeInstallEvent.asStateFlow()
 
+    private val _updateUiState = MutableStateFlow(
+        AppUpdateUiState(currentVersion = BuildConfig.VERSION_NAME)
+    )
+    val updateUiState: StateFlow<AppUpdateUiState> = _updateUiState.asStateFlow()
+
     @Volatile
     private var activeMidlet: J2meMidletGame? = null
     private var activeFramebuffer: J2meFramebuffer? = null
     private var emulatorLoopJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var lastUpdateCheckMs: Long = 0L
+    private var settingsReturnPage: SettingsSubPage? = null
     private val inputLock = Any()
     private val exitInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -179,6 +196,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        checkForAppUpdate(force = true, allowPopup = true)
     }
 
     fun selectTab(tab: MainTab) {
@@ -688,6 +706,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onAppResumed() {
+        retryPendingInstallIfPermitted()
+        checkForAppUpdate(force = false, allowPopup = true)
         val midlet = synchronized(inputLock) { activeMidlet } ?: return
         val audioOn = settings.value.enableRetroAudio
         viewModelScope.launch(Dispatchers.IO) {
@@ -800,11 +820,208 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openSettingsSubPage(page: SettingsSubPage) {
+        if (page == SettingsSubPage.UPDATE_INFO) {
+            val current = _activeSettingsSubPage.value
+            settingsReturnPage = if (current == SettingsSubPage.ABOUT_KAFEME) current else null
+            _updateUiState.update { it.copy(showUpdatePopup = false) }
+        } else {
+            settingsReturnPage = null
+        }
         _activeSettingsSubPage.value = page
+        if (page == SettingsSubPage.ABOUT_KAFEME &&
+            _updateUiState.value.status != AppUpdateStatus.UPDATE_AVAILABLE
+        ) {
+            checkForAppUpdate(force = true, allowPopup = false)
+        }
     }
 
     fun closeSettingsSubPage() {
-        _activeSettingsSubPage.value = null
+        val current = _activeSettingsSubPage.value
+        val backTarget = settingsReturnPage
+        settingsReturnPage = null
+        _activeSettingsSubPage.value = if (current == SettingsSubPage.UPDATE_INFO) backTarget else null
+    }
+
+    fun checkForAppUpdate(force: Boolean = false, allowPopup: Boolean = true) {
+        val now = System.currentTimeMillis()
+        if (!force && lastUpdateCheckMs > 0L && now - lastUpdateCheckMs < 15L * 60L * 1000L) {
+            return
+        }
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
+            if (_updateUiState.value.status != AppUpdateStatus.UPDATE_AVAILABLE) {
+                _updateUiState.update {
+                    it.copy(
+                        status = AppUpdateStatus.CHECKING,
+                        errorMessage = null
+                    )
+                }
+            }
+            when (val result = AppUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    lastUpdateCheckMs = System.currentTimeMillis()
+                    val snooze = settingsStore.getUpdateSnooze()
+                    val isSnoozed = snooze.version == result.release.versionName &&
+                        System.currentTimeMillis() < snooze.snoozedUntilMs
+                    val onUpdatePage = _activeSettingsSubPage.value == SettingsSubPage.UPDATE_INFO
+                    val shouldShowPopup = allowPopup && !isSnoozed && !onUpdatePage
+                    _updateUiState.update {
+                        it.copy(
+                            status = AppUpdateStatus.UPDATE_AVAILABLE,
+                            latestRelease = result.release,
+                            errorMessage = null,
+                            showUpdatePopup = if (allowPopup) shouldShowPopup else it.showUpdatePopup,
+                            showUpdateDot = isSnoozed || (!shouldShowPopup && it.showUpdateDot)
+                        )
+                    }
+                }
+                UpdateCheckResult.UpToDate -> {
+                    lastUpdateCheckMs = System.currentTimeMillis()
+                    settingsStore.clearUpdateSnooze()
+                    _updateUiState.update {
+                        it.copy(
+                            status = AppUpdateStatus.UP_TO_DATE,
+                            latestRelease = null,
+                            errorMessage = null,
+                            showUpdatePopup = false,
+                            showUpdateDot = false,
+                            downloadState = AppUpdateDownloadState.Idle
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    lastUpdateCheckMs = System.currentTimeMillis()
+                    _updateUiState.update { current ->
+                        if (current.status == AppUpdateStatus.UPDATE_AVAILABLE) {
+                            current
+                        } else {
+                            current.copy(
+                                status = AppUpdateStatus.ERROR,
+                                errorMessage = result.message,
+                                showUpdatePopup = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissUpdatePopupFor24Hours() {
+        val release = _updateUiState.value.latestRelease
+        _updateUiState.update {
+            it.copy(
+                showUpdatePopup = false,
+                showUpdateDot = release != null
+            )
+        }
+        if (release != null) {
+            val untilMs = System.currentTimeMillis() + AppUpdateManager.SNOOZE_DURATION_MS
+            viewModelScope.launch {
+                settingsStore.snoozeUpdate(release.versionName, untilMs)
+            }
+        }
+    }
+
+    fun openUpdateInfoFromPopup() {
+        _updateUiState.update { it.copy(showUpdatePopup = false) }
+        settingsReturnPage = null
+        _activeSettingsSubPage.value = SettingsSubPage.UPDATE_INFO
+    }
+
+    fun startUpdateDownload() {
+        val release = _updateUiState.value.latestRelease ?: return
+        val app = getApplication<Application>()
+        if (release.apkDownloadUrl.isNullOrBlank()) {
+            AppUpdateManager.openExternalUrl(app, release.htmlUrl)
+            return
+        }
+        if (updateDownloadJob?.isActive == true) return
+        updateDownloadJob = viewModelScope.launch {
+            _updateUiState.update {
+                it.copy(
+                    downloadState = AppUpdateDownloadState.Downloading(
+                        progressFraction = null,
+                        bytesDownloaded = 0L,
+                        totalBytes = release.apkSizeBytes ?: -1L
+                    )
+                )
+            }
+            try {
+                val apkFile = AppUpdateManager.downloadApk(app, release) { read, total ->
+                    val fraction = if (total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                    _updateUiState.update {
+                        it.copy(
+                            downloadState = AppUpdateDownloadState.Downloading(
+                                progressFraction = fraction,
+                                bytesDownloaded = read,
+                                totalBytes = total
+                            )
+                        )
+                    }
+                }
+                if (AppUpdateManager.canInstallPackages(app)) {
+                    _updateUiState.update {
+                        it.copy(downloadState = AppUpdateDownloadState.ReadyToInstall(apkFile))
+                    }
+                    AppUpdateManager.launchApkInstaller(app, apkFile).onFailure { err ->
+                        _updateUiState.update {
+                            it.copy(downloadState = AppUpdateDownloadState.Error(err.message ?: "Failed to launch installer"))
+                        }
+                    }
+                } else {
+                    _updateUiState.update {
+                        it.copy(downloadState = AppUpdateDownloadState.NeedsInstallPermission(apkFile))
+                    }
+                    AppUpdateManager.openInstallPermissionSettings(app)
+                }
+            } catch (e: Exception) {
+                _updateUiState.update {
+                    it.copy(downloadState = AppUpdateDownloadState.Error(e.message ?: "Download failed"))
+                }
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val app = getApplication<Application>()
+        val apkFile = when (val state = _updateUiState.value.downloadState) {
+            is AppUpdateDownloadState.ReadyToInstall -> state.apkFile
+            is AppUpdateDownloadState.NeedsInstallPermission -> state.apkFile
+            else -> return
+        }
+        if (!apkFile.exists()) {
+            startUpdateDownload()
+            return
+        }
+        if (!AppUpdateManager.canInstallPackages(app)) {
+            _updateUiState.update {
+                it.copy(downloadState = AppUpdateDownloadState.NeedsInstallPermission(apkFile))
+            }
+            AppUpdateManager.openInstallPermissionSettings(app)
+            return
+        }
+        _updateUiState.update {
+            it.copy(downloadState = AppUpdateDownloadState.ReadyToInstall(apkFile))
+        }
+        AppUpdateManager.launchApkInstaller(app, apkFile).onFailure { err ->
+            _updateUiState.update {
+                it.copy(downloadState = AppUpdateDownloadState.Error(err.message ?: "Failed to launch installer"))
+            }
+        }
+    }
+
+    private fun retryPendingInstallIfPermitted() {
+        val state = _updateUiState.value.downloadState
+        if (state is AppUpdateDownloadState.NeedsInstallPermission) {
+            val app = getApplication<Application>()
+            if (state.apkFile.exists() && AppUpdateManager.canInstallPackages(app)) {
+                _updateUiState.update {
+                    it.copy(downloadState = AppUpdateDownloadState.ReadyToInstall(state.apkFile))
+                }
+                AppUpdateManager.launchApkInstaller(app, state.apkFile)
+            }
+        }
     }
 
     fun openEditGame(game: J2meGame) {

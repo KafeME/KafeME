@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Save
@@ -107,6 +108,8 @@ private data class SettingsRowModel(
     val isSwitch: Boolean = false,
     val checked: Boolean = false,
     val trailingSwatchColor: Color? = null,
+    val isKafeMeBrandRow: Boolean = false,
+    val showUpdateDot: Boolean = false,
     val onToggle: ((Boolean) -> Unit)? = null,
     val onClick: (() -> Unit)? = null,
     val testTag: String
@@ -128,6 +131,8 @@ private data class SettingsSectionModel(
 @Composable
 fun SettingsScreen(
     settings: EmulatorSettings,
+    currentVersion: String = "1.0.0",
+    showAboutUpdateDot: Boolean = false,
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     searchExpanded: Boolean = false,
@@ -343,6 +348,26 @@ fun SettingsScreen(
                     appleTrailingValue = "${settings.targetFps} FPS",
                     onClick = { onOpenSubPage(SettingsSubPage.ENGINE_PERFORMANCE) },
                     testTag = "settings_row_performance"
+                )
+            )
+        ),
+        SettingsSectionModel(
+            title = "About",
+            icon = Icons.Outlined.Info,
+            rows = listOf(
+                SettingsRowModel(
+                    id = "about_kafeme",
+                    title = "KafeME",
+                    subtitle = "Version $currentVersion",
+                    icon = Icons.Outlined.Info,
+                    appleIcon = Icons.Outlined.Info,
+                    appleTintTop = Color(0xFF7B5CFA),
+                    appleTintBottom = Color(0xFF2B8CF0),
+                    appleTrailingValue = "Version $currentVersion",
+                    isKafeMeBrandRow = true,
+                    showUpdateDot = showAboutUpdateDot,
+                    onClick = { onOpenSubPage(SettingsSubPage.ABOUT_KAFEME) },
+                    testTag = "settings_row_about_kafeme"
                 )
             )
         )
@@ -626,11 +651,18 @@ private fun AppleSettingsRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AppleSquircleIconBadge(
-            icon = model.appleIcon,
-            tintTop = model.appleTintTop,
-            tintBottom = model.appleTintBottom
-        )
+        if (model.isKafeMeBrandRow) {
+            KafeMeBrandMark(
+                size = 30.dp,
+                cornerRadius = 7.5.dp
+            )
+        } else {
+            AppleSquircleIconBadge(
+                icon = model.appleIcon,
+                tintTop = model.appleTintTop,
+                tintBottom = model.appleTintBottom
+            )
+        }
 
         Spacer(modifier = Modifier.width(14.dp))
 
@@ -660,6 +692,15 @@ private fun AppleSettingsRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (model.showUpdateDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF3B30))
+                            .testTag("badge_settings_kafeme_update")
+                    )
+                }
                 model.trailingSwatchColor?.let { swatch ->
                     Box(
                         modifier = Modifier
@@ -752,12 +793,19 @@ private fun ExpressiveSettingsRow(
                 .padding(horizontal = 18.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = model.icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
+            if (model.isKafeMeBrandRow) {
+                KafeMeBrandMark(
+                    size = 28.dp,
+                    monochromeTint = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = model.icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.width(18.dp))
 
@@ -793,6 +841,15 @@ private fun ExpressiveSettingsRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (model.showUpdateDot) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFF3B30))
+                                .testTag("badge_settings_kafeme_update")
+                        )
+                    }
                     model.trailingSwatchColor?.let { swatch ->
                         Box(
                             modifier = Modifier

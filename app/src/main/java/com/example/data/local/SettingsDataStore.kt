@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppColorStyle
@@ -19,6 +20,7 @@ import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
 import com.example.engine.shader.ShaderPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.emulatorPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -74,6 +76,10 @@ class SettingsDataStore(private val context: Context) {
         val LAND_ACT_SCALE = floatPreferencesKey("land_act_scale")
         val LAND_SWAP_SIDES = booleanPreferencesKey("land_swap_sides")
         val LAND_BTN_MAP = stringPreferencesKey("land_btn_map")
+
+        // In-app update snooze state
+        val UPDATE_SNOOZED_UNTIL_MS = longPreferencesKey("update_snoozed_until_ms")
+        val UPDATE_SNOOZED_VERSION = stringPreferencesKey("update_snoozed_version")
     }
 
     private fun readSettings(prefs: Preferences): EmulatorSettings {
@@ -212,6 +218,33 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LAND_ACT_SCALE] = l.actionScale.coerceIn(0.65f, 1.35f)
             prefs[Keys.LAND_SWAP_SIDES] = l.swapSides
             prefs[Keys.LAND_BTN_MAP] = l.actionButtons.serialize()
+        }
+    }
+
+    data class UpdateSnoozeState(
+        val version: String,
+        val snoozedUntilMs: Long
+    )
+
+    suspend fun getUpdateSnooze(): UpdateSnoozeState {
+        val prefs = context.emulatorPrefsDataStore.data.first()
+        return UpdateSnoozeState(
+            version = prefs[Keys.UPDATE_SNOOZED_VERSION] ?: "",
+            snoozedUntilMs = prefs[Keys.UPDATE_SNOOZED_UNTIL_MS] ?: 0L
+        )
+    }
+
+    suspend fun snoozeUpdate(version: String, untilMs: Long) {
+        context.emulatorPrefsDataStore.edit { prefs ->
+            prefs[Keys.UPDATE_SNOOZED_VERSION] = version
+            prefs[Keys.UPDATE_SNOOZED_UNTIL_MS] = untilMs
+        }
+    }
+
+    suspend fun clearUpdateSnooze() {
+        context.emulatorPrefsDataStore.edit { prefs ->
+            prefs.remove(Keys.UPDATE_SNOOZED_VERSION)
+            prefs.remove(Keys.UPDATE_SNOOZED_UNTIL_MS)
         }
     }
 }
