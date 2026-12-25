@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -141,6 +142,7 @@ fun HomeScreen(
     onDeleteGames: (List<J2meGame>) -> Unit,
     onOpenEditGame: (J2meGame) -> Unit,
     onAddGameClick: () -> Unit,
+    onOpenStore: () -> Unit = {},
     isImportingJar: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -645,30 +647,53 @@ fun HomeScreen(
 
                             if (!isSearching) {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                AdaptiveAppCard(
-                                    onClick = onAddGameClick,
-                                    shape = CircleShape,
-                                    isTinted = true,
-                                    isElevated = true,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.testTag("empty_state_add_hint")
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    AdaptiveAppButton(
+                                        onClick = onOpenStore,
+                                        variant = GlassButtonVariant.PRIMARY_TINTED,
+                                        shape = CircleShape,
+                                        modifier = Modifier.testTag("empty_state_store_hint")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Add,
+                                            imageVector = Icons.Rounded.Storefront,
                                             contentDescription = null,
-                                            tint = if (liquid && isDark) Color.White else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = stringResource(R.string.empty_library_cta),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (liquid && isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                                            text = stringResource(R.string.empty_library_store_cta),
+                                            style = MaterialTheme.typography.labelLarge
                                         )
+                                    }
+
+                                    AdaptiveAppCard(
+                                        onClick = onAddGameClick,
+                                        shape = CircleShape,
+                                        isTinted = false,
+                                        isElevated = false,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        modifier = Modifier.testTag("empty_state_add_hint")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = null,
+                                                tint = if (liquid && isDark) Color.White else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.empty_library_cta),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (liquid && isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                 }
                             }

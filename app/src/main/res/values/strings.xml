@@ -13,8 +13,9 @@
     <string name="filter_portrait">240×320</string>
     <string name="filter_landscape">320×240</string>
     <string name="empty_library_title">No games added</string>
-    <string name="empty_library_body">There is no game added yet. Press the + button to add a 240×320 or 320×240 J2ME (.jar) game.</string>
-    <string name="empty_library_cta">Press + to add a game</string>
+    <string name="empty_library_body">No games in your library yet. Open the Store tab to download games, or tap + to import a 240×320 or 320×240 J2ME (.jar) file.</string>
+    <string name="empty_library_store_cta">Browse Store</string>
+    <string name="empty_library_cta">Add a .jar file</string>
     <string name="settings_title">Customize</string>
     <string name="settings_subtitle">Controls, Ambient Glow &amp; Engine Tuning</string>
     <string name="resolution_rejected_title">Unsupported Resolution</string>

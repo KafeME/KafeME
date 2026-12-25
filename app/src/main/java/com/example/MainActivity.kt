@@ -437,6 +437,7 @@ private fun KafeMEApp(
                                     )
                                 )
                             },
+                            onOpenStore = { viewModel.selectTab(MainTab.STORE) },
                             isImportingJar = isImportingJar
                         )
 

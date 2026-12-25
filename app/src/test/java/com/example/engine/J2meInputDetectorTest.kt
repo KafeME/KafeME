@@ -182,4 +182,128 @@ class J2meInputDetectorTest {
         assertEquals(-4, profile.translateControlKey(J2meKeyCode.KEY_NUM6))
         assertEquals(-5, profile.translateControlKey(J2meKeyCode.KEY_NUM5))
     }
+
+    private fun loadJarForDetection(jar: java.io.File): Pair<Map<String, ParsedClassFile>, Map<String, String>> {
+        val classes = HashMap<String, ParsedClassFile>()
+        val manifest = LinkedHashMap<String, String>()
+        java.util.zip.ZipFile(jar).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (e.isDirectory) continue
+                if (e.name.equals("META-INF/MANIFEST.MF", true)) {
+                    val txt = zip.getInputStream(e).use { it.readBytes() }.toString(Charsets.UTF_8)
+                    for (line in txt.lineSequence()) {
+                        val idx = line.indexOf(':')
+                        if (idx > 0) manifest[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+                    }
+                } else if (e.name.endsWith(".class", true)) {
+                    val bytes = zip.getInputStream(e).use { it.readBytes() }
+                    com.example.engine.vm.ClassFileParser.parse(bytes)?.let { classes[it.thisClassName] = it }
+                }
+            }
+        }
+        return classes to manifest
+    }
+
+    @Test
+    fun ignoresNoisyTier2ConstantsWhenTier1HasNokiaSoftkeys() {
+        val canvas = makeCanvasClass(keyPressedCode = buildBipushKeyPressedCode(-6, -7, 50, 52, 54, 56))
+        val noiseCode = buildBipushKeyPressedCode(
+            -59, -60, -61, -62, -21, -22, -1, -4, 48, 49, 50, 51, 10, 11, 12, 13, 14, 15, 16, 17,
+            18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+            38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 60, 61, 62, 63, 64, 65
+        )
+        val noiseCls = ParsedClassFile(
+            thisClassName = "LevelData",
+            superClassName = "java/lang/Object",
+            interfaces = emptyList(),
+            constantPool = arrayOfNulls<CpEntry>(2),
+            fields = emptyList(),
+            methods = listOf(
+                ParsedMethod(
+                    accessFlags = 1,
+                    name = "drawSprites",
+                    descriptor = "()V",
+                    maxStack = 2,
+                    maxLocals = 2,
+                    code = noiseCode
+                )
+            )
+        )
+        val profile = J2meInputDetector.detect(
+            classes = mapOf(canvas.thisClassName to canvas, noiseCls.thisClassName to noiseCls),
+            manifest = emptyMap(),
+            jarFileName = "game_12345.jar"
+        )
+        assertEquals(HandsetInputVendor.NOKIA, profile.vendor)
+        assertEquals(-6, profile.softLeftKey)
+        assertEquals(-7, profile.softRightKey)
+    }
+
+    @Test
+    fun stillDetectsDedicatedSiemensClinitKeyTable() {
+        val canvas = makeCanvasClass(keyPressedCode = buildBipushKeyPressedCode(50, 52, 54, 56))
+        val keysCls = ParsedClassFile(
+            thisClassName = "Keys",
+            superClassName = "java/lang/Object",
+            interfaces = emptyList(),
+            constantPool = arrayOfNulls<CpEntry>(2),
+            fields = emptyList(),
+            methods = listOf(
+                ParsedMethod(
+                    accessFlags = 8,
+                    name = "<clinit>",
+                    descriptor = "()V",
+                    maxStack = 2,
+                    maxLocals = 1,
+                    code = buildBipushKeyPressedCode(-59, -60, -61, -62, -1, -4)
+                )
+            )
+        )
+        val profile = J2meInputDetector.detect(
+            classes = mapOf(canvas.thisClassName to canvas, keysCls.thisClassName to keysCls),
+            manifest = emptyMap(),
+            jarFileName = "siemens_keys.jar"
+        )
+        assertEquals(HandsetInputVendor.SIEMENS, profile.vendor)
+        assertEquals(-1, profile.softLeftKey)
+        assertEquals(-4, profile.softRightKey)
+    }
+
+    @Test
+    fun castlevaniaDawnOfSorrowUsesNokiaSoftkeysEvenWithoutFilenameHint() {
+        val romRoot = java.io.File("/home/antigravity/KafeME/KafeME-DB/Roms")
+        if (!romRoot.exists()) return
+        val targets = listOf(
+            "Portrait/glu_castledos_nokia_n95_de_en_es_fr_it_pt_v1_0_0_full.jar",
+            "Landscape/glu_castledos_nokia_e71_de_en_es_fr_it_pt_v1_0_0_full.jar",
+            "Portrait/connect2media_f_SonyEricsson_A100i_K800i_en_castlevaniaorderofshadows_v0_0_7.jar"
+        )
+        for (rel in targets) {
+            val jar = java.io.File(romRoot, rel)
+            assertTrue("Expected ROM at ${jar.path}", jar.exists())
+            val (classes, manifest) = loadJarForDetection(jar)
+            val profile = J2meInputDetector.detect(classes, manifest, "game_12345.jar")
+            assertEquals("Expected Nokia for $rel (got ${profile.variantLabel}, reason=${profile.detectionReason})", HandsetInputVendor.NOKIA, profile.vendor)
+            assertEquals(-6, profile.softLeftKey)
+            assertEquals(-7, profile.softRightKey)
+            assertFalse("Unexpected Tier 2 Siemens reason for $rel: ${profile.detectionReason}", profile.detectionReason.contains("Siemens"))
+            assertFalse("Unexpected Tier 2 Motorola reason for $rel: ${profile.detectionReason}", profile.detectionReason.contains("Motorola"))
+        }
+
+        // Verify all 38 Store ROMs classify consistently with generic UUID filenames
+        val jars = romRoot.walkTopDown().filter { it.isFile && it.extension.equals("jar", true) }.sortedBy { it.path }.toList()
+        for (jar in jars) {
+            val (classes, manifest) = loadJarForDetection(jar)
+            val pUuid = J2meInputDetector.detect(classes, manifest, "game_12345.jar")
+            val pOrig = J2meInputDetector.detect(classes, manifest, jar.name)
+            assertEquals(
+                "Filename should not flip vendor for ${jar.name} (uuid=${pUuid.vendor}, orig=${pOrig.vendor}, reason=${pUuid.detectionReason})",
+                pOrig.vendor,
+                pUuid.vendor
+            )
+            println("${jar.parentFile.name}/${jar.name} -> ${pUuid.variantLabel} (L:${pUuid.softLeftKey} R:${pUuid.softRightKey}) reason='${pUuid.detectionReason}'")
+        }
+    }
 }

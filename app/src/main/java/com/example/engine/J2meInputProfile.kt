@@ -318,8 +318,15 @@ object J2meInputDetector {
                 val ints = scan.allInts
                 if (ints.size < 4) continue
 
+                val isCompactKeyHelper = ints.size <= 48 &&
+                    (method.name == "<clinit>" || method.descriptor.startsWith("(I)"))
                 val siemensDpadCount = countPresent(ints, -59, -60, -61, -62)
-                if (siemensDpadCount >= 3 || (siemensDpadCount >= 2 && -1 in ints && -4 in ints)) {
+                val siemensSwitchCount = countPresent(scan.switchInts, -59, -60, -61, -62)
+                val hasSiemensContext = siemensSwitchCount >= 2 ||
+                    scan.callsGameAction || scan.callsKeyName || isCompactKeyHelper
+                if (hasSiemensContext && -6 !in ints && -7 !in ints &&
+                    (siemensDpadCount >= 3 || (siemensDpadCount >= 2 && -1 in ints && -4 in ints))
+                ) {
                     tier2SiemensTable = true
                 }
                 val numpadCount = countPresent(ints, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57)
@@ -330,7 +337,10 @@ object J2meInputDetector {
                     if (53 in ints) tier2HasNum5 = true
                 }
                 if (hasNumpadContext) {
-                    if (-21 in ints && -22 in ints && -7 !in ints) {
+                    val motoSwitchContext = -21 in scan.switchInts && -22 in scan.switchInts
+                    val hasMotoContext = motoSwitchContext ||
+                        scan.callsGameAction || scan.callsKeyName || isCompactKeyHelper
+                    if (hasMotoContext && -21 in ints && -22 in ints && -7 !in ints) {
                         tier2MotorolaTable = true
                     }
                     if (-6 in ints && -7 in ints && -21 !in ints && -22 !in ints) {
@@ -357,7 +367,7 @@ object J2meInputDetector {
         if (siemensDpadT1 >= 3) {
             siemensScore += if (siemensDpadT1 == 4) 130 else 85
             reasons.add("Siemens D-pad (-59..-62)")
-        } else if (tier2SiemensTable) {
+        } else if (tier2SiemensTable && !hasNokiaSoftT1 && !hasMotoSoftT1) {
             siemensScore += 100
             reasons.add("Siemens key table (-59..-62)")
         }
@@ -383,7 +393,7 @@ object J2meInputDetector {
                 motorolaScore += 40
                 reasons.add("Motorola select (-20)")
             }
-        } else if (tier2MotorolaTable) {
+        } else if (tier2MotorolaTable && !hasNokiaSoftT1 && siemensDpadT1 < 3) {
             motorolaScore += 95
             reasons.add("Motorola key table (-21/-22)")
         } else if (hasMotoFireT1 && -6 in tier1Consts && -2 in tier1Consts && -5 in tier1Consts && -7 !in tier1Consts && -3 !in tier1Consts && -4 !in tier1Consts) {
@@ -394,7 +404,7 @@ object J2meInputDetector {
         if (hasNokiaSoftT1 && !hasMotoSoftT1) {
             nokiaScore += 95
             reasons.add("Nokia softkeys (-6/-7)")
-        } else if (tier2NokiaTable && !hasMotoSoftT1) {
+        } else if (tier2NokiaTable && !hasMotoSoftT1 && siemensDpadT1 < 3) {
             nokiaScore += 65
         }
         if (countPresent(tier1Consts, -1, -2, -3, -4, -5) >= 4 && siemensDpadT1 == 0) {
