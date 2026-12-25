@@ -30,7 +30,8 @@ data class DetectedInputProfile(
     val preferDpadForCardinals: Boolean,
     val preferFireKeyForNum5: Boolean,
     val platformProperty: String,
-    val detectionReason: String
+    val detectionReason: String,
+    val requiresImmediateMode: Boolean = false
 ) {
     val shortBadge: String
         get() = vendor.displayName
@@ -448,6 +449,8 @@ object J2meInputDetector {
             "${winner.displayName} MIDP layout"
         }
 
+        val requiresImmediateMode = detectBusySpinRepaintLoop(classes)
+
         return when (winner) {
             HandsetInputVendor.SIEMENS -> {
                 val hasSiemensDpad = siemensDpadT1 >= 2 || tier2SiemensTable
@@ -462,7 +465,8 @@ object J2meInputDetector {
                 DetectedInputProfile.SIEMENS_DEFAULT.copy(
                     preferDpadForCardinals = preferDpad,
                     preferFireKeyForNum5 = preferFire,
-                    detectionReason = reasonText
+                    detectionReason = reasonText,
+                    requiresImmediateMode = requiresImmediateMode
                 )
             }
 
@@ -509,7 +513,8 @@ object J2meInputDetector {
                     preferDpadForCardinals = preferDpad,
                     preferFireKeyForNum5 = preferFire,
                     platformProperty = if (isClassicP2k) "MotorolaV3/MIDP-2.0" else "MotorolaV3x/MIDP-2.0",
-                    detectionReason = reasonText
+                    detectionReason = reasonText,
+                    requiresImmediateMode = requiresImmediateMode
                 )
             }
 
@@ -526,7 +531,8 @@ object J2meInputDetector {
                 DetectedInputProfile.NOKIA_DEFAULT.copy(
                     preferDpadForCardinals = preferDpad,
                     preferFireKeyForNum5 = preferFire,
-                    detectionReason = reasonText
+                    detectionReason = reasonText,
+                    requiresImmediateMode = requiresImmediateMode
                 )
             }
         }
@@ -683,6 +689,66 @@ object J2meInputDetector {
 
             else -> pc + 1
         }
+    }
+
+    /**
+     * Detects MIDlets that execute a tight busy-spin loop polling a field immediately after
+     * calling `repaint()` with no `sleep()`, `yield()`, `wait()`, or `serviceRepaints()` inside
+     * the loop (e.g., Castlevania: Aria of Sorrow Portrait `GameClass.Renderer_RepaintNow`).
+     *
+     * Such loops run on a game thread (often at `Thread.MAX_PRIORITY`) and starve or deadlock
+     * `MIDletEventQueue` on Android ART unless EventQueue immediate mode is enabled.
+     */
+    internal fun detectBusySpinRepaintLoop(classes: Map<String, ParsedClassFile>): Boolean {
+        for (cls in classes.values) {
+            for (method in cls.methods) {
+                val code = method.code ?: continue
+                if (code.size < 8) continue
+                val pcs = ArrayList<Int>()
+                var pc = 0
+                while (pc < code.size) {
+                    pcs.add(pc)
+                    val next = nextInstructionPc(code, pc)
+                    if (next <= pc) break
+                    pc = next
+                }
+                for (i in pcs.indices) {
+                    val insPc = pcs[i]
+                    val op = code[insPc].toInt() and 0xFF
+                    if (op != 0xB6 || insPc + 2 >= code.size) continue // invokevirtual
+                    val member = cls.resolvedMembers.getOrNull(u16(code, insPc + 1)) ?: continue
+                    if (member.name != "repaint" || member.descriptor != "()V") continue
+
+                    val lookAheadEnd = minOf(pcs.size, i + 12)
+                    for (j in i + 1 until lookAheadEnd) {
+                        val bPc = pcs[j]
+                        val bOp = code[bPc].toInt() and 0xFF
+                        if (bOp !in 0x99..0xA4 || bPc + 2 >= code.size) continue // if<cond> / if_icmp<cond>
+                        val targetPc = bPc + s16(code, bPc + 1)
+                        if (targetPc <= insPc || targetPc >= bPc) continue // must loop back after repaint()
+
+                        var readsField = false
+                        var hasAnyInvoke = false
+                        var kPc = targetPc
+                        while (kPc < bPc) {
+                            val kOp = code[kPc].toInt() and 0xFF
+                            if (kOp == 0xB4 || kOp == 0xB2) readsField = true // getfield / getstatic
+                            if (kOp in 0xB6..0xB9) {
+                                hasAnyInvoke = true
+                                break
+                            }
+                            val nextK = nextInstructionPc(code, kPc)
+                            if (nextK <= kPc) break
+                            kPc = nextK
+                        }
+                        if (readsField && !hasAnyInvoke) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
     }
 
     private fun countPresent(set: Set<Int>, vararg values: Int): Int {

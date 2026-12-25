@@ -338,7 +338,10 @@ class J2meLoaderRuntime(
         model.screenScaleType = 1
         model.screenGravity = 2
         model.screenFilter = false
-        model.immediateMode = false
+        // Enable immediate event dispatch for MIDlets that tight-spin on a non-volatile flag
+        // after repaint() (e.g., Castlevania: Aria of Sorrow Portrait), which otherwise starves
+        // MIDletEventQueue on Android ART and drops all key input.
+        model.immediateMode = detected.requiresImmediateMode
         // Mode 0 renders into offscreenCopy ARGB_8888 Bitmap for KafeME's GL shader viewport + ambient glow
         model.graphicsMode = 0
         model.parallelRedrawScreen = false

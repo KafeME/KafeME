@@ -303,7 +303,29 @@ class J2meInputDetectorTest {
                 pOrig.vendor,
                 pUuid.vendor
             )
-            println("${jar.parentFile.name}/${jar.name} -> ${pUuid.variantLabel} (L:${pUuid.softLeftKey} R:${pUuid.softRightKey}) reason='${pUuid.detectionReason}'")
+            val dirName = jar.parentFile?.name.orEmpty()
+            println("$dirName/${jar.name} -> ${pUuid.variantLabel} (L:${pUuid.softLeftKey} R:${pUuid.softRightKey} imm=${pUuid.requiresImmediateMode}) reason='${pUuid.detectionReason}'")
+            val expectImm = jar.name == "glu_castlevaniaaos_motorola_e1000_de_en_es_fr_it_pt_v1_0_0_full.jar"
+            assertEquals(
+                "Unexpected requiresImmediateMode for ${jar.name}",
+                expectImm,
+                pUuid.requiresImmediateMode
+            )
         }
+        val aosJar = java.io.File(romRoot, "Portrait/glu_castlevaniaaos_motorola_e1000_de_en_es_fr_it_pt_v1_0_0_full.jar")
+        val (aosClasses, aosManifest) = loadJarForDetection(aosJar)
+        val aosProfile = J2meInputDetector.detect(aosClasses, aosManifest, "Castlevania: Aria Of Sorrow game_12345.jar")
+        println("AOS_PORTRAIT_FULL=$aosProfile")
+        assertEquals(HandsetInputVendor.MOTOROLA, aosProfile.vendor)
+        assertEquals(-21, aosProfile.softLeftKey)
+        assertEquals(-22, aosProfile.softRightKey)
+        assertEquals(-1, aosProfile.upKey)
+        assertEquals(-6, aosProfile.downKey)
+        assertEquals(-2, aosProfile.leftKey)
+        assertEquals(-5, aosProfile.rightKey)
+        assertEquals(-20, aosProfile.fireKey)
+        assertTrue("Expected preferDpadForCardinals=true for AoS", aosProfile.preferDpadForCardinals)
+        assertFalse("Expected preferFireKeyForNum5=false for AoS", aosProfile.preferFireKeyForNum5)
+        assertTrue("Expected requiresImmediateMode=true for Portrait AoS", aosProfile.requiresImmediateMode)
     }
 }
