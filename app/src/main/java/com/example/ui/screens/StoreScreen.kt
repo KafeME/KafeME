@@ -121,7 +121,8 @@ fun StoreScreen(
         fileName: String,
         downloadUrl: String,
         iconUrl: String?,
-        expectedSha256: String?
+        expectedSha256: String?,
+        resolutionHint: String?
     ) -> Unit,
     onOpenInstalledGame: (Long) -> Unit,
     onSwitchTab: (String) -> Unit,
@@ -321,9 +322,10 @@ fun StoreScreen(
                     val downloadUrl = obj.optString("downloadUrl")
                     val iconUrl = obj.optString("iconUrl").takeIf { it.isNotBlank() }
                     val expectedSha256 = obj.optString("expectedSha256").takeIf { it.isNotBlank() }
+                    val resolutionHint = obj.optString("resolution").takeIf { it.isNotBlank() }
                     if (downloadUrl.isNotBlank()) {
                         scope.launch {
-                            onDownloadRef(key, title, fileName, downloadUrl, iconUrl, expectedSha256)
+                            onDownloadRef(key, title, fileName, downloadUrl, iconUrl, expectedSha256, resolutionHint)
                         }
                     }
                 }

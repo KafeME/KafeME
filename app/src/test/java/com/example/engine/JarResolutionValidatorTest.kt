@@ -15,18 +15,42 @@ import org.junit.Test
 class JarResolutionValidatorTest {
 
     @Test
-    fun acceptsSilentHillMobile3MultiResRomsAndDefaultsTo320x240WhenDualRes() {
+    fun silentHillMobile3PortraitAndLandscapeMatchTheirRealModes() {
         val sh3Portrait = File("/home/antigravity/KafeME/KafeME-DB/Roms/Portrait/connect2media_silenthillmobile3_en_Nokia_5320_v1_0_24_N73.jar")
         val sh3Landscape = File("/home/antigravity/KafeME/KafeME-DB/Roms/Landscape/connect2media_silenthillmobile3_en_Nokia_E61_v1_0_20_E71.jar")
         if (sh3Portrait.exists()) {
-            val res = JarResolutionValidator.validateJarFile(sh3Portrait, sh3Portrait.name)
-            assertTrue("Expected SH3 5320 to be accepted, got: $res", res is JarValidationResult.Accepted)
-            assertEquals(ResolutionProfile.LANDSCAPE_320X240, (res as JarValidationResult.Accepted).resolution)
+            val manual = JarResolutionValidator.validateJarFile(sh3Portrait, sh3Portrait.name)
+            assertTrue("Expected SH3 5320 (manual) to be accepted, got: $manual", manual is JarValidationResult.Accepted)
+            assertEquals(ResolutionProfile.PORTRAIT_240X320, (manual as JarValidationResult.Accepted).resolution)
+
+            val store = JarResolutionValidator.validateJarFile(sh3Portrait, sh3Portrait.name, ResolutionProfile.PORTRAIT_240X320)
+            assertTrue("Expected SH3 5320 (store) to be accepted, got: $store", store is JarValidationResult.Accepted)
+            assertEquals(ResolutionProfile.PORTRAIT_240X320, (store as JarValidationResult.Accepted).resolution)
         }
         if (sh3Landscape.exists()) {
-            val res = JarResolutionValidator.validateJarFile(sh3Landscape, sh3Landscape.name)
-            assertTrue("Expected SH3 E61 to be accepted, got: $res", res is JarValidationResult.Accepted)
-            assertEquals(ResolutionProfile.LANDSCAPE_320X240, (res as JarValidationResult.Accepted).resolution)
+            val manual = JarResolutionValidator.validateJarFile(sh3Landscape, sh3Landscape.name)
+            assertTrue("Expected SH3 E61 (manual) to be accepted, got: $manual", manual is JarValidationResult.Accepted)
+            assertEquals(ResolutionProfile.LANDSCAPE_320X240, (manual as JarValidationResult.Accepted).resolution)
+
+            val store = JarResolutionValidator.validateJarFile(sh3Landscape, sh3Landscape.name, ResolutionProfile.LANDSCAPE_320X240)
+            assertTrue("Expected SH3 E61 (store) to be accepted, got: $store", store is JarValidationResult.Accepted)
+            assertEquals(ResolutionProfile.LANDSCAPE_320X240, (store as JarValidationResult.Accepted).resolution)
+        }
+    }
+
+    @Test
+    fun allStoreRomsHonorCatalogOrientation() {
+        val portraitDir = File("/home/antigravity/KafeME/KafeME-DB/Roms/Portrait")
+        val landscapeDir = File("/home/antigravity/KafeME/KafeME-DB/Roms/Landscape")
+        portraitDir.listFiles()?.filter { it.extension.equals("jar", ignoreCase = true) }?.forEach { jar ->
+            val res = JarResolutionValidator.validateJarFile(jar, jar.name, ResolutionProfile.PORTRAIT_240X320)
+            assertTrue("Portrait Store ROM ${jar.name} failed: $res", res is JarValidationResult.Accepted)
+            assertEquals("Portrait Store ROM ${jar.name} wrong resolution", ResolutionProfile.PORTRAIT_240X320, (res as JarValidationResult.Accepted).resolution)
+        }
+        landscapeDir.listFiles()?.filter { it.extension.equals("jar", ignoreCase = true) }?.forEach { jar ->
+            val res = JarResolutionValidator.validateJarFile(jar, jar.name, ResolutionProfile.LANDSCAPE_320X240)
+            assertTrue("Landscape Store ROM ${jar.name} failed: $res", res is JarValidationResult.Accepted)
+            assertEquals("Landscape Store ROM ${jar.name} wrong resolution", ResolutionProfile.LANDSCAPE_320X240, (res as JarValidationResult.Accepted).resolution)
         }
     }
 

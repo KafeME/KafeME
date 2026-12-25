@@ -29,6 +29,11 @@ sealed interface AppUpdateDownloadState {
         val bytesDownloaded: Long,
         val totalBytes: Long
     ) : AppUpdateDownloadState
+    data class Paused(
+        val progressFraction: Float?,
+        val bytesDownloaded: Long,
+        val totalBytes: Long
+    ) : AppUpdateDownloadState
     data class ReadyToInstall(val apkFile: File) : AppUpdateDownloadState
     data class NeedsInstallPermission(val apkFile: File) : AppUpdateDownloadState
     data class Error(val message: String) : AppUpdateDownloadState

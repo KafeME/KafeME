@@ -74,7 +74,11 @@ object JarResolutionValidator {
         UNSUPPORTED_FULLSCREEN_RESOLUTIONS +
         setOf(128 to 128, 208 to 208, 240 to 240)
 
-    fun validateJarFile(file: File, originalDisplayName: String): JarValidationResult {
+    fun validateJarFile(
+        file: File,
+        originalDisplayName: String,
+        preferredResolution: ResolutionProfile? = null
+    ): JarValidationResult {
         val decodedName = runCatching {
             URLDecoder.decode(originalDisplayName, "UTF-8")
         }.getOrDefault(originalDisplayName)
@@ -165,7 +169,11 @@ object JarResolutionValidator {
             if (hasClassFiles) {
                 val probeResult = probeJarResolutionRuntime(file, midletClass)
                 if (probeResult.detectedSupported != null) {
-                    val profile = probeResult.detectedSupported
+                    val profile = when {
+                        bytecodeScan.requiresPortraitMode -> ResolutionProfile.PORTRAIT_240X320
+                        preferredResolution != null && bytecodeScan.has240And320 -> preferredResolution
+                        else -> probeResult.detectedSupported
+                    }
                     return JarValidationResult.Accepted(
                         title = title,
                         vendor = vendor,
@@ -173,7 +181,11 @@ object JarResolutionValidator {
                         midletClass = midletClass,
                         resolution = profile,
                         iconEntryPath = iconPath,
-                        detectionSource = "Live screen check (${profile.label})"
+                        detectionSource = if (preferredResolution != null && profile == preferredResolution) {
+                            "Store catalog (${profile.label})"
+                        } else {
+                            "Live screen check (${profile.label})"
+                        }
                     )
                 }
                 val hasStaticSupportedSignal =
@@ -196,7 +208,11 @@ object JarResolutionValidator {
             // Overrides wrong metadata when real full-screen game graphics are present.
             // =========================================================================
             if (imageScan.detectedSupported != null) {
-                val profile = imageScan.detectedSupported
+                val profile = when {
+                    bytecodeScan.requiresPortraitMode -> ResolutionProfile.PORTRAIT_240X320
+                    preferredResolution != null -> preferredResolution
+                    else -> imageScan.detectedSupported
+                }
                 return JarValidationResult.Accepted(
                     title = title,
                     vendor = vendor,
@@ -204,7 +220,11 @@ object JarResolutionValidator {
                     midletClass = midletClass,
                     resolution = profile,
                     iconEntryPath = iconPath,
-                    detectionSource = "Embedded screen asset (${profile.label})"
+                    detectionSource = if (preferredResolution != null && profile == preferredResolution) {
+                        "Store catalog (${profile.label})"
+                    } else {
+                        "Embedded screen asset (${profile.label})"
+                    }
                 )
             }
 
@@ -228,6 +248,10 @@ object JarResolutionValidator {
                     ResolutionProfile.fromDimensions(it.first, it.second)
                 }
                 val profile = when {
+                    bytecodeScan.requiresPortraitMode ->
+                        ResolutionProfile.PORTRAIT_240X320
+                    preferredResolution != null ->
+                        preferredResolution
                     bytecodeScan.pair320x240Count > bytecodeScan.pair240x320Count ->
                         ResolutionProfile.LANDSCAPE_320X240
                     bytecodeScan.pair240x320Count > bytecodeScan.pair320x240Count ->
@@ -249,11 +273,15 @@ object JarResolutionValidator {
                     midletClass = midletClass,
                     resolution = profile,
                     iconEntryPath = iconPath,
-                    detectionSource = "Bytecode display metrics (${profile.label})"
+                    detectionSource = when {
+                        bytecodeScan.requiresPortraitMode -> "Portrait-only MIDlet (${profile.label})"
+                        preferredResolution != null -> "Store catalog (${profile.label})"
+                        else -> "Bytecode display metrics (${profile.label})"
+                    }
                 )
             }
 
-            if (bytecodeScan.unsupportedResolution != null && !manifestSupportsSupported) {
+            if (bytecodeScan.unsupportedResolution != null && !manifestSupportsSupported && preferredResolution == null) {
                 val (uw, uh) = bytecodeScan.unsupportedResolution
                 return JarValidationResult.Rejected(
                     title = title,
@@ -268,14 +296,19 @@ object JarResolutionValidator {
             if (manifestDims != null) {
                 val profile = ResolutionProfile.fromDimensions(manifestDims.first, manifestDims.second)
                 return if (profile != null) {
+                    val chosen = when {
+                        bytecodeScan.requiresPortraitMode -> ResolutionProfile.PORTRAIT_240X320
+                        preferredResolution != null -> preferredResolution
+                        else -> profile
+                    }
                     JarValidationResult.Accepted(
                         title = title,
                         vendor = vendor,
                         version = version,
                         midletClass = midletClass,
-                        resolution = profile,
+                        resolution = chosen,
                         iconEntryPath = iconPath,
-                        detectionSource = "MANIFEST.MF (${manifestDims.first}×${manifestDims.second})"
+                        detectionSource = "MANIFEST.MF (${chosen.label})"
                     )
                 } else {
                     JarValidationResult.Rejected(
@@ -289,14 +322,19 @@ object JarResolutionValidator {
             if (textDims != null) {
                 val profile = ResolutionProfile.fromDimensions(textDims.first, textDims.second)
                 return if (profile != null) {
+                    val chosen = when {
+                        bytecodeScan.requiresPortraitMode -> ResolutionProfile.PORTRAIT_240X320
+                        preferredResolution != null -> preferredResolution
+                        else -> profile
+                    }
                     JarValidationResult.Accepted(
                         title = title,
                         vendor = vendor,
                         version = version,
                         midletClass = midletClass,
-                        resolution = profile,
+                        resolution = chosen,
                         iconEntryPath = iconPath,
-                        detectionSource = "Archive metadata (${textDims.first}×${textDims.second})"
+                        detectionSource = "Archive metadata (${chosen.label})"
                     )
                 } else {
                     JarValidationResult.Rejected(
@@ -311,10 +349,11 @@ object JarResolutionValidator {
             // Stage 5: Resolution-independent dynamic MIDP-2.0 Canvas fallback
             // =========================================================================
             if (bytecodeScan.usesDynamicCanvasSize) {
-                val profile = if (imageScan.portraitHintCount > imageScan.landscapeHintCount) {
-                    ResolutionProfile.PORTRAIT_240X320
-                } else {
-                    ResolutionProfile.LANDSCAPE_320X240
+                val profile = when {
+                    bytecodeScan.requiresPortraitMode -> ResolutionProfile.PORTRAIT_240X320
+                    preferredResolution != null -> preferredResolution
+                    imageScan.portraitHintCount > imageScan.landscapeHintCount -> ResolutionProfile.PORTRAIT_240X320
+                    else -> ResolutionProfile.LANDSCAPE_320X240
                 }
                 return JarValidationResult.Accepted(
                     title = title,
@@ -323,7 +362,11 @@ object JarResolutionValidator {
                     midletClass = midletClass,
                     resolution = profile,
                     iconEntryPath = iconPath,
-                    detectionSource = "Dynamic MIDP-2.0 Canvas (${profile.label})"
+                    detectionSource = if (preferredResolution != null && profile == preferredResolution) {
+                        "Store catalog (${profile.label})"
+                    } else {
+                        "Dynamic MIDP-2.0 Canvas (${profile.label})"
+                    }
                 )
             }
 
@@ -797,12 +840,14 @@ object JarResolutionValidator {
         val pair240x320Count: Int = 0,
         val pair320x240Count: Int = 0,
         val unsupportedResolution: Pair<Int, Int>? = null,
-        val usesDynamicCanvasSize: Boolean = false
+        val usesDynamicCanvasSize: Boolean = false,
+        val requiresPortraitMode: Boolean = false
     )
 
     /**
      * Scans .class files for integer screen constants, sequential (240,320) vs (320,240)
-     * sipush argument pairs, and dynamic Canvas.getWidth()/getHeight() references.
+     * sipush argument pairs, dynamic Canvas.getWidth()/getHeight() references, and
+     * portrait-only screen rotation warnings (e.g. Connect2Media "Please switch to normal mode.").
      */
     private fun scanClassBytecode(zip: ZipFile): BytecodeScanResult {
         var count240 = 0
@@ -820,6 +865,7 @@ object JarResolutionValidator {
         var count800 = 0
         var hasGetWidth = false
         var hasGetHeight = false
+        var requiresPortraitMode = false
 
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
@@ -839,8 +885,12 @@ object JarResolutionValidator {
                         when (dis.readUnsignedByte()) {
                             1 -> {
                                 val utf = dis.readUTF()
-                                if (utf == "getWidth") hasGetWidth = true
-                                else if (utf == "getHeight") hasGetHeight = true
+                                when {
+                                    utf == "getWidth" -> hasGetWidth = true
+                                    utf == "getHeight" -> hasGetHeight = true
+                                    utf.contains("switch to normal mode", ignoreCase = true) ->
+                                        requiresPortraitMode = true
+                                }
                             }
                             3 -> {
                                 when (dis.readInt()) {
@@ -928,7 +978,8 @@ object JarResolutionValidator {
             pair240x320Count = pair240x320,
             pair320x240Count = pair320x240,
             unsupportedResolution = unsupported,
-            usesDynamicCanvasSize = hasGetWidth && hasGetHeight
+            usesDynamicCanvasSize = hasGetWidth && hasGetHeight,
+            requiresPortraitMode = requiresPortraitMode
         )
     }
 }

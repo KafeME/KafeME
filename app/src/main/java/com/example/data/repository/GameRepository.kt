@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import com.example.data.local.GameDao
 import com.example.data.model.GameSourceType
 import com.example.data.model.J2meGame
+import com.example.data.model.ResolutionProfile
 import com.example.engine.JarResolutionValidator
 import com.example.engine.JarValidationResult
 import kotlinx.coroutines.Dispatchers
@@ -68,13 +69,18 @@ class GameRepository(
         stagingJar: File,
         displayName: String,
         customIconFile: File? = null,
-        titleOverride: String? = null
+        titleOverride: String? = null,
+        preferredResolution: ResolutionProfile? = null
     ): JarValidationResult = withContext(Dispatchers.IO) {
         val jarsDir = File(context.filesDir, "jars").apply { mkdirs() }
         val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
 
         try {
-            val validation = JarResolutionValidator.validateJarFile(stagingJar, displayName)
+            val validation = JarResolutionValidator.validateJarFile(
+                file = stagingJar,
+                originalDisplayName = displayName,
+                preferredResolution = preferredResolution
+            )
             when (validation) {
                 is JarValidationResult.Rejected -> {
                     stagingJar.delete()

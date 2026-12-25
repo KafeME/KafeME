@@ -253,7 +253,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         fileName: String,
         downloadUrl: String,
         iconUrl: String?,
-        expectedSha256: String?
+        expectedSha256: String?,
+        resolutionHint: String? = null
     ) {
         val allowedHosts = setOf(
             "raw.githubusercontent.com",
@@ -326,11 +327,18 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
+                val preferredResolution = when (resolutionHint?.trim()?.lowercase()?.replace('×', 'x')) {
+                    "240x320", "portrait" -> ResolutionProfile.PORTRAIT_240X320
+                    "320x240", "landscape" -> ResolutionProfile.LANDSCAPE_320X240
+                    else -> null
+                }
+
                 when (val result = repository.importJarFile(
                     stagingJar = stagingJar,
                     displayName = safeFileName,
                     customIconFile = stagingIcon,
-                    titleOverride = title
+                    titleOverride = title,
+                    preferredResolution = preferredResolution
                 )) {
                     is JarValidationResult.Accepted -> {
                         _storeInstallEvent.value = StoreInstallEvent(
@@ -929,7 +937,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         _activeSettingsSubPage.value = SettingsSubPage.UPDATE_INFO
     }
 
-    fun startUpdateDownload() {
+    fun startUpdateDownload(resumeExisting: Boolean = false) {
         val release = _updateUiState.value.latestRelease ?: return
         val app = getApplication<Application>()
         if (release.apkDownloadUrl.isNullOrBlank()) {
@@ -937,27 +945,50 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             return
         }
         if (updateDownloadJob?.isActive == true) return
+        val existingPaused = _updateUiState.value.downloadState as? AppUpdateDownloadState.Paused
+        val initialBytes = if (resumeExisting && existingPaused != null) existingPaused.bytesDownloaded else 0L
+        val initialTotal = if (resumeExisting && existingPaused != null && existingPaused.totalBytes > 0L) {
+            existingPaused.totalBytes
+        } else {
+            release.apkSizeBytes ?: -1L
+        }
+        val initialFraction = if (initialTotal > 0L && initialBytes > 0L) {
+            (initialBytes.toFloat() / initialTotal.toFloat()).coerceIn(0f, 1f)
+        } else if (resumeExisting) {
+            existingPaused?.progressFraction
+        } else {
+            0f
+        }
+
         updateDownloadJob = viewModelScope.launch {
             _updateUiState.update {
                 it.copy(
                     downloadState = AppUpdateDownloadState.Downloading(
-                        progressFraction = null,
-                        bytesDownloaded = 0L,
-                        totalBytes = release.apkSizeBytes ?: -1L
+                        progressFraction = initialFraction,
+                        bytesDownloaded = initialBytes,
+                        totalBytes = initialTotal
                     )
                 )
             }
             try {
-                val apkFile = AppUpdateManager.downloadApk(app, release) { read, total ->
+                val apkFile = AppUpdateManager.downloadApk(
+                    context = app,
+                    release = release,
+                    resumeExisting = resumeExisting
+                ) { read, total ->
                     val fraction = if (total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
                     _updateUiState.update {
-                        it.copy(
-                            downloadState = AppUpdateDownloadState.Downloading(
-                                progressFraction = fraction,
-                                bytesDownloaded = read,
-                                totalBytes = total
+                        if (it.downloadState is AppUpdateDownloadState.Downloading) {
+                            it.copy(
+                                downloadState = AppUpdateDownloadState.Downloading(
+                                    progressFraction = fraction,
+                                    bytesDownloaded = read,
+                                    totalBytes = total
+                                )
                             )
-                        )
+                        } else {
+                            it
+                        }
                     }
                 }
                 if (AppUpdateManager.canInstallPackages(app)) {
@@ -975,11 +1006,43 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     }
                     AppUpdateManager.openInstallPermissionSettings(app)
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _updateUiState.update {
                     it.copy(downloadState = AppUpdateDownloadState.Error(e.message ?: "Download failed"))
                 }
             }
+        }
+    }
+
+    fun pauseUpdateDownload() {
+        val current = _updateUiState.value.downloadState as? AppUpdateDownloadState.Downloading ?: return
+        _updateUiState.update {
+            it.copy(
+                downloadState = AppUpdateDownloadState.Paused(
+                    progressFraction = current.progressFraction,
+                    bytesDownloaded = current.bytesDownloaded,
+                    totalBytes = current.totalBytes
+                )
+            )
+        }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+    }
+
+    fun resumeUpdateDownload() {
+        if (_updateUiState.value.downloadState !is AppUpdateDownloadState.Paused) return
+        startUpdateDownload(resumeExisting = true)
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        val release = _updateUiState.value.latestRelease
+        AppUpdateManager.deletePartialDownload(getApplication<Application>(), release)
+        _updateUiState.update {
+            it.copy(downloadState = AppUpdateDownloadState.Idle)
         }
     }
 

@@ -1126,15 +1126,7 @@ fun SettingsSubPageScreen(
                         }
                     }
 
-                    SettingsSubPage.UPDATE_INFO -> {
-                        item(key = "update_info_content") {
-                            UpdateInfoPageContent(
-                                updateState = updateUiState,
-                                onStartDownload = onStartUpdateDownload,
-                                onInstallUpdate = onInstallUpdate
-                            )
-                        }
-                    }
+                    SettingsSubPage.UPDATE_INFO -> Unit
                 }
             }
         }

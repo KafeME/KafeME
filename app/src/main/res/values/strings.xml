@@ -71,5 +71,7 @@
     <string name="update_install_now">Install Update</string>
     <string name="update_grant_permission">Allow Installs</string>
     <string name="update_view_github">View on GitHub</string>
-    <string name="update_whats_new">What\'s new</string>
+    <string name="update_whats_new">About this update</string>
+    <string name="app_update_title">App update</string>
+    <string name="app_version_label">App version</string>
 </resources>

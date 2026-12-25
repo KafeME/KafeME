@@ -286,25 +286,56 @@ object AppUpdateManager {
         }.getOrNull()
     }
 
+    private fun getUpdateFiles(context: Context, release: AppReleaseInfo): Pair<File, File> {
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val safeVersion = release.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        return File(updatesDir, "KafeME-v$safeVersion.apk") to File(updatesDir, "KafeME-v$safeVersion.apk.part")
+    }
+
+    fun deletePartialDownload(context: Context, release: AppReleaseInfo?) {
+        val updatesDir = File(context.cacheDir, "updates")
+        if (!updatesDir.exists()) return
+        if (release != null) {
+            val (target, tmp) = getUpdateFiles(context, release)
+            runCatching { tmp.delete() }
+            runCatching { target.delete() }
+        } else {
+            updatesDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".part")) runCatching { f.delete() }
+            }
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         release: AppReleaseInfo,
+        resumeExisting: Boolean = false,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val url = release.apkDownloadUrl ?: error("No APK asset attached to this release")
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean up older cached APKs to keep storage lean
-        updatesDir.listFiles()?.forEach { old ->
-            if (old.isFile) runCatching { old.delete() }
+        val (targetFile, tmpFile) = getUpdateFiles(context, release)
+        val updatesDir = targetFile.parentFile!!
+        if (!resumeExisting) {
+            updatesDir.listFiles()?.forEach { old ->
+                if (old.isFile) runCatching { old.delete() }
+            }
+        } else {
+            // Remove unrelated older APKs while preserving this version's .part file
+            updatesDir.listFiles()?.forEach { old ->
+                if (old.isFile && old.absolutePath != tmpFile.absolutePath && old.absolutePath != targetFile.absolutePath) {
+                    runCatching { old.delete() }
+                }
+            }
         }
-        val safeVersion = release.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
-        val targetFile = File(updatesDir, "KafeME-v$safeVersion.apk")
-        val tmpFile = File(updatesDir, "KafeME-v$safeVersion.apk.part")
 
+        val existingBytes = if (resumeExisting && tmpFile.exists()) tmpFile.length() else 0L
         var currentUrl = url
         var redirects = 0
         try {
             while (redirects < 6) {
+                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let {
+                    if (!it.isActive) throw kotlinx.coroutines.CancellationException()
+                }
                 val parsed = Uri.parse(currentUrl)
                 val host = parsed.host?.lowercase().orEmpty()
                 if (parsed.scheme != "https" || host !in ALLOWED_DOWNLOAD_HOSTS) {
@@ -317,6 +348,9 @@ object AppUpdateManager {
                     readTimeout = 60_000
                     setRequestProperty("User-Agent", "KafeME-Android/${release.versionName}")
                     setRequestProperty("Connection", "close")
+                    if (existingBytes > 0L) {
+                        setRequestProperty("Range", "bytes=$existingBytes-")
+                    }
                 }
                 try {
                     val code = conn.responseCode
@@ -327,24 +361,37 @@ object AppUpdateManager {
                         redirects++
                         continue
                     }
+                    if (code == 416 && existingBytes > 0L) {
+                        // Already completely downloaded in tmpFile
+                        break
+                    }
                     if (code !in 200..299) {
                         error("Download failed (HTTP $code)")
                     }
-                    val totalBytes = conn.contentLengthLong.takeIf { it > 0L }
-                        ?: release.apkSizeBytes
-                        ?: -1L
-                    var downloaded = 0L
+                    val appendMode = (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L)
+                    val startOffset = if (appendMode) existingBytes else 0L
+                    val remainingLen = conn.contentLengthLong.takeIf { it > 0L }
+                    val totalBytes = when {
+                        appendMode && remainingLen != null -> startOffset + remainingLen
+                        !appendMode && remainingLen != null -> remainingLen
+                        else -> release.apkSizeBytes ?: -1L
+                    }
+                    var downloaded = startOffset
                     var lastReportMs = 0L
+                    onProgress(downloaded, totalBytes)
                     conn.inputStream.use { src ->
-                        tmpFile.outputStream().use { dst ->
+                        java.io.FileOutputStream(tmpFile, appendMode).use { dst ->
                             val buffer = ByteArray(32 * 1024)
                             while (true) {
+                                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let {
+                                    if (!it.isActive) throw kotlinx.coroutines.CancellationException()
+                                }
                                 val read = src.read(buffer)
                                 if (read <= 0) break
                                 dst.write(buffer, 0, read)
                                 downloaded += read
                                 val now = android.os.SystemClock.elapsedRealtime()
-                                if (now - lastReportMs >= 80L || (totalBytes > 0L && downloaded >= totalBytes)) {
+                                if (now - lastReportMs >= 60L || (totalBytes > 0L && downloaded >= totalBytes)) {
                                     lastReportMs = now
                                     onProgress(downloaded, totalBytes)
                                 }
@@ -362,7 +409,18 @@ object AppUpdateManager {
                     conn.disconnect()
                 }
             }
+            if (tmpFile.exists() && existingBytes > 0L) {
+                if (targetFile.exists()) targetFile.delete()
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                return@withContext targetFile
+            }
             error("Too many redirects while downloading update")
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // Preserve .part file so user can seamlessly resume after pausing
+            throw ce
         } catch (e: Exception) {
             tmpFile.delete()
             throw e

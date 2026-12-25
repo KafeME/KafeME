@@ -3,6 +3,7 @@ package com.example
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -14,6 +15,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -32,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -45,6 +50,7 @@ import com.example.data.model.AppThemeMode
 import com.example.ui.components.FloatingNavBar
 import com.example.ui.components.ResolutionRejectedDialog
 import com.example.ui.components.UpdateAvailableBottomPopup
+import com.example.ui.screens.AppUpdateFullScreen
 import com.example.ui.screens.CustomizeControlsScreen
 import com.example.ui.screens.EditGameScreen
 import com.example.ui.screens.EmulatorScreen
@@ -277,7 +283,31 @@ private fun KafeMEApp(
             val customizerMode = customizerOrientation
             val gameToEdit = editingGame
             val settingsPage = activeSettingsSubPage
+            val showUpdatePopupNow = updateUiState.showUpdatePopup &&
+                session == null &&
+                customizerMode == null &&
+                gameToEdit == null &&
+                settingsPage != SettingsSubPage.UPDATE_INFO
+            val updateBackdropBlur by animateDpAsState(
+                targetValue = if (showUpdatePopupNow) 12.dp else 0.dp,
+                animationSpec = tween(durationMillis = 220),
+                label = "update_popup_backdrop_blur"
+            )
 
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && updateBackdropBlur > 0.2.dp) {
+                            Modifier.blur(
+                                radius = updateBackdropBlur,
+                                edgeTreatment = BlurredEdgeTreatment.Unbounded
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
             if (settings.isLiquidGlass && session == null && customizerMode == null) {
                 LiquidGlassBackdrop(modifier = Modifier.fillMaxSize())
             }
@@ -324,6 +354,17 @@ private fun KafeMEApp(
                         viewModel.closeEditGame()
                     },
                     onBack = viewModel::closeEditGame
+                )
+            } else if (settingsPage == SettingsSubPage.UPDATE_INFO) {
+                AppUpdateFullScreen(
+                    updateState = updateUiState,
+                    onBack = viewModel::closeSettingsSubPage,
+                    onRetryCheck = { viewModel.checkForAppUpdate(force = true, allowPopup = false) },
+                    onStartDownload = { viewModel.startUpdateDownload(resumeExisting = false) },
+                    onPauseDownload = viewModel::pauseUpdateDownload,
+                    onResumeDownload = viewModel::resumeUpdateDownload,
+                    onCancelDownload = viewModel::cancelUpdateDownload,
+                    onInstallUpdate = viewModel::installDownloadedUpdate
                 )
             } else if (settingsPage != null) {
                 SettingsSubPageScreen(
@@ -511,6 +552,8 @@ private fun KafeMEApp(
                 )
             }
 
+            }
+
             AdaptiveSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -527,11 +570,7 @@ private fun KafeMEApp(
             }
 
             UpdateAvailableBottomPopup(
-                visible = updateUiState.showUpdatePopup &&
-                    activeSession == null &&
-                    customizerOrientation == null &&
-                    editingGame == null &&
-                    activeSettingsSubPage != SettingsSubPage.UPDATE_INFO,
+                visible = showUpdatePopupNow,
                 currentVersion = updateUiState.currentVersion,
                 release = updateUiState.latestRelease,
                 onUpdateNow = viewModel::openUpdateInfoFromPopup,

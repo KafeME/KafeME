@@ -1,12 +1,22 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,41 +26,53 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,12 +80,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -76,11 +100,12 @@ import com.example.data.model.AppVersionUtils
 import com.example.data.model.ReleaseNoteLine
 import com.example.data.model.ReleaseNotesParser
 import com.example.data.updater.AppUpdateManager
-import com.example.ui.theme.AdaptiveAppButton
-import com.example.ui.theme.AdaptiveAppCard
-import com.example.ui.theme.GlassButtonVariant
 import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.isLiquidGlassStyle
+import java.util.Locale
+
+internal val UpdateAccentBlueStart = Color(0xFF1677FF)
+internal val UpdateAccentBlueEnd = Color(0xFF2E97FF)
+internal val UpdateAccentBlueSolid = Color(0xFF1A7BFF)
 
 /**
  * Reusable KafeME app icon mark derived from the launcher foreground vector & brand gradient.
@@ -134,10 +159,8 @@ fun KafeMeBrandMark(
 }
 
 /**
- * Full-page KafeME About view (matching reference pic 2, with top-left Back button handled by host).
- * - Hero icon + "KafeME" + "J2ME Emulator"
- * - Version card that glows and becomes clickable when an update is available
- * - Official links section with GitHub org button (https://github.com/KafeME)
+ * Full-page KafeME About view styled to match the unified App update page & popup aesthetics
+ * across both KafeME and Liquid Glass app styles (top-left Back button is handled by the host).
  */
 @Composable
 fun AboutKafeMeContent(
@@ -147,18 +170,23 @@ fun AboutKafeMeContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
     val updateAvailable = updateState.isUpdateAvailable
     val latestVersion = updateState.latestRelease?.versionName
 
+    val cardColor = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
+    val cardBorderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE3E7F0)
+    val titleColor = if (isDark) Color(0xFFF5F7FB) else Color(0xFF10131A)
+    val subtitleColor = if (isDark) Color(0xFFA0A8B8) else Color(0xFF5D6575)
+    val badgeBgColor = if (isDark) UpdateAccentBlueSolid.copy(alpha = 0.22f) else Color(0xFFE6F1FF)
+    val badgeFgColor = if (isDark) Color(0xFF72B5FF) else Color(0xFF146CE6)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Hero Header: Icon + KafeME + J2ME Emulator
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -167,78 +195,76 @@ fun AboutKafeMeContent(
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             KafeMeBrandMark(
-                size = 68.dp,
-                cornerRadius = 18.dp
+                size = 70.dp,
+                cornerRadius = 18.dp,
+                modifier = Modifier.shadow(
+                    elevation = if (isDark) 18.dp else 12.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    ambientColor = Color(0xFF5A6CF0).copy(alpha = 0.45f),
+                    spotColor = Color(0xFF2B8CF0).copy(alpha = 0.50f)
+                )
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
+                        letterSpacing = (-0.6).sp
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = titleColor
                 )
                 Text(
                     text = stringResource(R.string.about_kafeme_subtitle),
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Normal
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = subtitleColor
                 )
             }
         }
 
-        // Version Card (glows and becomes clickable only when an update is available)
         VersionStatusCard(
             currentVersion = updateState.currentVersion,
             status = updateState.status,
             latestVersion = latestVersion,
             errorMessage = updateState.errorMessage,
             updateAvailable = updateAvailable,
-            liquid = liquid,
             isDark = isDark,
             onClickUpdate = onOpenUpdateInfo,
             onRetryCheck = onRetryCheck
         )
 
-        // Official Links Section
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = if (liquid) {
-                    stringResource(R.string.about_official_links).uppercase()
-                } else {
-                    stringResource(R.string.about_official_links)
-                },
-                style = if (liquid) {
-                    MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.sp,
-                        letterSpacing = 0.45.sp
-                    )
-                } else {
-                    MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                },
-                color = if (liquid) {
-                    if (isDark) Color(0xFF8E8E93) else Color(0xFF6D6D72)
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.padding(horizontal = if (liquid) 14.dp else 4.dp)
+                text = stringResource(R.string.about_official_links),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.1.sp
+                ),
+                color = subtitleColor,
+                modifier = Modifier.padding(horizontal = 8.dp)
             )
 
-            AdaptiveAppCard(
-                shape = RoundedCornerShape(if (liquid) 22.dp else 20.dp),
-                onClick = { AppUpdateManager.openExternalUrl(context, AppUpdateManager.GITHUB_ORG_URL) },
+            val linkCardShape = RoundedCornerShape(28.dp)
+            Surface(
+                shape = linkCardShape,
+                color = cardColor,
+                border = BorderStroke(1.dp, cardBorderColor),
+                shadowElevation = if (isDark) 0.dp else 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(linkCardShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(bounded = true),
+                        onClick = { AppUpdateManager.openExternalUrl(context, AppUpdateManager.GITHUB_ORG_URL) }
+                    )
                     .testTag("btn_about_github_org")
             ) {
                 Row(
@@ -248,12 +274,20 @@ fun AboutKafeMeContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Code,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(badgeBgColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = null,
+                            tint = badgeFgColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -264,18 +298,18 @@ fun AboutKafeMeContent(
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = titleColor
                         )
                         Text(
                             text = "github.com/KafeME",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = subtitleColor
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = subtitleColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -291,12 +325,19 @@ private fun VersionStatusCard(
     latestVersion: String?,
     errorMessage: String?,
     updateAvailable: Boolean,
-    liquid: Boolean,
     isDark: Boolean,
     onClickUpdate: () -> Unit,
     onRetryCheck: () -> Unit
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val cardColor = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
+    val neutralBorderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE3E7F0)
+    val titleColor = if (isDark) Color(0xFFF5F7FB) else Color(0xFF10131A)
+    val subtitleColor = if (isDark) Color(0xFFA0A8B8) else Color(0xFF5D6575)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8ECF4)
+    val badgeBgColor = if (isDark) UpdateAccentBlueSolid.copy(alpha = 0.22f) else Color(0xFFE6F1FF)
+    val badgeFgColor = if (isDark) Color(0xFF72B5FF) else Color(0xFF146CE6)
+    val chipBgColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFEDF1F8)
+
     val infiniteTransition = rememberInfiniteTransition(label = "version_glow_pulse")
     val glowPulse by infiniteTransition.animateFloat(
         initialValue = 0.38f,
@@ -308,13 +349,13 @@ private fun VersionStatusCard(
         label = "version_glow_alpha"
     )
 
-    val cornerDp = if (liquid) 26.dp else 24.dp
+    val cornerDp = 28.dp
     val cardShape = RoundedCornerShape(cornerDp)
     val animatedBorderColor by animateColorAsState(
         targetValue = if (updateAvailable) {
-            accent.copy(alpha = 0.55f + 0.45f * glowPulse)
+            UpdateAccentBlueSolid.copy(alpha = 0.55f + 0.45f * glowPulse)
         } else {
-            Color.Transparent
+            neutralBorderColor
         },
         label = "version_border_color"
     )
@@ -326,7 +367,6 @@ private fun VersionStatusCard(
                 if (updateAvailable) {
                     Modifier.drawBehind {
                         val r = cornerDp.toPx()
-                        // Soft multi-layer outer glow halo when an update is available
                         val layers = listOf(
                             14.dp.toPx() to 0.10f * glowPulse,
                             8.dp.toPx() to 0.18f * glowPulse,
@@ -334,14 +374,19 @@ private fun VersionStatusCard(
                         )
                         layers.forEach { (spread, alpha) ->
                             drawRoundRect(
-                                color = accent.copy(alpha = alpha),
+                                color = UpdateAccentBlueSolid.copy(alpha = alpha),
                                 topLeft = Offset(-spread, -spread),
                                 size = Size(size.width + spread * 2f, size.height + spread * 2f),
                                 cornerRadius = CornerRadius(r + spread, r + spread)
                             )
                         }
                         drawRoundRect(
-                            color = animatedBorderColor,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    UpdateAccentBlueStart.copy(alpha = 0.55f + 0.45f * glowPulse),
+                                    UpdateAccentBlueEnd.copy(alpha = 0.55f + 0.45f * glowPulse)
+                                )
+                            ),
                             topLeft = Offset(0f, 0f),
                             size = size,
                             cornerRadius = CornerRadius(r, r),
@@ -353,14 +398,14 @@ private fun VersionStatusCard(
                 }
             )
     ) {
-        AdaptiveAppCard(
+        Surface(
             shape = cardShape,
-            isTinted = updateAvailable,
-            border = if (updateAvailable) {
-                BorderStroke(1.8.dp, animatedBorderColor)
-            } else {
-                null
-            },
+            color = cardColor,
+            border = BorderStroke(
+                width = if (updateAvailable) 1.5.dp else 1.dp,
+                color = animatedBorderColor
+            ),
+            shadowElevation = if (isDark) 0.dp else 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("card_about_version")
@@ -381,7 +426,7 @@ private fun VersionStatusCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -390,24 +435,24 @@ private fun VersionStatusCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.about_version_label),
+                        text = stringResource(R.string.app_version_label),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = subtitleColor
                     )
                     if (updateAvailable && latestVersion != null) {
                         Surface(
                             shape = CircleShape,
-                            color = accent.copy(alpha = if (isDark) 0.24f else 0.14f)
+                            color = badgeBgColor
                         ) {
                             Text(
                                 text = "v$latestVersion",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = accent,
+                                color = badgeFgColor,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -421,15 +466,15 @@ private fun VersionStatusCard(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = titleColor
                 )
 
                 HorizontalDivider(
-                    thickness = if (isDark) 0.75.dp else 0.9.dp,
+                    thickness = 0.85.dp,
                     color = if (updateAvailable) {
-                        accent.copy(alpha = 0.35f)
+                        UpdateAccentBlueSolid.copy(alpha = 0.28f)
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                        dividerColor
                     }
                 )
 
@@ -447,7 +492,7 @@ private fun VersionStatusCard(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = accent
+                                    color = UpdateAccentBlueSolid
                                 )
                                 Text(
                                     text = stringResource(R.string.about_checking_updates),
@@ -455,13 +500,16 @@ private fun VersionStatusCard(
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = subtitleColor
                                 )
                             }
                         }
 
                         AppUpdateStatus.UPDATE_AVAILABLE -> {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = if (latestVersion != null) {
                                         "Update available · v$latestVersion"
@@ -472,60 +520,75 @@ private fun VersionStatusCard(
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = accent
+                                    color = badgeFgColor
                                 )
                                 Text(
-                                    text = "Tap to view release notes and update",
+                                    text = "Tap to view update details",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = subtitleColor
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeBgColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = badgeFgColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         AppUpdateStatus.ERROR -> {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable(onClick = onRetryCheck)
                                     .testTag("btn_about_retry_check"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = stringResource(R.string.about_update_check_failed),
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Medium
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = titleColor
                                     )
                                     if (!errorMessage.isNullOrBlank()) {
                                         Text(
                                             text = errorMessage,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = subtitleColor,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                                 Box(
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(chipBgColor),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = "Retry",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = badgeFgColor,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -538,7 +601,7 @@ private fun VersionStatusCard(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = titleColor
                             )
                         }
                     }
@@ -549,20 +612,41 @@ private fun VersionStatusCard(
 }
 
 /**
- * Full-page Update Info screen showing the new version, formatted release features from GitHub
- * Releases, download progress bar, and install action.
+ * Unified full-screen "App update" page shared identically across both KafeME and Liquid Glass
+ * app styles (inspired by the attached reference layout, without a background wallpaper image):
+ * - Top bar: ← "App update" + ⋮ overflow menu
+ * - Centered KafeME app logo hero
+ * - Rounded elevated card: "App version" + version/size, collapsible "About this update", changelog
+ * - Floating bottom pill action button / dual-color progress bar with tap-to-pause & X cancel button
  */
 @Composable
-fun UpdateInfoPageContent(
+fun AppUpdateFullScreen(
     updateState: AppUpdateUiState,
+    onBack: () -> Unit,
+    onRetryCheck: () -> Unit,
     onStartDownload: () -> Unit,
+    onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onInstallUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
-    val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
     val release = updateState.latestRelease
+    val bgColor = if (isDark) Color(0xFF0A0C12) else Color(0xFFF3F5FA)
+    val cardColor = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
+    val cardBorderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE3E7F0)
+    val titleColor = if (isDark) Color(0xFFF5F7FB) else Color(0xFF10131A)
+    val subtitleColor = if (isDark) Color(0xFFA0A8B8) else Color(0xFF5D6575)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE8ECF4)
+    val chipBgColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFEDF1F8)
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var notesExpanded by remember { mutableStateOf(true) }
+
     val parsedLines = remember(release?.body) {
         ReleaseNotesParser.parse(release?.body.orEmpty())
     }
@@ -573,426 +657,656 @@ fun UpdateInfoPageContent(
         release?.publishedAtIso?.take(10)
     }
 
-    if (release == null) {
-        AdaptiveAppCard(
-            shape = RoundedCornerShape(if (liquid) 26.dp else 24.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.about_up_to_date),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "You're already running KafeME v${updateState.currentVersion}.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        return
-    }
-
-    Column(
+    Box(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .fillMaxSize()
+            .background(bgColor)
+            .testTag("screen_app_update")
     ) {
-        // Hero Header Card
-        AdaptiveAppCard(
-            shape = RoundedCornerShape(if (liquid) 26.dp else 24.dp),
-            isTinted = true,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar: ← App update    ⋮
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("btn_app_update_back")
                 ) {
-                    KafeMeBrandMark(size = 58.dp, cornerRadius = 15.dp)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = release.title.ifBlank { "KafeME v${release.versionName}" },
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = titleColor
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.app_update_title),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.2).sp
+                    ),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                )
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.testTag("btn_app_update_more")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More options",
+                            tint = titleColor
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "v${updateState.currentVersion}",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f)
-                            ) {
-                                Text(
-                                    text = "v${release.versionName}",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Check again") },
+                            onClick = {
+                                menuExpanded = false
+                                onRetryCheck()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.update_view_github)) },
+                            onClick = {
+                                menuExpanded = false
+                                AppUpdateManager.openExternalUrl(
+                                    context,
+                                    release?.htmlUrl ?: AppUpdateManager.GITHUB_RELEASES_URL
                                 )
                             }
-                        }
-                    }
-                }
-
-                val metaParts = listOfNotNull(
-                    dateLabel?.let { "Released $it" },
-                    sizeLabel?.let { "Size $it" }
-                )
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Release Features / Changelog Card
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = if (liquid) {
-                    stringResource(R.string.update_whats_new).uppercase()
-                } else {
-                    stringResource(R.string.update_whats_new)
-                },
-                style = if (liquid) {
-                    MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 13.sp,
-                        letterSpacing = 0.45.sp
-                    )
-                } else {
-                    MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                color = if (liquid) {
-                    if (isDark) Color(0xFF8E8E93) else Color(0xFF6D6D72)
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.padding(horizontal = if (liquid) 14.dp else 4.dp)
-            )
-
-            AdaptiveAppCard(
-                shape = RoundedCornerShape(if (liquid) 26.dp else 24.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (parsedLines.isEmpty()) {
-                        Text(
-                            text = "Bug fixes, stability improvements, and the latest updates from GitHub Releases.",
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else {
-                        parsedLines.forEach { line ->
-                            when (line) {
-                                is ReleaseNoteLine.Heading -> {
-                                    Text(
-                                        text = line.text,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
-                                is ReleaseNoteLine.Bullet -> {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 8.dp)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary)
-                                        )
-                                        Text(
-                                            text = line.text,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 15.sp,
-                                                lineHeight = 22.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                is ReleaseNoteLine.Paragraph -> {
-                                    Text(
-                                        text = line.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.sp,
-                                            lineHeight = 22.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
-        }
 
-        // Download Progress & Action Buttons
-        val downloadState = updateState.downloadState
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            when (downloadState) {
-                is AppUpdateDownloadState.Downloading -> {
-                    AdaptiveAppCard(
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            // Scrollable Hero + Details Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 580.dp),
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 20.dp,
+                        bottom = 126.dp
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Centered App Logo Hero (replaces software logo)
+                    item(key = "app_update_hero") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(top = 12.dp, bottom = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Downloading update…",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
+                            KafeMeBrandMark(
+                                size = 86.dp,
+                                cornerRadius = 22.dp,
+                                modifier = Modifier.shadow(
+                                    elevation = if (isDark) 24.dp else 14.dp,
+                                    shape = RoundedCornerShape(22.dp),
+                                    ambientColor = Color(0xFF5A6CF0).copy(alpha = 0.45f),
+                                    spotColor = Color(0xFF2B8CF0).copy(alpha = 0.50f)
                                 )
-                                val pct = downloadState.progressFraction?.let { "${(it * 100f).toInt()}%" }
-                                if (pct != null) {
-                                    Text(
-                                        text = pct,
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            if (downloadState.progressFraction != null) {
-                                LinearProgressIndicator(
-                                    progress = { downloadState.progressFraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            }
-                            val dlText = buildString {
-                                append(AppVersionUtils.formatBytes(downloadState.bytesDownloaded) ?: "0 KB")
-                                if (downloadState.totalBytes > 0L) {
-                                    append(" / ")
-                                    append(AppVersionUtils.formatBytes(downloadState.totalBytes) ?: "")
-                                }
-                            }
+                            )
                             Text(
-                                text = dlText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.6).sp
+                                ),
+                                color = titleColor
+                            )
+                            Text(
+                                text = if (release != null) {
+                                    "v${release.versionName}"
+                                } else {
+                                    "v${updateState.currentVersion}"
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = subtitleColor
                             )
                         }
                     }
-                }
 
-                is AppUpdateDownloadState.ReadyToInstall -> {
-                    AdaptiveAppButton(
-                        onClick = onInstallUpdate,
-                        variant = GlassButtonVariant.PRIMARY_TINTED,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("btn_update_install")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.InstallMobile,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.update_install_now),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                    }
-                }
+                    // Main rounded "App version" & "About this update" Card
+                    item(key = "app_update_card") {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = cardColor,
+                            border = BorderStroke(1.dp, cardBorderColor),
+                            shadowElevation = if (isDark) 0.dp else 6.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 22.dp, vertical = 22.dp)
+                            ) {
+                                if (release == null) {
+                                    Text(
+                                        text = stringResource(R.string.app_version_label),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = titleColor
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "KafeME v${updateState.currentVersion} • ${stringResource(R.string.about_up_to_date)}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                        color = subtitleColor
+                                    )
+                                } else {
+                                    // App version row
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.app_version_label),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = titleColor
+                                        )
+                                        Text(
+                                            text = "Release",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = subtitleColor
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    val versionMeta = buildString {
+                                        append("KafeME_v${release.versionName}")
+                                        if (sizeLabel != null) {
+                                            append(" | ")
+                                            append(sizeLabel)
+                                        } else if (dateLabel != null) {
+                                            append(" | ")
+                                            append(dateLabel)
+                                        }
+                                    }
+                                    Text(
+                                        text = versionMeta,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 15.sp,
+                                            letterSpacing = 0.1.sp
+                                        ),
+                                        color = titleColor.copy(alpha = 0.88f)
+                                    )
 
-                is AppUpdateDownloadState.NeedsInstallPermission -> {
-                    Text(
-                        text = "Allow KafeME to install unknown apps to finish installing this update.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                    AdaptiveAppButton(
-                        onClick = onInstallUpdate,
-                        variant = GlassButtonVariant.PRIMARY_TINTED,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("btn_update_grant_permission")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Security,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.update_grant_permission),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                    }
-                }
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    HorizontalDivider(thickness = 0.9.dp, color = dividerColor)
+                                    Spacer(modifier = Modifier.height(16.dp))
 
-                is AppUpdateDownloadState.Error -> {
-                    Text(
-                        text = downloadState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                    AdaptiveAppButton(
-                        onClick = onStartDownload,
-                        variant = GlassButtonVariant.PRIMARY_TINTED,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("btn_update_retry_download")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Retry Download",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                    }
-                }
+                                    // Collapsible "About this update" section
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = ripple(bounded = true),
+                                                onClick = { notesExpanded = !notesExpanded }
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.update_whats_new),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontSize = 18.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = titleColor
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(chipBgColor),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (notesExpanded) {
+                                                    Icons.Rounded.KeyboardArrowUp
+                                                } else {
+                                                    Icons.Rounded.KeyboardArrowDown
+                                                },
+                                                contentDescription = if (notesExpanded) "Collapse" else "Expand",
+                                                tint = titleColor.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
 
-                AppUpdateDownloadState.Idle -> {
-                    val hasApk = !release.apkDownloadUrl.isNullOrBlank()
-                    AdaptiveAppButton(
-                        onClick = onStartDownload,
-                        variant = GlassButtonVariant.PRIMARY_TINTED,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("btn_update_download_install")
-                    ) {
-                        Icon(
-                            imageVector = if (hasApk) Icons.Rounded.Download else Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (hasApk) {
-                                stringResource(R.string.update_download_install)
-                            } else {
-                                stringResource(R.string.update_view_github)
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
+                                    AnimatedVisibility(
+                                        visible = notesExpanded,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            // Lead headline like reference screenshot
+                                            Text(
+                                                text = release.title.ifBlank { "KafeME v${release.versionName}" },
+                                                style = MaterialTheme.typography.titleLarge.copy(
+                                                    fontSize = 20.sp,
+                                                    lineHeight = 27.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = titleColor
+                                            )
+
+                                            if (parsedLines.isEmpty()) {
+                                                Text(
+                                                    text = "Performance improvements, bug fixes, and the latest updates from GitHub Releases.",
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontSize = 15.sp,
+                                                        lineHeight = 23.sp
+                                                    ),
+                                                    color = subtitleColor
+                                                )
+                                            } else {
+                                                parsedLines.forEach { line ->
+                                                    when (line) {
+                                                        is ReleaseNoteLine.Heading -> {
+                                                            Text(
+                                                                text = line.text,
+                                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                                    fontSize = 16.sp,
+                                                                    fontWeight = FontWeight.SemiBold
+                                                                ),
+                                                                color = titleColor,
+                                                                modifier = Modifier.padding(top = 6.dp)
+                                                            )
+                                                        }
+                                                        is ReleaseNoteLine.Bullet -> {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                verticalAlignment = Alignment.Top
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .padding(top = 9.dp)
+                                                                        .size(5.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(UpdateAccentBlueSolid)
+                                                                )
+                                                                Text(
+                                                                    text = line.text,
+                                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                                        fontSize = 15.sp,
+                                                                        lineHeight = 23.sp
+                                                                    ),
+                                                                    color = subtitleColor,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                            }
+                                                        }
+                                                        is ReleaseNoteLine.Paragraph -> {
+                                                            Text(
+                                                                text = line.text,
+                                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                                    fontSize = 15.sp,
+                                                                    lineHeight = 23.sp
+                                                                ),
+                                                                color = subtitleColor
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
 
-            if (!release.apkDownloadUrl.isNullOrBlank()) {
-                AdaptiveAppButton(
-                    onClick = { AppUpdateManager.openExternalUrl(context, release.htmlUrl) },
-                    variant = GlassButtonVariant.TONAL_GLASS,
+        // Bottom floating pill button / ColorOS dual-color progress bar with soft fade backdrop
+        if (release != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.35f to bgColor.copy(alpha = 0.85f),
+                                1.0f to bgColor
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(modifier = Modifier.widthIn(max = 520.dp)) {
+                    UpdateBottomActionArea(
+                        releaseHasApk = !release.apkDownloadUrl.isNullOrBlank(),
+                        downloadState = updateState.downloadState,
+                        isDark = isDark,
+                        onStartDownload = onStartDownload,
+                        onPauseDownload = onPauseDownload,
+                        onResumeDownload = onResumeDownload,
+                        onCancelDownload = onCancelDownload,
+                        onInstallUpdate = onInstallUpdate
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBottomActionArea(
+    releaseHasApk: Boolean,
+    downloadState: AppUpdateDownloadState,
+    isDark: Boolean,
+    onStartDownload: () -> Unit,
+    onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallUpdate: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when (downloadState) {
+            is AppUpdateDownloadState.Downloading -> {
+                val pct = (downloadState.progressFraction ?: 0f).coerceIn(0f, 1f)
+                val label = if (downloadState.progressFraction != null) {
+                    String.format(Locale.US, "Downloading... %.1f%%", pct * 100f)
+                } else {
+                    "Downloading..."
+                }
+                SplitColorProgressPill(
+                    progress = pct,
+                    label = label,
+                    isDark = isDark,
+                    onClick = onPauseDownload,
+                    showCancel = false,
+                    onCancel = onCancelDownload,
+                    testTag = "btn_update_progress_pause"
+                )
+            }
+
+            is AppUpdateDownloadState.Paused -> {
+                val pct = (downloadState.progressFraction ?: 0f).coerceIn(0f, 1f)
+                val label = if (downloadState.progressFraction != null) {
+                    String.format(Locale.US, "Paused · %.1f%% · Resume", pct * 100f)
+                } else {
+                    "Paused · Tap to resume"
+                }
+                SplitColorProgressPill(
+                    progress = pct,
+                    label = label,
+                    isDark = isDark,
+                    onClick = onResumeDownload,
+                    showCancel = true,
+                    onCancel = onCancelDownload,
+                    testTag = "btn_update_progress_resume"
+                )
+            }
+
+            is AppUpdateDownloadState.ReadyToInstall -> {
+                VibrantUpdatePillButton(
+                    label = stringResource(R.string.update_install_now),
+                    onClick = onInstallUpdate,
+                    testTag = "btn_update_install"
+                )
+            }
+
+            is AppUpdateDownloadState.NeedsInstallPermission -> {
+                Text(
+                    text = "Allow KafeME to install unknown apps to finish updating.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isDark) Color(0xFFA0A8B8) else Color(0xFF5D6575),
+                    textAlign = TextAlign.Center
+                )
+                VibrantUpdatePillButton(
+                    label = stringResource(R.string.update_grant_permission),
+                    onClick = onInstallUpdate,
+                    testTag = "btn_update_grant_permission"
+                )
+            }
+
+            is AppUpdateDownloadState.Error -> {
+                Text(
+                    text = downloadState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                VibrantUpdatePillButton(
+                    label = "Retry download",
+                    onClick = onStartDownload,
+                    testTag = "btn_update_retry_download"
+                )
+            }
+
+            AppUpdateDownloadState.Idle -> {
+                VibrantUpdatePillButton(
+                    label = if (releaseHasApk) {
+                        stringResource(R.string.update_download_install)
+                    } else {
+                        stringResource(R.string.update_view_github)
+                    },
+                    onClick = onStartDownload,
+                    testTag = "btn_update_download_install"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VibrantUpdatePillButton(
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = CircleShape,
+                ambientColor = UpdateAccentBlueStart.copy(alpha = 0.35f),
+                spotColor = UpdateAccentBlueStart.copy(alpha = 0.45f)
+            )
+            .clip(CircleShape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(UpdateAccentBlueStart, UpdateAccentBlueEnd)
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = true, color = Color.White),
+                onClick = onClick
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.1.sp
+            ),
+            color = Color.White
+        )
+    }
+}
+
+/**
+ * ColorOS-style dual-color pill progress bar (matching attached pic 2):
+ * - Unfilled track: soft light blue
+ * - Filled portion: vibrant blue gradient sweeping smoothly left → right
+ * - Centered text cleanly sliced at progress boundary: pure white inside fill, blue on track
+ * - Clicking pauses/resumes; circular X button smoothly appears on the right once paused to cancel
+ */
+@Composable
+private fun SplitColorProgressPill(
+    progress: Float,
+    label: String,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    showCancel: Boolean,
+    onCancel: () -> Unit,
+    testTag: String
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 240f),
+        label = "update_pill_progress"
+    )
+    val trackColor = if (isDark) Color(0xFF1C355C) else Color(0xFFC8E0FF)
+    val trackTextColor = if (isDark) Color(0xFF7BB7FF) else Color(0xFF186CEB)
+    val fillBrush = remember {
+        Brush.horizontalGradient(colors = listOf(UpdateAccentBlueStart, UpdateAccentBlueEnd))
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(54.dp)
+                .clip(CircleShape)
+                .background(trackColor)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(bounded = true),
+                    onClick = onClick
+                )
+                .testTag(testTag),
+            contentAlignment = Alignment.Center
+        ) {
+            // Unfilled track text (blue)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.1.sp
+                ),
+                color = trackTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            // Filled blue layer + pure white text clipped cleanly at the progress edge
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        val splitX = size.width * animatedProgress.coerceIn(0f, 1f)
+                        clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
+                            drawRect(brush = fillBrush, size = size)
+                            this@drawWithContent.drawContent()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.1.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showCancel,
+            enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("btn_update_open_github")
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF232938) else Color(0xFFE7ECF5))
+                        .border(
+                            width = 1.dp,
+                            color = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFD2DAE8),
+                            shape = CircleShape
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = true),
+                            onClick = onCancel
+                        )
+                        .testTag("btn_update_cancel"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.update_view_github),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancel download",
+                        tint = if (isDark) Color(0xFFF2F5FA) else Color(0xFF1A202C),
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
