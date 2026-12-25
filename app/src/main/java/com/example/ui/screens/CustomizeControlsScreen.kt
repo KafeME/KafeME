@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.DiamondSlot
 import com.example.data.model.EmulatorSettings
+import com.example.data.model.JoystickStyle
 import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
 import com.example.engine.AmbientPalette
@@ -98,9 +100,9 @@ import com.example.ui.components.AmbientEdgeDirection
 import com.example.ui.components.ControlGroupTarget
 import com.example.ui.components.ControlLayoutSolver
 import com.example.ui.components.ExpressiveSegmentedButtonRow
+import com.example.ui.components.KafeMeJoystick
 import com.example.ui.components.MaterialCenterMenuButton
 import com.example.ui.components.MaterialDiamondActionCluster
-import com.example.ui.components.MaterialEightWayJoystick
 import com.example.ui.components.MaterialKeyboardButton
 import com.example.ui.components.MaterialSoftKeyPill
 import com.example.ui.components.ResolvedControlTheme
@@ -135,6 +137,7 @@ fun CustomizeControlsScreen(
     onUpdateLandscapeLayout: (LandscapeControlLayout) -> Unit,
     onControlOpacityChange: (Float) -> Unit,
     onToggleJoystickHints: (Boolean) -> Unit,
+    onSelectJoystickStyle: (JoystickStyle) -> Unit = {},
     onResetPortraitLayout: () -> Unit,
     onResetLandscapeLayout: () -> Unit,
     onClose: () -> Unit,
@@ -342,8 +345,9 @@ fun CustomizeControlsScreen(
                             activeScale = activeScale,
                             controlOpacity = settings.controlOpacity,
                             showJoystickKeyHints = settings.showJoystickKeyHints,
+                            joystickStyle = settings.joystickStyle,
                             swapSourceLabel = swapSourceSlot?.let { activeMapping.keyFor(it).label },
-                            landscapeSidesSwapped = draftLandscape.swapSides,
+                            sidesSwapped = draftLandscape.swapSides,
                             onSwitchOrientationMode = { targetLandscape ->
                                 if (draftPortrait != settings.portraitLayout) onUpdatePortraitLayout(draftPortrait)
                                 if (draftLandscape != settings.landscapeLayout) onUpdateLandscapeLayout(draftLandscape)
@@ -357,8 +361,9 @@ fun CustomizeControlsScreen(
                             onScaleChangeFinished = ::commitScaleChange,
                             onControlOpacityChange = onControlOpacityChange,
                             onToggleJoystickHints = onToggleJoystickHints,
+                            onSelectJoystickStyle = onSelectJoystickStyle,
                             onCancelSwap = { swapSourceSlot = null },
-                            onToggleLandscapeSwapSides = {
+                            onToggleSwapSides = {
                                 val updated = draftLandscape.copy(swapSides = !draftLandscape.swapSides)
                                 draftLandscape = updated
                                 onUpdateLandscapeLayout(updated)
@@ -425,14 +430,16 @@ fun CustomizeControlsScreen(
                             .fillMaxWidth()
                             .height(viewportHeight)
                     ) {
+                        val portraitSidesSwapped = draftPortrait.joystickX > draftPortrait.actionX
                         CustomizerInspectorPanel(
                             isLandscapeMode = false,
                             selectedTarget = selectedTarget,
                             activeScale = activeScale,
                             controlOpacity = settings.controlOpacity,
                             showJoystickKeyHints = settings.showJoystickKeyHints,
+                            joystickStyle = settings.joystickStyle,
                             swapSourceLabel = swapSourceSlot?.let { activeMapping.keyFor(it).label },
-                            landscapeSidesSwapped = false,
+                            sidesSwapped = portraitSidesSwapped,
                             onSwitchOrientationMode = { targetLandscape ->
                                 if (draftPortrait != settings.portraitLayout) onUpdatePortraitLayout(draftPortrait)
                                 if (draftLandscape != settings.landscapeLayout) onUpdateLandscapeLayout(draftLandscape)
@@ -446,8 +453,21 @@ fun CustomizeControlsScreen(
                             onScaleChangeFinished = ::commitScaleChange,
                             onControlOpacityChange = onControlOpacityChange,
                             onToggleJoystickHints = onToggleJoystickHints,
+                            onSelectJoystickStyle = onSelectJoystickStyle,
                             onCancelSwap = { swapSourceSlot = null },
-                            onToggleLandscapeSwapSides = {},
+                            onToggleSwapSides = {
+                                val updated = draftPortrait.copy(
+                                    joystickX = draftPortrait.actionX,
+                                    joystickY = draftPortrait.actionY,
+                                    actionX = draftPortrait.joystickX,
+                                    actionY = draftPortrait.joystickY
+                                )
+                                draftPortrait = updated
+                                onUpdatePortraitLayout(updated)
+                                if (settings.hapticFeedback) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
                             onReset = {
                                 swapSourceSlot = null
                                 draftPortrait = PortraitControlLayout()
@@ -495,16 +515,18 @@ private fun CustomizerInspectorPanel(
     activeScale: Float,
     controlOpacity: Float,
     showJoystickKeyHints: Boolean,
+    joystickStyle: JoystickStyle,
     swapSourceLabel: String?,
-    landscapeSidesSwapped: Boolean,
+    sidesSwapped: Boolean,
     onSwitchOrientationMode: (Boolean) -> Unit,
     onSelectTarget: (ControlGroupTarget) -> Unit,
     onScaleChange: (Float) -> Unit,
     onScaleChangeFinished: () -> Unit,
     onControlOpacityChange: (Float) -> Unit,
     onToggleJoystickHints: (Boolean) -> Unit,
+    onSelectJoystickStyle: (JoystickStyle) -> Unit,
     onCancelSwap: () -> Unit,
-    onToggleLandscapeSwapSides: () -> Unit,
+    onToggleSwapSides: () -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -623,26 +645,24 @@ private fun CustomizerInspectorPanel(
             compact = true
         )
 
-        // Landscape Swap Sides Action (Joystick ↔ Action Buttons)
-        if (isLandscapeMode) {
-            AdaptiveAppButton(
-                onClick = onToggleLandscapeSwapSides,
-                variant = GlassButtonVariant.TONAL_GLASS,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("btn_landscape_swap_sides")
-            ) {
-                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (landscapeSidesSwapped) {
-                        "Sides: Actions Left • Joystick Right"
-                    } else {
-                        "Swap Sides (Joystick Left • Actions Right)"
-                    },
-                    fontSize = 12.sp
-                )
-            }
+        // Swap Sides Action (Joystick ↔ Action Buttons) in both Portrait & Landscape
+        AdaptiveAppButton(
+            onClick = onToggleSwapSides,
+            variant = GlassButtonVariant.TONAL_GLASS,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(if (isLandscapeMode) "btn_landscape_swap_sides" else "btn_portrait_swap_sides")
+        ) {
+            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (sidesSwapped) {
+                    "Sides: Actions Left • Joystick Right"
+                } else {
+                    "Swap Sides (Joystick Left • Actions Right)"
+                },
+                fontSize = 12.sp
+            )
         }
 
         // Global Control Opacity & Per-Group Settings (Joystick vs 5 * # 0)
@@ -730,29 +750,57 @@ private fun CustomizerInspectorPanel(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Diagonal key badges",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Show 1, 3, 7, 9 markers on joystick",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        AdaptiveAppSwitch(
-                            checked = showJoystickKeyHints,
-                            onCheckedChange = onToggleJoystickHints,
-                            testTag = "switch_joystick_hints"
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveSegmentedButtonRow(
+                            options = listOf(
+                                SegmentedButtonOption(
+                                    value = JoystickStyle.BUTTONS,
+                                    label = "Buttons",
+                                    icon = Icons.Rounded.Gamepad,
+                                    testTag = "chip_joystick_style_buttons"
+                                ),
+                                SegmentedButtonOption(
+                                    value = JoystickStyle.FULL_JOYSTICK,
+                                    label = "Full Joystick",
+                                    icon = Icons.Rounded.RadioButtonChecked,
+                                    testTag = "chip_joystick_style_full"
+                                )
+                            ),
+                            selectedValue = joystickStyle,
+                            onSelect = onSelectJoystickStyle,
+                            compact = true
                         )
+
+                        AnimatedVisibility(
+                            visible = joystickStyle == JoystickStyle.BUTTONS,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Diagonal key badges",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Show 1, 3, 7, 9 markers on joystick",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                AdaptiveAppSwitch(
+                                    checked = showJoystickKeyHints,
+                                    onCheckedChange = onToggleJoystickHints,
+                                    testTag = "switch_joystick_hints"
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1036,7 +1084,8 @@ private fun PortraitCustomizableDeck(
                             .size(resolved.joystick.size.dp)
                             .testTag("customizer_portrait_joystick")
                     ) {
-                        MaterialEightWayJoystick(
+                        KafeMeJoystick(
+                            style = settings.joystickStyle,
                             theme = theme,
                             pressedKeys = emptySet(),
                             showHints = settings.showJoystickKeyHints,
@@ -1311,7 +1360,8 @@ private fun LandscapeCustomizablePanel(
                             )
                     ) {
                         if (panelTarget == ControlGroupTarget.JOYSTICK) {
-                            MaterialEightWayJoystick(
+                            KafeMeJoystick(
+                                style = settings.joystickStyle,
                                 theme = theme,
                                 pressedKeys = emptySet(),
                                 showHints = settings.showJoystickKeyHints,

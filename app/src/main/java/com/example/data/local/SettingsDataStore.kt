@@ -16,6 +16,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.DiamondButtonMapping
 import com.example.data.model.EmulatorSettings
+import com.example.data.model.JoystickStyle
 import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
 import com.example.engine.shader.ShaderPreset
@@ -41,6 +42,7 @@ class SettingsDataStore(private val context: Context) {
         val GAME_HAPTICS = booleanPreferencesKey("game_haptics")
         val PROGRESSIVE_BLUR = booleanPreferencesKey("progressive_blur")
         val SHOW_JOYSTICK_HINTS = booleanPreferencesKey("show_joystick_hints_v2")
+        val JOYSTICK_STYLE = stringPreferencesKey("joystick_style")
         val INTEGER_PIXEL_SCALING = booleanPreferencesKey("integer_pixel_scaling")
         val CRT_SCANLINES = booleanPreferencesKey("crt_scanlines")
         val SHADER_PRESET = stringPreferencesKey("shader_preset")
@@ -117,6 +119,9 @@ class SettingsDataStore(private val context: Context) {
             gameHaptics = prefs[Keys.GAME_HAPTICS] ?: true,
             progressiveBlur = prefs[Keys.PROGRESSIVE_BLUR] ?: true,
             showJoystickKeyHints = prefs[Keys.SHOW_JOYSTICK_HINTS] ?: false,
+            joystickStyle = prefs[Keys.JOYSTICK_STYLE]
+                ?.let { runCatching { JoystickStyle.valueOf(it) }.getOrNull() }
+                ?: JoystickStyle.BUTTONS,
             integerPixelScaling = prefs[Keys.INTEGER_PIXEL_SCALING] ?: false,
             crtScanlines = prefs[Keys.CRT_SCANLINES] ?: false,
             shaderPreset = run {
@@ -179,6 +184,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.GAME_HAPTICS] = next.gameHaptics
             prefs[Keys.PROGRESSIVE_BLUR] = next.progressiveBlur
             prefs[Keys.SHOW_JOYSTICK_HINTS] = next.showJoystickKeyHints
+            prefs[Keys.JOYSTICK_STYLE] = next.joystickStyle.name
             prefs[Keys.INTEGER_PIXEL_SCALING] = next.integerPixelScaling
             prefs[Keys.CRT_SCANLINES] = next.crtScanlines
             prefs[Keys.SHADER_PRESET] = next.shaderPreset.name

@@ -84,7 +84,17 @@ import com.example.engine.J2meKeyCode
 import com.example.engine.JoystickSector
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SpaceGroteskFamily
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import com.example.data.model.JoystickStyle
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -207,7 +217,8 @@ fun PortraitControlDeck(
                     safeH = maxHeight.value
                 )
 
-                MaterialEightWayJoystick(
+                KafeMeJoystick(
+                    style = settings.joystickStyle,
                     theme = theme,
                     pressedKeys = pressedKeys,
                     showHints = settings.showJoystickKeyHints,
@@ -340,7 +351,8 @@ fun LandscapeLeftControlPanel(
                         modifier = Modifier.offset(x = box.left.dp, y = box.top.dp)
                     )
                 } else {
-                    MaterialEightWayJoystick(
+                    KafeMeJoystick(
+                        style = settings.joystickStyle,
                         theme = theme,
                         pressedKeys = pressedKeys,
                         showHints = settings.showJoystickKeyHints,
@@ -449,7 +461,8 @@ fun LandscapeRightControlPanel(
                     safeH = maxHeight.value
                 )
                 if (showJoystickHere) {
-                    MaterialEightWayJoystick(
+                    KafeMeJoystick(
+                        style = settings.joystickStyle,
                         theme = theme,
                         pressedKeys = pressedKeys,
                         showHints = settings.showJoystickKeyHints,
@@ -823,6 +836,381 @@ internal fun MaterialSoftKeyPill(
             color = theme.onButton.copy(alpha = 1f - 0.12f * pressProgress),
             modifier = Modifier.offset(y = (-2f + 3.6f * pressProgress).dp)
         )
+    }
+}
+
+/**
+ * Dispatches between the classic 8-way button ring ([JoystickStyle.BUTTONS]) and the
+ * modern Android-game-style analog thumbstick ([JoystickStyle.FULL_JOYSTICK]).
+ */
+@Composable
+internal fun KafeMeJoystick(
+    style: JoystickStyle,
+    theme: ResolvedControlTheme,
+    pressedKeys: Set<Int>,
+    showHints: Boolean,
+    hapticEnabled: Boolean,
+    onKeyDown: (Int) -> Unit,
+    onKeyUp: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true
+) {
+    when (style) {
+        JoystickStyle.BUTTONS -> MaterialEightWayJoystick(
+            theme = theme,
+            pressedKeys = pressedKeys,
+            showHints = showHints,
+            hapticEnabled = hapticEnabled,
+            onKeyDown = onKeyDown,
+            onKeyUp = onKeyUp,
+            modifier = modifier,
+            interactive = interactive
+        )
+        JoystickStyle.FULL_JOYSTICK -> MaterialAnalogThumbstick(
+            theme = theme,
+            pressedKeys = pressedKeys,
+            hapticEnabled = hapticEnabled,
+            onKeyDown = onKeyDown,
+            onKeyUp = onKeyUp,
+            modifier = modifier,
+            interactive = interactive
+        )
+    }
+}
+
+private fun resolveJoystickSectorFromVector(dx: Float, dy: Float, deadzone: Float): JoystickSector? {
+    val dist = hypot(dx, dy)
+    if (dist < deadzone) return null
+    val deg = atan2(dy.toDouble(), dx.toDouble()) * (180.0 / PI)
+    return when {
+        deg >= -157.5 && deg < -112.5 -> JoystickSector.UP_LEFT      // 1
+        deg >= -112.5 && deg < -67.5 -> JoystickSector.UP            // 2
+        deg >= -67.5 && deg < -22.5 -> JoystickSector.UP_RIGHT       // 3
+        deg >= -22.5 && deg < 22.5 -> JoystickSector.RIGHT           // 6
+        deg >= 22.5 && deg < 67.5 -> JoystickSector.DOWN_RIGHT       // 9
+        deg >= 67.5 && deg < 112.5 -> JoystickSector.DOWN            // 8
+        deg >= 112.5 && deg < 157.5 -> JoystickSector.DOWN_LEFT      // 7
+        else -> JoystickSector.LEFT                                  // 4
+    }
+}
+
+/**
+ * Modern Android-game-style floating thumbstick joystick:
+ * - Recessed circular base track with crisp beveled rim & cardinal direction ticks
+ * - Smooth spring-centered 3D circular thumb cap with concentric grip rings & directional glow arc
+ * - Continuous 360-degree tracking clamped to track radius, mapping cleanly to 8-way J2ME keys
+ */
+@Composable
+internal fun MaterialAnalogThumbstick(
+    theme: ResolvedControlTheme,
+    pressedKeys: Set<Int>,
+    hapticEnabled: Boolean,
+    onKeyDown: (Int) -> Unit,
+    onKeyUp: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true
+) {
+    val controlHaptics = rememberControlHaptics()
+    val onKeyDownRef by rememberUpdatedState(onKeyDown)
+    val onKeyUpRef by rememberUpdatedState(onKeyUp)
+    val hapticRef by rememberUpdatedState(hapticEnabled)
+    val scope = rememberCoroutineScope()
+    val knobOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var activeSector by remember { mutableStateOf<JoystickSector?>(null) }
+    var isEngaged by remember { mutableStateOf(false) }
+
+    val engageProgress by animateFloatAsState(
+        targetValue = if (isEngaged) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 900f),
+        label = "thumbstick_engage"
+    )
+    val cd = stringResource(R.string.cd_joystick)
+
+    Box(
+        modifier = modifier
+            .testTag("joystick_full_analog")
+            .semantics { contentDescription = cd }
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            val minDim = minOf(size.width, size.height).toFloat()
+                            val maxTravel = minDim * 0.255f
+                            val deadzone = maxTravel * 0.20f
+
+                            isEngaged = true
+
+                            fun clampToTrack(pos: Offset): Offset {
+                                val dx = pos.x - cx
+                                val dy = pos.y - cy
+                                val dist = hypot(dx, dy)
+                                return if (dist > maxTravel && dist > 0.01f) {
+                                    val scale = maxTravel / dist
+                                    Offset(dx * scale, dy * scale)
+                                } else {
+                                    Offset(dx, dy)
+                                }
+                            }
+
+                            val initialVec = clampToTrack(down.position)
+                            scope.launch { knobOffset.snapTo(initialVec) }
+                            var current = resolveJoystickSectorFromVector(initialVec.x, initialVec.y, deadzone)
+                            activeSector = current
+                            if (current != null) {
+                                if (hapticRef) controlHaptics.triggerJoystickTick()
+                                onKeyDownRef(current.keyCode)
+                            }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val vec = clampToTrack(change.position)
+                                    scope.launch { knobOffset.snapTo(vec) }
+                                    val next = resolveJoystickSectorFromVector(vec.x, vec.y, deadzone)
+                                    if (next != current) {
+                                        current?.let { onKeyUpRef(it.keyCode) }
+                                        current = next
+                                        activeSector = next
+                                        if (next != null) {
+                                            if (hapticRef) controlHaptics.triggerJoystickTick()
+                                            onKeyDownRef(next.keyCode)
+                                        }
+                                    }
+                                    change.consume()
+                                }
+                            } finally {
+                                current?.let { onKeyUpRef(it.keyCode) }
+                                activeSector = null
+                                isEngaged = false
+                                scope.launch {
+                                    knobOffset.animateTo(
+                                        targetValue = Offset.Zero,
+                                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 560f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val activeCode = activeSector?.keyCode
+        val upLit = activeCode == J2meKeyCode.KEY_NUM2 || activeCode == J2meKeyCode.KEY_NUM1 || activeCode == J2meKeyCode.KEY_NUM3 || J2meKeyCode.KEY_NUM2 in pressedKeys
+        val downLit = activeCode == J2meKeyCode.KEY_NUM8 || activeCode == J2meKeyCode.KEY_NUM7 || activeCode == J2meKeyCode.KEY_NUM9 || J2meKeyCode.KEY_NUM8 in pressedKeys
+        val leftLit = activeCode == J2meKeyCode.KEY_NUM4 || activeCode == J2meKeyCode.KEY_NUM1 || activeCode == J2meKeyCode.KEY_NUM7 || J2meKeyCode.KEY_NUM4 in pressedKeys
+        val rightLit = activeCode == J2meKeyCode.KEY_NUM6 || activeCode == J2meKeyCode.KEY_NUM3 || activeCode == J2meKeyCode.KEY_NUM9 || J2meKeyCode.KEY_NUM6 in pressedKeys
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val minDim = size.minDimension
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val outerR = minDim * 0.485f
+            val trackR = minDim * 0.425f
+            val maxTravel = minDim * 0.255f
+            val knobR = minDim * (0.215f + 0.015f * engageProgress)
+            val vec = knobOffset.value
+            val mag = hypot(vec.x, vec.y)
+            val normMag = if (maxTravel > 0.01f) (mag / maxTravel).coerceIn(0f, 1f) else 0f
+
+            // Outer recessed socket shadow + beveled base disc
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.40f),
+                radius = outerR,
+                center = Offset(cx, cy + 2.dp.toPx())
+            )
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        lerp(theme.padHousing, Color.Black, 0.24f),
+                        lerp(theme.padHousing, Color.Black, 0.08f),
+                        lerp(theme.padHousing, Color.White, 0.06f)
+                    ),
+                    startY = cy - outerR,
+                    endY = cy + outerR
+                ),
+                radius = outerR,
+                center = Offset(cx, cy)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.26f),
+                        Color.Black.copy(alpha = 0.06f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = trackR
+                ),
+                radius = trackR,
+                center = Offset(cx, cy)
+            )
+            // Crisp outer bezel rim
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.30f),
+                        theme.outline.copy(alpha = 0.72f),
+                        Color.Black.copy(alpha = 0.38f)
+                    ),
+                    startY = cy - outerR,
+                    endY = cy + outerR
+                ),
+                radius = outerR - 1.dp.toPx(),
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+            // Inner subtle ring guide
+            drawCircle(
+                color = theme.onButton.copy(alpha = 0.14f),
+                radius = maxTravel + knobR * 0.42f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.1.dp.toPx())
+            )
+
+            // Directional glow arc when thumbstick is deflected
+            if (normMag > 0.18f) {
+                val angleDeg = (atan2(vec.y.toDouble(), vec.x.toDouble()) * (180.0 / PI)).toFloat()
+                val arcR = outerR - 2.dp.toPx()
+                drawArc(
+                    color = theme.accent.copy(alpha = 0.35f + 0.50f * normMag),
+                    startAngle = angleDeg - 36f,
+                    sweepAngle = 72f,
+                    useCenter = false,
+                    topLeft = Offset(cx - arcR, cy - arcR),
+                    size = Size(arcR * 2f, arcR * 2f),
+                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // Subtle cardinal tick chevrons around track perimeter
+            val chevDist = outerR * 0.80f
+            val chev = minDim * 0.036f
+            fun drawCardinalTick(deg: Float, lit: Boolean) {
+                val rad = deg * (PI / 180.0)
+                val tx = cx + (cos(rad) * chevDist).toFloat()
+                val ty = cy + (sin(rad) * chevDist).toFloat()
+                val tint = if (lit) theme.accent else theme.onButton.copy(alpha = 0.32f)
+                val path = Path().apply {
+                    when (deg) {
+                        -90f -> {
+                            moveTo(tx - chev, ty + chev * 0.5f)
+                            lineTo(tx, ty - chev * 0.5f)
+                            lineTo(tx + chev, ty + chev * 0.5f)
+                        }
+                        90f -> {
+                            moveTo(tx - chev, ty - chev * 0.5f)
+                            lineTo(tx, ty + chev * 0.5f)
+                            lineTo(tx + chev, ty - chev * 0.5f)
+                        }
+                        180f -> {
+                            moveTo(tx + chev * 0.5f, ty - chev)
+                            lineTo(tx - chev * 0.5f, ty)
+                            lineTo(tx + chev * 0.5f, ty + chev)
+                        }
+                        else -> {
+                            moveTo(tx - chev * 0.5f, ty - chev)
+                            lineTo(tx + chev * 0.5f, ty)
+                            lineTo(tx - chev * 0.5f, ty + chev)
+                        }
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = tint,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+            drawCardinalTick(-90f, upLit)
+            drawCardinalTick(90f, downLit)
+            drawCardinalTick(180f, leftLit)
+            drawCardinalTick(0f, rightLit)
+
+            // Center stem shadow line connecting socket center to thumb cap
+            val knobCenter = Offset(cx + vec.x, cy + vec.y)
+            if (normMag > 0.08f) {
+                drawLine(
+                    color = theme.accent.copy(alpha = 0.22f * normMag),
+                    start = Offset(cx, cy),
+                    end = knobCenter,
+                    strokeWidth = knobR * 0.48f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Floating 3D thumb cap shadow
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.45f),
+                radius = knobR + 1.dp.toPx(),
+                center = Offset(knobCenter.x, knobCenter.y + 4.dp.toPx())
+            )
+            // Thumb cap outer skirt
+            val capBaseColor = lerp(theme.buttonSurface, theme.accent, 0.14f * engageProgress)
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        lerp(capBaseColor, Color.White, 0.22f),
+                        capBaseColor,
+                        lerp(capBaseColor, Color.Black, 0.28f)
+                    ),
+                    startY = knobCenter.y - knobR,
+                    endY = knobCenter.y + knobR
+                ),
+                radius = knobR,
+                center = knobCenter
+            )
+            // Concentric tactile grip dish on thumb cap
+            val dishR = knobR * 0.72f
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        lerp(capBaseColor, Color.Black, 0.20f),
+                        lerp(capBaseColor, Color.White, 0.08f)
+                    ),
+                    startY = knobCenter.y - dishR,
+                    endY = knobCenter.y + dishR
+                ),
+                radius = dishR,
+                center = knobCenter
+            )
+            drawCircle(
+                color = theme.onButton.copy(alpha = 0.18f),
+                radius = dishR,
+                center = knobCenter,
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+            drawCircle(
+                color = theme.onButton.copy(alpha = 0.12f),
+                radius = dishR * 0.56f,
+                center = knobCenter,
+                style = Stroke(width = 1.dp.toPx())
+            )
+            // Specular highlight + accent active ring
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.42f),
+                        if (isEngaged) theme.accent.copy(alpha = 0.75f) else theme.outline.copy(alpha = 0.65f),
+                        Color.Black.copy(alpha = 0.35f)
+                    ),
+                    startY = knobCenter.y - knobR,
+                    endY = knobCenter.y + knobR
+                ),
+                radius = knobR - 0.8.dp.toPx(),
+                center = knobCenter,
+                style = Stroke(width = if (isEngaged) 2.2.dp.toPx() else 1.5.dp.toPx())
+            )
+        }
     }
 }
 

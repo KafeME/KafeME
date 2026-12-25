@@ -176,7 +176,12 @@ object JarResolutionValidator {
                         detectionSource = "Live screen check (${profile.label})"
                     )
                 }
-                if (probeResult.detectedUnsupported != null) {
+                val hasStaticSupportedSignal =
+                    imageScan.detectedSupported != null ||
+                    bytecodeScan.has240And320 ||
+                    (manifestDims != null &&
+                        ResolutionProfile.fromDimensions(manifestDims.first, manifestDims.second) != null)
+                if (probeResult.detectedUnsupported != null && !hasStaticSupportedSignal) {
                     val (uw, uh) = probeResult.detectedUnsupported
                     return JarValidationResult.Rejected(
                         title = title,
@@ -203,7 +208,10 @@ object JarResolutionValidator {
                 )
             }
 
-            if (imageScan.detectedUnsupported != null && !bytecodeScan.has240And320) {
+            val manifestSupportsSupported = manifestDims != null &&
+                ResolutionProfile.fromDimensions(manifestDims.first, manifestDims.second) != null
+
+            if (imageScan.detectedUnsupported != null && !bytecodeScan.has240And320 && !manifestSupportsSupported) {
                 val (uw, uh) = imageScan.detectedUnsupported
                 return JarValidationResult.Rejected(
                     title = title,
@@ -232,7 +240,7 @@ object JarResolutionValidator {
                         ResolutionProfile.LANDSCAPE_320X240
                     metadataProfile != null ->
                         metadataProfile
-                    else -> ResolutionProfile.PORTRAIT_240X320
+                    else -> ResolutionProfile.LANDSCAPE_320X240
                 }
                 return JarValidationResult.Accepted(
                     title = title,
@@ -245,7 +253,7 @@ object JarResolutionValidator {
                 )
             }
 
-            if (bytecodeScan.unsupportedResolution != null) {
+            if (bytecodeScan.unsupportedResolution != null && !manifestSupportsSupported) {
                 val (uw, uh) = bytecodeScan.unsupportedResolution
                 return JarValidationResult.Rejected(
                     title = title,
@@ -303,10 +311,10 @@ object JarResolutionValidator {
             // Stage 5: Resolution-independent dynamic MIDP-2.0 Canvas fallback
             // =========================================================================
             if (bytecodeScan.usesDynamicCanvasSize) {
-                val profile = if (manifestPrefersLandscape || imageScan.landscapeHintCount > imageScan.portraitHintCount) {
-                    ResolutionProfile.LANDSCAPE_320X240
-                } else {
+                val profile = if (imageScan.portraitHintCount > imageScan.landscapeHintCount) {
                     ResolutionProfile.PORTRAIT_240X320
+                } else {
+                    ResolutionProfile.LANDSCAPE_320X240
                 }
                 return JarValidationResult.Accepted(
                     title = title,
@@ -451,8 +459,8 @@ object JarResolutionValidator {
             .maxByOrNull { it.value }
         val bestUnsupportedScore = bestUnsupportedEntry?.value ?: 0
 
-        if (bestSupportedScore >= 6 && bestSupportedScore >= bestUnsupportedScore) {
-            val profile = if (score320x240 > score240x320) {
+        if (bestSupportedScore >= 6) {
+            val profile = if (score320x240 >= score240x320) {
                 ResolutionProfile.LANDSCAPE_320X240
             } else {
                 ResolutionProfile.PORTRAIT_240X320
@@ -533,18 +541,23 @@ object JarResolutionValidator {
             "Samsung-Screen-Size",
             "KafeME-Resolution"
         )
+        val allMatches = mutableListOf<Pair<Int, Int>>()
         for (key in singleTagKeys) {
             val value = manifest.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
             if (value != null) {
-                val match = MANIFEST_DIM_REGEX.find(value)
-                if (match != null) {
+                for (match in MANIFEST_DIM_REGEX.findAll(value)) {
                     val w = match.groupValues[1].toIntOrNull()
                     val h = match.groupValues[2].toIntOrNull()
                     if (w != null && h != null && w in 64..2000 && h in 64..2000) {
-                        return w to h
+                        allMatches.add(w to h)
                     }
                 }
             }
+        }
+        if (allMatches.isNotEmpty()) {
+            if ((320 to 240) in allMatches) return 320 to 240
+            if ((240 to 320) in allMatches) return 240 to 320
+            return allMatches.first()
         }
 
         val widthKeys = listOf("Screen-Width", "Canvas-Width", "MIDlet-Screen-Width", "LGE-MIDlet-TargetLCD-Width")
@@ -566,7 +579,8 @@ object JarResolutionValidator {
             if (w in 64..2000 && h in 64..2000) w to h else null
         }.toList()
 
-        strictMatches.firstOrNull { it in SUPPORTED_RESOLUTIONS }?.let { return it }
+        if ((320 to 240) in strictMatches) return 320 to 240
+        if ((240 to 320) in strictMatches) return 240 to 320
         strictMatches.firstOrNull { it in ALL_KNOWN_J2ME_RESOLUTIONS }?.let { return it }
         strictMatches.firstOrNull()?.let { return it }
 
@@ -577,7 +591,8 @@ object JarResolutionValidator {
             if (pair in ALL_KNOWN_J2ME_RESOLUTIONS) pair else null
         }.toList()
 
-        underscoreMatches.firstOrNull { it in SUPPORTED_RESOLUTIONS }?.let { return it }
+        if ((320 to 240) in underscoreMatches) return 320 to 240
+        if ((240 to 320) in underscoreMatches) return 240 to 320
         return underscoreMatches.firstOrNull()
     }
 
@@ -645,9 +660,9 @@ object JarResolutionValidator {
         }
 
         val supported = when {
-            exact320x240 > exact240x320 -> ResolutionProfile.LANDSCAPE_320X240
+            exact320x240 > 0 && exact320x240 >= exact240x320 -> ResolutionProfile.LANDSCAPE_320X240
             exact240x320 > 0 -> ResolutionProfile.PORTRAIT_240X320
-            near320Landscape > near240Portrait -> ResolutionProfile.LANDSCAPE_320X240
+            near320Landscape > 0 && near320Landscape >= near240Portrait -> ResolutionProfile.LANDSCAPE_320X240
             near240Portrait > 0 -> ResolutionProfile.PORTRAIT_240X320
             else -> null
         }
@@ -901,7 +916,9 @@ object JarResolutionValidator {
         )
         val bestUnsupported = candidatesUnsupported.maxByOrNull { it.second }
 
-        val has240And320 = score240x320 > 0 && (bestUnsupported == null || score240x320 >= bestUnsupported.second)
+        // Multi-resolution JARs (e.g. Silent Hill 3, AC Revelations, Paris Nights) contain constants
+        // for 128x160 / 176x220 / 240x320 / 320x240 together. Accept if 240x320 or 320x240 is supported.
+        val has240And320 = score240x320 > 0 || pair240x320 > 0 || pair320x240 > 0
         val unsupported = if (!has240And320 && bestUnsupported != null && bestUnsupported.second >= 1) {
             bestUnsupported.first
         } else null

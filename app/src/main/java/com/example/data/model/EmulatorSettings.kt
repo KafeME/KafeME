@@ -26,6 +26,11 @@ enum class ControlPalettePreset(val label: String) {
     MONOCHROME("Monochrome")
 }
 
+enum class JoystickStyle(val label: String) {
+    BUTTONS("Buttons"),
+    FULL_JOYSTICK("Full Joystick")
+}
+
 enum class DiamondActionKey(val label: String, val keyCode: Int) {
     STAR("*", J2meKeyCode.KEY_STAR),
     FIVE("5", J2meKeyCode.KEY_NUM5),
@@ -130,6 +135,7 @@ data class EmulatorSettings(
     val gameHaptics: Boolean = true,
     val progressiveBlur: Boolean = true,
     val showJoystickKeyHints: Boolean = false,
+    val joystickStyle: JoystickStyle = JoystickStyle.BUTTONS,
     val integerPixelScaling: Boolean = false,
     val crtScanlines: Boolean = false,
     val shaderPreset: ShaderPreset = ShaderPreset.PIXEL_PERFECT,

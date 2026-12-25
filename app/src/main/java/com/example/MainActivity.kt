@@ -310,6 +310,7 @@ private fun KafeMEApp(
                     onUpdateLandscapeLayout = viewModel::updateLandscapeLayout,
                     onControlOpacityChange = viewModel::setControlOpacity,
                     onToggleJoystickHints = viewModel::setShowJoystickKeyHints,
+                    onSelectJoystickStyle = viewModel::setJoystickStyle,
                     onResetPortraitLayout = viewModel::resetPortraitLayout,
                     onResetLandscapeLayout = viewModel::resetLandscapeLayout,
                     onClose = viewModel::closeControlCustomizer

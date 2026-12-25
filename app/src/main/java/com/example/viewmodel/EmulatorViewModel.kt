@@ -18,6 +18,7 @@ import com.example.data.model.AppUpdateUiState
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.J2meGame
+import com.example.data.model.JoystickStyle
 import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
 import com.example.data.model.ResolutionProfile
@@ -1074,6 +1075,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setGameHaptics(enabled: Boolean) = updateSettings { it.copy(gameHaptics = enabled) }
     fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
     fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
+    fun setJoystickStyle(style: JoystickStyle) = updateSettings { it.copy(joystickStyle = style) }
     fun setIntegerPixelScaling(enabled: Boolean) = updateSettings { it.copy(integerPixelScaling = enabled) }
     fun setCrtScanlines(enabled: Boolean) = updateSettings { cur ->
         val nextPreset = when {
