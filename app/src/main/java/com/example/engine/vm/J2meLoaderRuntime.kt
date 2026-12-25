@@ -7,12 +7,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
+import android.util.SparseIntArray
 import com.android.dx.command.dexer.Main as DexMain
 import com.example.data.model.J2meGame
 import com.example.data.model.ResolutionProfile
 import com.example.engine.DetectedInputProfile
 import com.example.engine.GameHapticsController
+import com.example.engine.HandsetInputVendor
 import com.example.engine.J2meFramebuffer
+import com.example.engine.J2meInputDetector
 import com.example.engine.J2meKeyCode
 import com.example.engine.games.J2meMidletGame
 import ru.playsoftware.j2meloader.EmulatorApplication
@@ -70,7 +73,9 @@ class J2meLoaderRuntime(
     override val softKeyRightLabel: String
         get() = LcduiCanvas.getActiveHeadlessCanvas()?.headlessSoftKeyRightLabel?.ifBlank { "Back" } ?: "Back"
 
-    override val inputProfile: DetectedInputProfile = DetectedInputProfile.NOKIA_DEFAULT
+    @Volatile
+    override var inputProfile: DetectedInputProfile = DetectedInputProfile.NOKIA_DEFAULT
+        private set
 
     private val exitRequested = AtomicBoolean(false)
     override val hasRequestedExit: Boolean get() = exitRequested.get()
@@ -152,6 +157,15 @@ class J2meLoaderRuntime(
 
         val worker = Thread({
             try {
+                val detectedProfile = detectInputProfileFromJar(jarFile)
+                inputProfile = detectedProfile
+                loadingState.incrementAndGet()
+                Log.i(
+                    TAG,
+                    "Detected input profile for ${game.title}: ${detectedProfile.variantLabel} " +
+                        "(${detectedProfile.detailSummary}) — ${detectedProfile.detectionReason}"
+                )
+
                 ensureConvertedDex(jarFile)
                 if (destroyed.get()) return@Thread
 
@@ -159,7 +173,7 @@ class J2meLoaderRuntime(
                 val loader = MicroLoader(context.applicationContext, appDir.absolutePath)
                 microLoader = loader
 
-                val profile = buildProfile()
+                val profile = buildProfile(detectedProfile)
                 if (!loader.initWithProfile(profile)) {
                     fail("Failed to initialize J2ME runtime")
                     return@Thread
@@ -264,7 +278,58 @@ class J2meLoaderRuntime(
         }
     }
 
-    private fun buildProfile(): ProfileModel {
+    private fun detectInputProfileFromJar(jarFile: File): DetectedInputProfile = runCatching {
+        val classes = HashMap<String, ParsedClassFile>()
+        val manifestProps = LinkedHashMap<String, String>()
+        ZipFile(jarFile).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                when {
+                    entry.name.equals("META-INF/MANIFEST.MF", ignoreCase = true) -> {
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        parseManifest(bytes, manifestProps)
+                    }
+                    entry.name.endsWith(".class", ignoreCase = true) -> {
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        ClassFileParser.parse(bytes)?.let { parsed ->
+                            classes[parsed.thisClassName] = parsed
+                        }
+                    }
+                }
+            }
+        }
+        val hintName = "${game.title} ${jarFile.name}"
+        J2meInputDetector.detect(classes, manifestProps, hintName)
+    }.getOrElse { err ->
+        Log.w(TAG, "Input profile detection failed for ${game.title}, defaulting to Nokia", err)
+        DetectedInputProfile.NOKIA_DEFAULT
+    }
+
+    private fun parseManifest(bytes: ByteArray, out: MutableMap<String, String>) {
+        val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        val unfolded = mutableListOf<String>()
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trimEnd('\r')
+            if (line.isEmpty()) continue
+            if ((line.startsWith(' ') || line.startsWith('\t')) && unfolded.isNotEmpty()) {
+                unfolded[unfolded.lastIndex] = unfolded.last() + line.trimStart()
+            } else {
+                unfolded.add(line)
+            }
+        }
+        for (line in unfolded) {
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                val key = line.substring(0, colon).trim()
+                val value = line.substring(colon + 1).trim()
+                if (key.isNotEmpty()) out[key] = value
+            }
+        }
+    }
+
+    private fun buildProfile(detected: DetectedInputProfile): ProfileModel {
         val model = ProfileModel(File(Config.getConfigsDir(), safeId))
         model.screenWidth = resolution.width
         model.screenHeight = resolution.height
@@ -288,13 +353,39 @@ class J2meLoaderRuntime(
         model.fontAA = true
         model.m3gForceDisableLighting = false
         model.disablePause = false
-        model.systemProperties = runCatching {
+
+        // Sync J2ME-Loader's KeyMapper layout with detected handset profile
+        when (detected.vendor) {
+            HandsetInputVendor.SIEMENS -> {
+                model.keyCodesLayout = 1 // SIEMENS_LAYOUT
+            }
+            HandsetInputVendor.MOTOROLA -> {
+                if (detected.downKey == -6 && detected.leftKey == -2 && detected.rightKey == -5) {
+                    model.keyCodesLayout = 2 // MOTOROLA_LAYOUT (classic P2K)
+                } else {
+                    model.keyCodesLayout = 3 // CUSTOM_LAYOUT (Motorola Standard MIDP + -21/-22/-20)
+                    model.keyCodeMap = SparseIntArray().apply {
+                        put(LcduiCanvas.KEY_SOFT_LEFT, detected.softLeftKey)
+                        put(LcduiCanvas.KEY_SOFT_RIGHT, detected.softRightKey)
+                        put(LcduiCanvas.KEY_FIRE, detected.fireKey)
+                    }
+                }
+            }
+            HandsetInputVendor.NOKIA -> {
+                model.keyCodesLayout = 0 // DEFAULT_LAYOUT
+            }
+        }
+
+        val baseProps = runCatching {
             ContextHolder.getAssetAsString("defaults/system.props")
         }.getOrDefault(
-            "microedition.platform: Nokia6280/03.65\n" +
-                "microedition.encoding: ISO-8859-1\n" +
+            "microedition.encoding: ISO-8859-1\n" +
                 "microedition.locale: en-US\n"
         )
+        val filteredProps = baseProps.lineSequence()
+            .filterNot { it.trimStart().startsWith("microedition.platform:") }
+            .joinToString("\n")
+        model.systemProperties = "microedition.platform: ${detected.platformProperty}\n$filteredProps\n"
         return model
     }
 
@@ -339,16 +430,24 @@ class J2meLoaderRuntime(
         LcduiCanvas.getActiveHeadlessCanvas()?.postKeyReleased(keyCode)
     }
 
-    private fun mapKey(keyCode: Int): Int = when (keyCode) {
-        J2meKeyCode.KEY_UP -> LcduiCanvas.KEY_UP
-        J2meKeyCode.KEY_DOWN -> LcduiCanvas.KEY_DOWN
-        J2meKeyCode.KEY_LEFT -> LcduiCanvas.KEY_LEFT
-        J2meKeyCode.KEY_RIGHT -> LcduiCanvas.KEY_RIGHT
-        J2meKeyCode.KEY_FIRE -> LcduiCanvas.KEY_FIRE
-        J2meKeyCode.KEY_SOFT_LEFT -> LcduiCanvas.KEY_SOFT_LEFT
-        J2meKeyCode.KEY_SOFT_RIGHT -> LcduiCanvas.KEY_SOFT_RIGHT
-        J2meKeyCode.KEY_CLEAR -> LcduiCanvas.KEY_CLEAR
-        else -> keyCode
+    private fun mapKey(keyCode: Int): Int {
+        val profile = inputProfile
+        return when (keyCode) {
+            J2meKeyCode.KEY_UP -> LcduiCanvas.KEY_UP
+            J2meKeyCode.KEY_DOWN -> LcduiCanvas.KEY_DOWN
+            J2meKeyCode.KEY_LEFT -> LcduiCanvas.KEY_LEFT
+            J2meKeyCode.KEY_RIGHT -> LcduiCanvas.KEY_RIGHT
+            J2meKeyCode.KEY_FIRE -> LcduiCanvas.KEY_FIRE
+            J2meKeyCode.KEY_SOFT_LEFT -> LcduiCanvas.KEY_SOFT_LEFT
+            J2meKeyCode.KEY_SOFT_RIGHT -> LcduiCanvas.KEY_SOFT_RIGHT
+            J2meKeyCode.KEY_CLEAR -> LcduiCanvas.KEY_CLEAR
+            J2meKeyCode.KEY_NUM2 -> if (profile.preferDpadForCardinals) LcduiCanvas.KEY_UP else LcduiCanvas.KEY_NUM2
+            J2meKeyCode.KEY_NUM8 -> if (profile.preferDpadForCardinals) LcduiCanvas.KEY_DOWN else LcduiCanvas.KEY_NUM8
+            J2meKeyCode.KEY_NUM4 -> if (profile.preferDpadForCardinals) LcduiCanvas.KEY_LEFT else LcduiCanvas.KEY_NUM4
+            J2meKeyCode.KEY_NUM6 -> if (profile.preferDpadForCardinals) LcduiCanvas.KEY_RIGHT else LcduiCanvas.KEY_NUM6
+            J2meKeyCode.KEY_NUM5 -> if (profile.preferFireKeyForNum5) LcduiCanvas.KEY_FIRE else LcduiCanvas.KEY_NUM5
+            else -> keyCode
+        }
     }
 
     override fun tick(deltaSeconds: Float) {

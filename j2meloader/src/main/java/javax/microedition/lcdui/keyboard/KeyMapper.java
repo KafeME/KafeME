@@ -109,6 +109,13 @@ public class KeyMapper {
 	private static boolean keyphoneMode;
 
 	static {
+		resetDefaults();
+	}
+
+	private static void resetDefaults() {
+		keyCodeToGameAction.clear();
+		gameActionToKeyCode.clear();
+		keyCodeToKeyName.clear();
 		keyCodeToGameAction.put(KEY_NUM0, 0);
 		keyCodeToGameAction.put(KEY_NUM1, 0);
 		keyCodeToGameAction.put(KEY_NUM2, UP);
@@ -144,6 +151,7 @@ public class KeyMapper {
 	}
 
 	private static void remapKeys(ProfileModel params) {
+		resetDefaults();
 		keyCodeToCustom.clear();
 		if (layoutType == SIEMENS_LAYOUT) {
 			keyCodeToCustom.put(KEY_LEFT, SIEMENS_KEY_LEFT);
