@@ -155,7 +155,10 @@ class SymbianToolService : Service() {
             error(SymbianDeviceManager.describeInstallDeviceError(resultCode, profile))
         }
 
-        runCatching { Emulator.rescanDevices() }
+        // Do NOT call Emulator.rescanDevices() here: installDevice() already adds the device and
+        // saves devices.yml. On first install after Clear Data, symsys->startup() was skipped, so
+        // rescan_devices() -> set_device(0) -> reset() crashes on null kern_. It also resets
+        // conf_->device to 0 and wipes machine_uid.
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val fwCode = codes.firstOrNull {
             it.contains(profile.firmwarePrefix, ignoreCase = true) ||
@@ -195,7 +198,6 @@ class SymbianToolService : Service() {
             error(SymbianDeviceManager.describeInstallDeviceError(resultCode, profile))
         }
 
-        runCatching { Emulator.rescanDevices() }
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val fwCode = codes.firstOrNull {
             it.contains(profile.firmwarePrefix, ignoreCase = true) ||

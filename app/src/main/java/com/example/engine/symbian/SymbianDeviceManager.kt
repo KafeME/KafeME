@@ -653,7 +653,9 @@ object SymbianDeviceManager {
         }
 
         Emulator.initializeHeadless(appCtx)
-        Emulator.rescanDevices()
+        // Do NOT call Emulator.rescanDevices() here: stage_one() already loaded devices.yml and
+        // booted the pre-selected device. rescan_devices() resets conf_->device = 0, wipes
+        // machine_uid to 0, and triggers an extra set_device(0) reset back to N95.
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val names = runCatching { Emulator.getDevices() }.getOrNull().orEmpty()
         if (codes.isEmpty() && names.isEmpty()) {
