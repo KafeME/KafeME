@@ -24,26 +24,30 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -73,6 +77,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -668,9 +673,10 @@ private fun DownloadLeadingIndicator(item: ActiveDownloadItem) {
 }
 
 /**
- * Full Active Downloads panel opened when tapping the floating pill.
+ * Full-page Download Manager opened when tapping the floating pill.
  * Lists all active ROM, Store game, and App Update downloads together.
- * Morphs upward from the pill ONLY in Liquid Glass mode.
+ * Morphs from the bottom pill into a full page in Liquid Glass mode.
+ * Uses top-only progressive blur honoring [progressiveBlurEnabled].
  */
 @Composable
 fun ActiveDownloadsSheet(
@@ -680,106 +686,173 @@ fun ActiveDownloadsSheet(
     onPauseItem: (ActiveDownloadItem) -> Unit,
     onResumeItem: (ActiveDownloadItem) -> Unit,
     onCancelItem: (ActiveDownloadItem) -> Unit,
-    onInstallItem: (ActiveDownloadItem) -> Unit
+    onInstallItem: (ActiveDownloadItem) -> Unit,
+    progressiveBlurEnabled: Boolean = true
 ) {
     val liquid = isLiquidGlassStyle()
-    val isDark = LocalIsDarkTheme.current
+    val listState = rememberLazyListState()
 
     BackHandler(enabled = visible, onBack = onDismiss)
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
+        enter = if (liquid) {
+            scaleIn(
+                initialScale = 0.86f,
+                transformOrigin = TransformOrigin(0.5f, 0.90f),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f)
+            ) + slideInVertically(
+                initialOffsetY = { it / 5 },
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+            ) + fadeIn(tween(180))
+        } else {
+            slideInVertically(
+                initialOffsetY = { it / 6 },
+                animationSpec = tween(220)
+            ) + fadeIn(tween(180))
+        },
+        exit = if (liquid) {
+            scaleOut(
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.5f, 0.90f),
+                animationSpec = tween(170)
+            ) + slideOutVertically(
+                targetOffsetY = { it / 5 },
+                animationSpec = tween(180)
+            ) + fadeOut(tween(150))
+        } else {
+            slideOutVertically(
+                targetOffsetY = { it / 6 },
+                animationSpec = tween(180)
+            ) + fadeOut(tween(140))
+        }
     ) {
-        Box(
+        val bgColor = MaterialTheme.colorScheme.background
+        val activeCount = items.count {
+            it.status == ActiveDownloadStatus.DOWNLOADING || it.status == ActiveDownloadStatus.INSTALLING
+        }
+        val readyCount = items.count { it.status == ActiveDownloadStatus.READY_TO_INSTALL }
+        val pausedCount = items.count { it.status == ActiveDownloadStatus.PAUSED }
+        val summaryParts = buildList {
+            if (activeCount > 0) add("$activeCount downloading")
+            if (readyCount > 0) add("$readyCount ready to install")
+            if (pausedCount > 0) add("$pausedCount paused")
+        }
+        val summarySubtitle = if (summaryParts.isNotEmpty()) {
+            summaryParts.joinToString(" · ")
+        } else {
+            "${items.size} ${if (items.size == 1) "task" else "tasks"}"
+        }
+
+        ProgressiveBlurScrollContainer(
+            listState = listState,
+            progressiveBlurEnabled = progressiveBlurEnabled,
+            bottomBlurEnabled = false,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (isDark) 0.50f else 0.28f))
+                .background(bgColor)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = if (liquid) {
-                    scaleIn(
-                        initialScale = 0.84f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
-                    ) + slideInVertically(
-                        initialOffsetY = { it / 3 },
-                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f)
-                    ) + fadeIn(tween(170))
-                } else {
-                    slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(220)) + fadeIn(tween(180))
-                },
-                exit = if (liquid) {
-                    scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(140))
-                } else {
-                    slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(180)) + fadeOut(tween(140))
-                }
-            ) {
-                val sheetShape = RoundedCornerShape(28.dp)
-                Column(
+                    onClick = {}
+                ),
+            header = {
+                Row(
                     modifier = Modifier
-                        .widthIn(max = 420.dp)
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .navbarMatchedSurface(sheetShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
-                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Active Downloads",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${items.size} ${if (items.size == 1) "task" else "tasks"}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp)
                     ) {
-                        items(items, key = { it.id }) { item ->
-                            ActiveDownloadRowCard(
-                                item = item,
-                                onPause = { onPauseItem(item) },
-                                onResume = { onResumeItem(item) },
-                                onCancel = { onCancelItem(item) },
-                                onInstall = { onInstallItem(item) }
-                            )
-                        }
+                        Text(
+                            text = "Downloads",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = summarySubtitle,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        ) { topContentPadding ->
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topContentPadding)
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadDone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "No active downloads",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Store games, Symbian system ROMs, and app updates will appear here while downloading.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topContentPadding + 8.dp,
+                        bottom = 32.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        ActiveDownloadRowCard(
+                            item = item,
+                            onPause = { onPauseItem(item) },
+                            onResume = { onResumeItem(item) },
+                            onCancel = { onCancelItem(item) },
+                            onInstall = { onInstallItem(item) }
+                        )
                     }
                 }
             }

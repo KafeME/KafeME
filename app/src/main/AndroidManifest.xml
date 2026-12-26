@@ -32,7 +32,13 @@
             android:name=".ui.screens.SymbianEmulatorActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
+            android:process=":symbian"
             android:theme="@style/Theme.MyApplication" />
+
+        <service
+            android:name=".engine.symbian.SymbianToolService"
+            android:exported="false"
+            android:process=":symbian_tool" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

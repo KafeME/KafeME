@@ -596,7 +596,8 @@ private fun KafeMEApp(
                 onPauseItem = viewModel::pauseActiveDownload,
                 onResumeItem = viewModel::resumeActiveDownload,
                 onCancelItem = viewModel::cancelActiveDownload,
-                onInstallItem = viewModel::installActiveDownload
+                onInstallItem = viewModel::installActiveDownload,
+                progressiveBlurEnabled = settings.effectiveProgressiveBlur
             )
 
             rejectionDialog?.let { rejected ->

@@ -108,6 +108,7 @@ public class Emulator {
     private static String scriptsDir;
     private static String screenshotDir;
     private static volatile boolean initialized;
+    private static volatile boolean nativeStarted;
     private static volatile boolean attemptedLoad;
     private static volatile boolean nativeLibLoaded;
 
@@ -118,7 +119,7 @@ public class Emulator {
         }
     }
 
-    public static synchronized void initializeHeadless(Context ctx) {
+    private static void prepareEnvironment(Context ctx) {
         context = ctx.getApplicationContext();
         File root = new File(context.getFilesDir(), "eka2l1");
         emulatorDir = ensureTrailingSeparator(root.getAbsolutePath());
@@ -142,26 +143,62 @@ public class Emulator {
             } catch (IOException ignored) {}
         }
 
-        boolean shouldUpdate = checkAndWriteVersion(emulatorDir);
+        boolean shouldUpdate = needsAssetsUpdate(emulatorDir);
         copyAssetFolderIfNeeded("resources", shouldUpdate);
         copyAssetFolderIfNeeded("patch", shouldUpdate);
         copyAssetFolderIfNeeded("compat", shouldUpdate);
         copyAssetFolderIfNeeded("scripts", shouldUpdate);
+        if (shouldUpdate) {
+            writeAssetsVersion(emulatorDir);
+        }
 
         ensureNativeLibraryLoaded();
         setDirectory(emulatorDir);
-        if (!initialized) {
-            if (!startNative(0)) {
-                attemptedLoad = true;
-                throw new IllegalStateException("Failed to start EKA2L1 native Symbian runtime");
-            }
-            initialized = true;
+    }
+
+    /**
+     * Initializes the EKA2L1 native runtime so device installation (`installDevice`) can run
+     * even when no Symbian device is installed yet.
+     *
+     * Upstream `startNative(0)` returns `stage_two()`, which is `false` when zero devices are
+     * installed — even though `stage_one()` succeeded and `state->launcher` is ready to install
+     * ROM/RPKG packages. It must only be called once per process because calling it again would
+     * reassign a joinable `std::thread` (`gr_thread_obj`) and abort via `std::terminate()`.
+     *
+     * @return true if a Symbian device was found and stage_two/os_thread started; false if no
+     *         device is installed yet (safe for `installDevice()`).
+     */
+    public static synchronized boolean initializeForDeviceInstall(Context ctx) {
+        if (!nativeStarted) {
+            prepareEnvironment(ctx);
+            boolean ready = startNative(0);
+            nativeStarted = true;
             attemptedLoad = true;
+            initialized = ready;
+            Log.i(TAG, "EKA2L1 startNative(0) completed: stageTwoReady=" + ready + " dir=" + emulatorDir);
+        }
+        return initialized;
+    }
+
+    /**
+     * Initializes the EKA2L1 native runtime and requires an installed Symbian device so
+     * `stage_two()` and the OS thread are live for app installation or launch.
+     */
+    public static synchronized void initializeHeadless(Context ctx) {
+        boolean ready = initializeForDeviceInstall(ctx);
+        if (!ready) {
+            throw new IllegalStateException(
+                "EKA2L1 could not boot an installed Symbian device (Nokia N95 ROM missing or incomplete)."
+            );
         }
     }
 
     public static boolean isInitialized() {
         return initialized;
+    }
+
+    public static boolean isNativeStarted() {
+        return nativeStarted;
     }
 
     public static boolean hasAttemptedLoad() {
@@ -208,7 +245,7 @@ public class Emulator {
         }
     }
 
-    private static boolean checkAndWriteVersion(String rootDir) {
+    private static boolean needsAssetsUpdate(String rootDir) {
         File versionFile = new File(rootDir, "version");
         String existing = "";
         if (versionFile.exists()) {
@@ -217,13 +254,14 @@ public class Emulator {
                 if (existing == null) existing = "";
             } catch (IOException ignored) {}
         }
-        if (!ASSETS_VERSION.equals(existing.trim())) {
-            try (FileOutputStream fos = new FileOutputStream(versionFile)) {
-                fos.write(ASSETS_VERSION.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException ignored) {}
-            return true;
-        }
-        return false;
+        return !ASSETS_VERSION.equals(existing.trim());
+    }
+
+    private static void writeAssetsVersion(String rootDir) {
+        File versionFile = new File(rootDir, "version");
+        try (FileOutputStream fos = new FileOutputStream(versionFile)) {
+            fos.write(ASSETS_VERSION.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {}
     }
 
     private static void copyAssetFolderIfNeeded(String assetFolder, boolean forceOverwrite) {

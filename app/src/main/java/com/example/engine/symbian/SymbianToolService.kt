@@ -1,0 +1,208 @@
+package com.example.engine.symbian
+
+import android.app.Service
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.util.Log
+import com.github.eka2l1.emu.Emulator
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Disposable helper service running in `android:process=":symbian_tool"` to isolate EKA2L1's
+ * global C++ runtime state from KafeME's main UI process.
+ *
+ * Why this exists:
+ * - Upstream EKA2L1's `startNative(0)` returns `false` when zero devices are installed yet
+ *   (only `stage_one()` runs, `os_thread` does not start).
+ * - Calling `startNative(0)` a second time in the same process crashes via `std::terminate()`
+ *   because `gr_thread_obj` is already joinable.
+ * - After installing the N95 ROM or a Symbian game package, this helper exits cleanly so the
+ *   next install or game launch boots a fresh, consistent EKA2L1 instance with zero leaked RAM.
+ */
+class SymbianToolService : Service() {
+
+    companion object {
+        private const val TAG = "SymbianToolService"
+
+        const val MSG_INSTALL_N95 = 1
+        const val MSG_INSTALL_GAME = 2
+        const val MSG_REPLY = 100
+
+        const val KEY_ROM_PATH = "rom_path"
+        const val KEY_RPKG_PATH = "rpkg_path"
+        const val KEY_PACKAGE_PATH = "package_path"
+        const val KEY_FALLBACK_TITLE = "fallback_title"
+
+        const val KEY_OK = "ok"
+        const val KEY_ERROR = "error"
+        const val KEY_FIRMWARE_CODE = "firmware_code"
+        const val KEY_UID = "uid"
+        const val KEY_APP_NAME = "app_name"
+        const val KEY_ICON_PATH = "icon_path"
+    }
+
+    private val busy = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val incomingMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            val replyTo = msg.replyTo
+            val payload = Bundle(msg.data)
+            when (msg.what) {
+                MSG_INSTALL_N95 -> runOnce(replyTo) { handleInstallN95(payload) }
+                MSG_INSTALL_GAME -> runOnce(replyTo) { handleInstallGame(payload) }
+                else -> sendReply(replyTo, Bundle().apply {
+                    putBoolean(KEY_OK, false)
+                    putString(KEY_ERROR, "Unknown Symbian tool request (${msg.what})")
+                })
+            }
+        }
+    })
+
+    override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
+
+    private fun runOnce(replyTo: Messenger?, work: () -> Bundle) {
+        if (!busy.compareAndSet(false, true)) {
+            sendReply(replyTo, Bundle().apply {
+                putBoolean(KEY_OK, false)
+                putString(KEY_ERROR, "Symbian installer is busy. Please try again.")
+            })
+            return
+        }
+        Thread({
+            val reply = try {
+                work()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Symbian tool operation failed", t)
+                Bundle().apply {
+                    putBoolean(KEY_OK, false)
+                    putString(KEY_ERROR, t.message ?: t.javaClass.simpleName)
+                }
+            }
+            sendReply(replyTo, reply)
+            mainHandler.postDelayed({
+                stopSelf()
+                Process.killProcess(Process.myPid())
+            }, 150L)
+        }, "KafeME-SymbianTool").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun sendReply(replyTo: Messenger?, data: Bundle) {
+        if (replyTo == null) return
+        try {
+            val msg = Message.obtain(null, MSG_REPLY).apply {
+                this.data = data
+            }
+            replyTo.send(msg)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed delivering reply to caller", t)
+        }
+    }
+
+    private fun handleInstallN95(args: Bundle): Bundle {
+        val romPath = args.getString(KEY_ROM_PATH).orEmpty()
+        val rpkgPath = args.getString(KEY_RPKG_PATH).orEmpty()
+        if (romPath.isBlank() || rpkgPath.isBlank()) {
+            error("Missing N95 ROM or RPKG file path.")
+        }
+
+        // Accepts startNative(0) == false on first-time setup (zero devices installed yet).
+        Emulator.initializeForDeviceInstall(applicationContext)
+
+        val resultCode = Emulator.installDevice(rpkgPath, romPath, true, false)
+        if (resultCode != Emulator.INSTALL_DEVICE_ERROR_NONE &&
+            resultCode != Emulator.INSTALL_DEVICE_ERROR_ALREADY_EXIST
+        ) {
+            error(SymbianDeviceManager.describeInstallDeviceError(resultCode))
+        }
+
+        val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
+        val fwCode = codes.firstOrNull {
+            it.contains("RM-159", ignoreCase = true) || it.contains("RM-160", ignoreCase = true)
+        } ?: codes.firstOrNull() ?: "RM-159"
+
+        val n95Idx = codes.indexOfFirst { it.equals(fwCode, ignoreCase = true) }.takeIf { it >= 0 } ?: 0
+        if (codes.isNotEmpty()) {
+            runCatching { Emulator.setCurrentDevice(n95Idx, false) }
+        }
+
+        return Bundle().apply {
+            putBoolean(KEY_OK, true)
+            putString(KEY_FIRMWARE_CODE, fwCode)
+        }
+    }
+
+    private fun handleInstallGame(args: Bundle): Bundle {
+        val packagePath = args.getString(KEY_PACKAGE_PATH).orEmpty()
+        val fallbackTitle = args.getString(KEY_FALLBACK_TITLE).orEmpty().ifBlank { "Symbian Game" }
+        val packageFile = File(packagePath)
+        if (!packageFile.exists() || packageFile.length() == 0L) {
+            error("Downloaded Symbian package file is missing.")
+        }
+
+        // Runs in a fresh process AFTER N95 is on disk so stage_two() + os_thread start cleanly.
+        SymbianDeviceManager.ensureDeviceSelected(applicationContext)
+
+        val beforeApps = SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
+        val beforeUids = beforeApps.keys.toSet()
+
+        val lowerName = packageFile.name.lowercase()
+        val isNGage = lowerName.endsWith(".n-gage") || lowerName.endsWith(".ngage")
+        val code = if (isNGage) {
+            Emulator.installNGageGame(packageFile.absolutePath)
+        } else {
+            Emulator.installApp(packageFile.absolutePath)
+        }
+        if (code != 0) {
+            val detail = if (isNGage) {
+                SymbianDeviceManager.describeNGageError(code)
+            } else {
+                "Installer returned code $code"
+            }
+            error("Symbian install failed: $detail")
+        }
+
+        val afterApps = SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
+        val newlyAdded = afterApps.entries.firstOrNull { (uid, _) -> uid !in beforeUids }
+        val matched = newlyAdded ?: afterApps.entries.firstOrNull { (_, name) ->
+            name.equals(fallbackTitle, ignoreCase = true) ||
+                name.contains(fallbackTitle.take(10), ignoreCase = true)
+        }
+        val uid = matched?.key ?: 0L
+        val appName = matched?.value ?: fallbackTitle
+
+        val iconPath = if (uid != 0L) {
+            runCatching {
+                val bmp = Emulator.getAppIcon(uid) ?: return@runCatching null
+                val iconsDir = File(filesDir, "icons").apply { mkdirs() }
+                val outFile = File(iconsDir, "symbian_icon_${UUID.randomUUID()}.png")
+                outFile.outputStream().use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                bmp.recycle()
+                outFile.absolutePath
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        return Bundle().apply {
+            putBoolean(KEY_OK, true)
+            putLong(KEY_UID, uid)
+            putString(KEY_APP_NAME, appName)
+            if (iconPath != null) putString(KEY_ICON_PATH, iconPath)
+        }
+    }
+}

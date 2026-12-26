@@ -177,7 +177,7 @@ class GameRepository(
                 destIcon.absolutePath
             } else {
                 customIconFile?.delete()
-                outcome.iconBitmap?.let { bmp ->
+                outcome.iconPath?.takeIf { File(it).exists() } ?: outcome.iconBitmap?.let { bmp ->
                     val destIcon = File(iconsDir, "symbian_icon_${UUID.randomUUID()}.png")
                     runCatching {
                         destIcon.outputStream().use { out ->

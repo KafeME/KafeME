@@ -1,18 +1,32 @@
 package com.example.engine.symbian
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.util.Log
 import com.github.eka2l1.emu.Emulator
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 data class SymbianRomDownloadState(
     val isDownloading: Boolean = false,
@@ -30,7 +44,8 @@ data class SymbianRomDownloadState(
 data class SymbianInstallOutcome(
     val uid: Long,
     val appName: String,
-    val iconBitmap: Bitmap?
+    val iconBitmap: Bitmap? = null,
+    val iconPath: String? = null
 )
 
 /**
@@ -81,18 +96,7 @@ object SymbianDeviceManager {
      * just to verify whether the N95 firmware is already installed.
      */
     fun isN95Installed(context: Context): Boolean {
-        val marker = markerFile(context)
-        if (marker.exists()) return true
-        // Fallback check if EKA2L1 was already initialized with a device
-        if (Emulator.isInitialized()) {
-            val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull()
-            if (!codes.isNullOrEmpty()) {
-                marker.parentFile?.mkdirs()
-                marker.writeText(codes.first())
-                return true
-            }
-        }
-        return false
+        return markerFile(context).exists()
     }
 
     fun cancelDownload() {
@@ -100,7 +104,8 @@ object SymbianDeviceManager {
     }
 
     /**
-     * Downloads N95.ROM and N95.RPKG from KafeME-DB and installs them silently into EKA2L1.
+     * Downloads N95.ROM and N95.RPKG from KafeME-DB (reusing complete cached files on retry)
+     * and installs them silently into EKA2L1 via the isolated `:symbian_tool` process.
      */
     suspend fun downloadAndInstallN95(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         if (isN95Installed(context)) {
@@ -115,52 +120,56 @@ object SymbianDeviceManager {
         val rpkgTmp = File(cacheDir, "N95.RPKG.part")
 
         try {
-            _downloadState.value = SymbianRomDownloadState(
-                isDownloading = true,
-                stageLabel = "Downloading N95 ROM (1/2)…",
-                activeFileName = "N95.ROM",
-                downloadedBytes = 0L,
-                totalBytes = TOTAL_N95_BYTES
-            )
-
-            downloadWithProgress(N95_ROM_URL, romTmp) { fileBytes ->
+            if (!romFile.exists() || romFile.length() != N95_ROM_BYTES) {
                 _downloadState.value = SymbianRomDownloadState(
                     isDownloading = true,
                     stageLabel = "Downloading N95 ROM (1/2)…",
                     activeFileName = "N95.ROM",
-                    downloadedBytes = fileBytes.coerceAtMost(N95_ROM_BYTES),
+                    downloadedBytes = 0L,
                     totalBytes = TOTAL_N95_BYTES
                 )
-            }
-            if (cancelled) error("Download cancelled")
-            if (romFile.exists()) romFile.delete()
-            if (!romTmp.renameTo(romFile)) {
-                romTmp.copyTo(romFile, overwrite = true)
-                romTmp.delete()
+
+                downloadWithProgress(N95_ROM_URL, romTmp) { fileBytes ->
+                    _downloadState.value = SymbianRomDownloadState(
+                        isDownloading = true,
+                        stageLabel = "Downloading N95 ROM (1/2)…",
+                        activeFileName = "N95.ROM",
+                        downloadedBytes = fileBytes.coerceAtMost(N95_ROM_BYTES),
+                        totalBytes = TOTAL_N95_BYTES
+                    )
+                }
+                if (cancelled) error("Download cancelled")
+                if (romFile.exists()) romFile.delete()
+                if (!romTmp.renameTo(romFile)) {
+                    romTmp.copyTo(romFile, overwrite = true)
+                    romTmp.delete()
+                }
             }
 
-            _downloadState.value = SymbianRomDownloadState(
-                isDownloading = true,
-                stageLabel = "Downloading N95 System (2/2)…",
-                activeFileName = "N95.RPKG",
-                downloadedBytes = N95_ROM_BYTES,
-                totalBytes = TOTAL_N95_BYTES
-            )
-
-            downloadWithProgress(N95_RPKG_URL, rpkgTmp) { fileBytes ->
+            if (!rpkgFile.exists() || rpkgFile.length() != N95_RPKG_BYTES) {
                 _downloadState.value = SymbianRomDownloadState(
                     isDownloading = true,
                     stageLabel = "Downloading N95 System (2/2)…",
                     activeFileName = "N95.RPKG",
-                    downloadedBytes = N95_ROM_BYTES + fileBytes.coerceAtMost(N95_RPKG_BYTES),
+                    downloadedBytes = N95_ROM_BYTES,
                     totalBytes = TOTAL_N95_BYTES
                 )
-            }
-            if (cancelled) error("Download cancelled")
-            if (rpkgFile.exists()) rpkgFile.delete()
-            if (!rpkgTmp.renameTo(rpkgFile)) {
-                rpkgTmp.copyTo(rpkgFile, overwrite = true)
-                rpkgTmp.delete()
+
+                downloadWithProgress(N95_RPKG_URL, rpkgTmp) { fileBytes ->
+                    _downloadState.value = SymbianRomDownloadState(
+                        isDownloading = true,
+                        stageLabel = "Downloading N95 System (2/2)…",
+                        activeFileName = "N95.RPKG",
+                        downloadedBytes = N95_ROM_BYTES + fileBytes.coerceAtMost(N95_RPKG_BYTES),
+                        totalBytes = TOTAL_N95_BYTES
+                    )
+                }
+                if (cancelled) error("Download cancelled")
+                if (rpkgFile.exists()) rpkgFile.delete()
+                if (!rpkgTmp.renameTo(rpkgFile)) {
+                    rpkgTmp.copyTo(rpkgFile, overwrite = true)
+                    rpkgTmp.delete()
+                }
             }
 
             _downloadState.value = SymbianRomDownloadState(
@@ -172,23 +181,21 @@ object SymbianDeviceManager {
                 totalBytes = TOTAL_N95_BYTES
             )
 
-            Emulator.initializeHeadless(appCtx)
-            val resultCode = Emulator.installDevice(
-                rpkgFile.absolutePath,
-                romFile.absolutePath,
-                true,
-                false
+            val reply = runInToolProcess(
+                context = appCtx,
+                what = SymbianToolService.MSG_INSTALL_N95,
+                args = Bundle().apply {
+                    putString(SymbianToolService.KEY_ROM_PATH, romFile.absolutePath)
+                    putString(SymbianToolService.KEY_RPKG_PATH, rpkgFile.absolutePath)
+                }
             )
-            if (resultCode != Emulator.INSTALL_DEVICE_ERROR_NONE &&
-                resultCode != Emulator.INSTALL_DEVICE_ERROR_ALREADY_EXIST
-            ) {
-                error(describeInstallDeviceError(resultCode))
+            if (!reply.getBoolean(SymbianToolService.KEY_OK, false)) {
+                error(reply.getString(SymbianToolService.KEY_ERROR) ?: "Failed to install N95 Symbian ROM")
             }
 
-            ensureDeviceSelected(appCtx)
-            val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull()
+            val fwCode = reply.getString(SymbianToolService.KEY_FIRMWARE_CODE).orEmpty().ifBlank { "RM-159" }
             markerFile(appCtx).parentFile?.mkdirs()
-            markerFile(appCtx).writeText(codes?.firstOrNull() ?: "RM-159")
+            markerFile(appCtx).writeText(fwCode)
 
             // Remove temporary download blobs after extraction to save ~154 MB
             romFile.delete()
@@ -217,6 +224,7 @@ object SymbianDeviceManager {
 
     /**
      * Silently initializes EKA2L1 and activates the Nokia N95 (RM-159) device in the background.
+     * Should only be called inside isolated Symbian processes (`:symbian` or `:symbian_tool`).
      */
     fun ensureDeviceSelected(context: Context): Int {
         Emulator.initializeHeadless(context.applicationContext)
@@ -224,6 +232,7 @@ object SymbianDeviceManager {
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val names = runCatching { Emulator.getDevices() }.getOrNull().orEmpty()
         if (codes.isEmpty() && names.isEmpty()) {
+            markerFile(context).delete()
             throw IllegalStateException("Nokia N95 Symbian ROM is not installed.")
         }
         val n95Idx = codes.indexOfFirst { it.contains("RM-159", ignoreCase = true) || it.contains("RM-160", ignoreCase = true) }
@@ -236,43 +245,128 @@ object SymbianDeviceManager {
     }
 
     /**
-     * Installs a store-downloaded `.sis`, `.sisx`, or `.n-gage` package into the headless N95 device,
-     * returning the discovered app UID and icon bitmap so KafeME can launch it directly later.
+     * Installs a store-downloaded `.sis`, `.sisx`, or `.n-gage` package into the headless N95 device
+     * via the isolated `:symbian_tool` process, returning the discovered app UID and saved icon path.
      */
-    fun installGamePackage(
+    suspend fun installGamePackage(
         context: Context,
         packageFile: File,
         fallbackTitle: String
-    ): Result<SymbianInstallOutcome> = runCatching {
-        ensureDeviceSelected(context)
-        val beforeApps = parseApps(Emulator.getAppsSafe())
-        val beforeUids = beforeApps.keys.toSet()
-
-        val lowerName = packageFile.name.lowercase()
-        val isNGage = lowerName.endsWith(".n-gage") || lowerName.endsWith(".ngage")
-        val code = if (isNGage) {
-            Emulator.installNGageGame(packageFile.absolutePath)
-        } else {
-            Emulator.installApp(packageFile.absolutePath)
+    ): Result<SymbianInstallOutcome> = withContext(Dispatchers.IO) {
+        runCatching {
+            val reply = runInToolProcess(
+                context = context.applicationContext,
+                what = SymbianToolService.MSG_INSTALL_GAME,
+                args = Bundle().apply {
+                    putString(SymbianToolService.KEY_PACKAGE_PATH, packageFile.absolutePath)
+                    putString(SymbianToolService.KEY_FALLBACK_TITLE, fallbackTitle)
+                }
+            )
+            if (!reply.getBoolean(SymbianToolService.KEY_OK, false)) {
+                val err = reply.getString(SymbianToolService.KEY_ERROR) ?: "Symbian game install failed"
+                error(err)
+            }
+            SymbianInstallOutcome(
+                uid = reply.getLong(SymbianToolService.KEY_UID, 0L),
+                appName = reply.getString(SymbianToolService.KEY_APP_NAME).orEmpty().ifBlank { fallbackTitle },
+                iconPath = reply.getString(SymbianToolService.KEY_ICON_PATH)
+            )
         }
-        if (code != 0) {
-            val detail = if (isNGage) describeNGageError(code) else "Installer returned code $code"
-            throw IllegalStateException("Symbian install failed: $detail")
-        }
-
-        val afterApps = parseApps(Emulator.getAppsSafe())
-        val newlyAdded = afterApps.entries.firstOrNull { (uid, _) -> uid !in beforeUids }
-        val matched = newlyAdded ?: afterApps.entries.firstOrNull { (_, name) ->
-            name.equals(fallbackTitle, ignoreCase = true) ||
-                name.contains(fallbackTitle.take(10), ignoreCase = true)
-        }
-        val uid = matched?.key ?: 0L
-        val appName = matched?.value ?: fallbackTitle
-        val icon = if (uid != 0L) runCatching { Emulator.getAppIcon(uid) }.getOrNull() else null
-        SymbianInstallOutcome(uid = uid, appName = appName, iconBitmap = icon)
     }
 
-    private fun parseApps(raw: Array<String>): Map<Long, String> {
+    private suspend fun runInToolProcess(
+        context: Context,
+        what: Int,
+        args: Bundle
+    ): Bundle {
+        val processDead = CompletableDeferred<Unit>()
+        val result = suspendCancellableCoroutine<Bundle> { cont ->
+            var bound = false
+            var remoteBinder: IBinder? = null
+            var deathRecipient: IBinder.DeathRecipient? = null
+
+            val conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                    val selfConn = this
+                    if (service == null) {
+                        if (cont.isActive) cont.resumeWithException(IllegalStateException("Symbian installer binder unavailable"))
+                        return
+                    }
+                    remoteBinder = service
+                    val dr = IBinder.DeathRecipient {
+                        processDead.complete(Unit)
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                IllegalStateException("Symbian runtime process exited unexpectedly during setup")
+                            )
+                        }
+                    }
+                    deathRecipient = dr
+                    try {
+                        service.linkToDeath(dr, 0)
+                    } catch (_: Throwable) {
+                        processDead.complete(Unit)
+                    }
+
+                    val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
+                        override fun handleMessage(msg: Message) {
+                            val data = Bundle(msg.data)
+                            if (bound) {
+                                bound = false
+                                runCatching { context.unbindService(selfConn) }
+                            }
+                            if (cont.isActive) cont.resume(data)
+                        }
+                    })
+
+                    try {
+                        val req = Message.obtain(null, what).apply {
+                            this.data = args
+                            this.replyTo = replyMessenger
+                        }
+                        Messenger(service).send(req)
+                    } catch (t: Throwable) {
+                        if (bound) {
+                            bound = false
+                            runCatching { context.unbindService(selfConn) }
+                        }
+                        if (cont.isActive) cont.resumeWithException(t)
+                    }
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    processDead.complete(Unit)
+                }
+            }
+
+            cont.invokeOnCancellation {
+                if (bound) {
+                    bound = false
+                    runCatching { context.unbindService(conn) }
+                }
+                val b = remoteBinder
+                val dr = deathRecipient
+                if (b != null && dr != null) {
+                    runCatching { b.unlinkToDeath(dr, 0) }
+                }
+            }
+
+            val intent = Intent(context, SymbianToolService::class.java)
+            bound = context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+            if (!bound) {
+                processDead.complete(Unit)
+                if (cont.isActive) {
+                    cont.resumeWithException(IllegalStateException("Failed to start Symbian installer service"))
+                }
+            }
+        }
+        // Wait briefly for the disposable :symbian_tool process to exit so the next
+        // operation always starts with a fresh EKA2L1 runtime.
+        withTimeoutOrNull(2_000L) { processDead.await() }
+        return result
+    }
+
+    internal fun parseApps(raw: Array<String>): Map<Long, String> {
         val out = LinkedHashMap<Long, String>()
         var i = 0
         while (i + 1 < raw.size) {
@@ -335,7 +429,7 @@ object SymbianDeviceManager {
         error("Too many redirects")
     }
 
-    private fun describeInstallDeviceError(code: Int): String = when (code) {
+    internal fun describeInstallDeviceError(code: Int): String = when (code) {
         Emulator.INSTALL_DEVICE_ERROR_NOT_EXIST -> "N95 ROM or RPKG file missing"
         Emulator.INSTALL_DEVICE_ERROR_INSUFFICENT -> "Insufficient storage space"
         Emulator.INSTALL_DEVICE_ERROR_RPKG_CORRUPT -> "N95.RPKG archive is corrupted"
@@ -345,7 +439,7 @@ object SymbianDeviceManager {
         else -> "Device install failed (code $code)"
     }
 
-    private fun describeNGageError(code: Int): String = when (code) {
+    internal fun describeNGageError(code: Int): String = when (code) {
         Emulator.INSTALL_NG_GAME_ERROR_NO_GAME_DATA_FOLDER -> "Missing N-Gage game data folder"
         Emulator.INSTALL_NG_GAME_ERROR_MORE_THAN_ONE_DATA_FOLDER -> "Multiple data folders found"
         Emulator.INSTALL_NG_GAME_ERROR_NO_GAME_REGISTERATION_INFO -> "Missing game registration info"

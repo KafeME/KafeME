@@ -96,6 +96,8 @@ class SymbianEmulatorActivity : ComponentActivity() {
     }
 
     private val launched = AtomicBoolean(false)
+    @Volatile
+    private var pendingSurface: Triple<android.view.Surface, Int, Int>? = null
     private var launchStatus by mutableStateOf("Preparing Nokia N95…")
     private var launchError by mutableStateOf<String?>(null)
     private var isLaunching by mutableStateOf(true)
@@ -140,18 +142,26 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 launchStatus = launchStatus,
                 launchError = launchError,
                 onSurfaceReady = { surface, w, h ->
-                    try {
-                        Emulator.surfaceChanged(surface, w, h)
-                    } catch (_: Throwable) {}
+                    // Never invoke native surfaceChanged before startNative(0) allocates `state`,
+                    // otherwise upstream native-lib.cpp dereferences a null `state` pointer (SIGSEGV).
+                    pendingSurface = Triple(surface, w, h)
+                    if (Emulator.isInitialized()) {
+                        runCatching { Emulator.surfaceChanged(surface, w, h) }
+                    }
                     if (launched.compareAndSet(false, true)) {
                         bootAndLaunchGame(uid)
                     }
                 },
                 onSurfaceDestroyed = {
-                    runCatching { Emulator.surfaceDestroyed() }
+                    pendingSurface = null
+                    if (Emulator.isInitialized()) {
+                        runCatching { Emulator.surfaceDestroyed() }
+                    }
                 },
                 onKey = { code, pressed ->
-                    runCatching { Emulator.pressKey(code, if (pressed) 1 else 0) }
+                    if (Emulator.isInitialized()) {
+                        runCatching { Emulator.pressKey(code, if (pressed) 1 else 0) }
+                    }
                 },
                 onRequestExit = {
                     if (launchError != null) finish() else showExitDialog = true
@@ -191,6 +201,10 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 runOnUiThread { launchStatus = "Booting Nokia N95…" }
                 SymbianDeviceManager.ensureDeviceSelected(this)
 
+                pendingSurface?.let { (surface, w, h) ->
+                    runCatching { Emulator.surfaceChanged(surface, w, h) }
+                }
+
                 if (uid == 0L) {
                     runOnUiThread {
                         launchError = "Game UID is unavailable. Please reinstall from the Store."
@@ -220,8 +234,15 @@ class SymbianEmulatorActivity : ComponentActivity() {
     override fun onDestroy() {
         Emulator.setExitListener(null)
         Emulator.setHostActivity(null)
-        runCatching { Emulator.surfaceDestroyed() }
+        if (Emulator.isInitialized()) {
+            runCatching { Emulator.surfaceDestroyed() }
+        }
+        val shouldTerminateProcess = isFinishing
         super.onDestroy()
+        if (shouldTerminateProcess) {
+            // Cleanly release EKA2L1's single-shot global runtime inside this isolated :symbian process.
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 }
 
@@ -319,8 +340,10 @@ private fun SymbianHeadlessScreen(
                                 else -> return@setOnTouchListener false
                             }
                             val idx = ev.actionIndex
-                            runCatching {
-                                Emulator.touchScreen(ev.getX(idx).toInt(), ev.getY(idx).toInt(), 0, action, ev.getPointerId(idx))
+                            if (Emulator.isInitialized()) {
+                                runCatching {
+                                    Emulator.touchScreen(ev.getX(idx).toInt(), ev.getY(idx).toInt(), 0, action, ev.getPointerId(idx))
+                                }
                             }
                             true
                         }
