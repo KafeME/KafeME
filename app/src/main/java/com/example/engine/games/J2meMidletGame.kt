@@ -15,6 +15,8 @@ interface J2meMidletGame {
     val softKeyRightLabel: String
     val inputProfile: DetectedInputProfile get() = DetectedInputProfile.NOKIA_DEFAULT
     val hasRequestedExit: Boolean get() = false
+    val launchStatusText: String get() = ""
+    val launchErrorText: String? get() = null
 
     fun setExitListener(listener: (() -> Unit)?) {}
     fun setAutoSaveListener(listener: (() -> Unit)?) {}

@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.util.Log
 import android.util.SparseIntArray
 import com.android.dx.command.dexer.Main as DexMain
@@ -85,6 +83,8 @@ class J2meLoaderRuntime(
     private val loadingState = AtomicLong(0L) // increments on status text change
     @Volatile private var statusText: String = "Preparing game…"
     @Volatile private var errorText: String? = null
+    override val launchStatusText: String get() = statusText
+    override val launchErrorText: String? get() = errorText
     @Volatile private var exitListener: (() -> Unit)? = null
     @Volatile private var autoSaveListener: (() -> Unit)? = null
     @Volatile private var midletInstance: MIDlet? = null
@@ -95,12 +95,6 @@ class J2meLoaderRuntime(
     private val safeId = "game_${game.id}"
     private val j2meRoot = File(context.applicationContext.filesDir, "j2me")
     private val appDir = File(j2meRoot, "converted/$safeId")
-
-    private val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-    }
 
     override fun setExitListener(listener: (() -> Unit)?) {
         exitListener = listener
@@ -115,7 +109,7 @@ class J2meLoaderRuntime(
         exitRequested.set(false)
         paused.set(false)
         errorText = null
-        updateStatus("Loading ${game.title}…")
+        updateStatus("Loading game…")
 
         val jarPath = game.jarLocalPath
         if (jarPath.isNullOrBlank()) {
@@ -188,7 +182,7 @@ class J2meLoaderRuntime(
                 }
 
                 if (destroyed.get()) return@Thread
-                updateStatus("Launching ${game.title}…")
+                updateStatus("Launching…")
 
                 val instance = loader.loadMIDlet(mainClass)
                 midletInstance = instance
@@ -228,7 +222,7 @@ class J2meLoaderRuntime(
                 return
             }
 
-            updateStatus("Optimizing game (first launch)…")
+            updateStatus("Optimizing game…")
             val tmpDir = File(j2meRoot, "converted/.tmp_$safeId")
             FileUtils.deleteDirectory(tmpDir)
             if (!tmpDir.mkdirs()) {
@@ -473,38 +467,7 @@ class J2meLoaderRuntime(
     }
 
     private fun drawStatusBitmap(target: Bitmap) {
-        val c = Canvas(target)
-        c.drawColor(Color.BLACK)
-        val cx = target.width / 2f
-        val cy = target.height / 2f
-        val baseSize = (target.width / 17f).coerceIn(11f, 18f)
-
-        statusPaint.textSize = baseSize
-        statusPaint.color = if (errorText != null) Color.rgb(255, 110, 110) else Color.WHITE
-        val lines = wrapText(statusText, baseSize * 0.56f, target.width - 24f)
-        val lineH = baseSize * 1.35f
-        val startY = cy - ((lines.size - 1) * lineH) / 2f
-        lines.forEachIndexed { i, line ->
-            c.drawText(line, cx, startY + i * lineH, statusPaint)
-        }
-    }
-
-    private fun wrapText(text: String, approxCharW: Float, maxW: Float): List<String> {
-        val maxChars = (maxW / approxCharW).toInt().coerceAtLeast(16)
-        val words = text.split(' ')
-        val out = mutableListOf<String>()
-        var line = StringBuilder()
-        for (w in words) {
-            if (line.isNotEmpty() && line.length + 1 + w.length > maxChars) {
-                out.add(line.toString())
-                line = StringBuilder(w)
-            } else {
-                if (line.isNotEmpty()) line.append(' ')
-                line.append(w)
-            }
-        }
-        if (line.isNotEmpty()) out.add(line.toString())
-        return out.ifEmpty { listOf(text) }
+        Canvas(target).drawColor(Color.BLACK)
     }
 
     override fun frameGeneration(): Long {

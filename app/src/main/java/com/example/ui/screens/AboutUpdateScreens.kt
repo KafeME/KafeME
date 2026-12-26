@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -100,6 +101,7 @@ import com.example.data.model.AppVersionUtils
 import com.example.data.model.ReleaseNoteLine
 import com.example.data.model.ReleaseNotesParser
 import com.example.data.updater.AppUpdateManager
+import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.theme.LocalIsDarkTheme
 import java.util.Locale
 
@@ -622,6 +624,7 @@ private fun VersionStatusCard(
 @Composable
 fun AppUpdateFullScreen(
     updateState: AppUpdateUiState,
+    progressiveBlurEnabled: Boolean = true,
     onBack: () -> Unit,
     onRetryCheck: () -> Unit,
     onStartDownload: () -> Unit,
@@ -635,6 +638,7 @@ fun AppUpdateFullScreen(
 
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
+    val listState = rememberLazyListState()
     val release = updateState.latestRelease
     val bgColor = if (isDark) Color(0xFF0A0C12) else Color(0xFFF3F5FA)
     val cardColor = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
@@ -657,14 +661,16 @@ fun AppUpdateFullScreen(
         release?.publishedAtIso?.take(10)
     }
 
-    Box(
+    ProgressiveBlurScrollContainer(
+        listState = listState,
+        progressiveBlurEnabled = progressiveBlurEnabled,
+        bottomBlurEnabled = release != null,
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
-            .testTag("screen_app_update")
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar: ← App update    ⋮
+            .testTag("screen_app_update"),
+        header = {
+            // Floating Top bar: ← App update    ⋮
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -731,26 +737,49 @@ fun AppUpdateFullScreen(
                     }
                 }
             }
-
-            // Scrollable Hero + Details Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                LazyColumn(
+        },
+        bottomOverlay = if (release != null) {
+            {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 580.dp),
-                    contentPadding = PaddingValues(
-                        start = 18.dp,
-                        end = 18.dp,
-                        top = 20.dp,
-                        bottom = 126.dp
-                    ),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 22.dp, vertical = 18.dp),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Box(modifier = Modifier.widthIn(max = 520.dp)) {
+                        UpdateBottomActionArea(
+                            releaseHasApk = !release.apkDownloadUrl.isNullOrBlank(),
+                            downloadState = updateState.downloadState,
+                            isDark = isDark,
+                            onStartDownload = onStartDownload,
+                            onPauseDownload = onPauseDownload,
+                            onResumeDownload = onResumeDownload,
+                            onCancelDownload = onCancelDownload,
+                            onInstallUpdate = onInstallUpdate
+                        )
+                    }
+                }
+            }
+        } else null
+    ) { topContentPadding ->
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 580.dp),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = topContentPadding + 16.dp,
+                    bottom = 126.dp
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                     // Centered App Logo Hero (replaces software logo)
                     item(key = "app_update_hero") {
                         Column(
@@ -999,43 +1028,8 @@ fun AppUpdateFullScreen(
                                         }
                                     }
                                 }
-                            }
                         }
                     }
-                }
-            }
-        }
-
-        // Bottom floating pill button / ColorOS dual-color progress bar with soft fade backdrop
-        if (release != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.35f to bgColor.copy(alpha = 0.85f),
-                                1.0f to bgColor
-                            )
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(modifier = Modifier.widthIn(max = 520.dp)) {
-                    UpdateBottomActionArea(
-                        releaseHasApk = !release.apkDownloadUrl.isNullOrBlank(),
-                        downloadState = updateState.downloadState,
-                        isDark = isDark,
-                        onStartDownload = onStartDownload,
-                        onPauseDownload = onPauseDownload,
-                        onResumeDownload = onResumeDownload,
-                        onCancelDownload = onCancelDownload,
-                        onInstallUpdate = onInstallUpdate
-                    )
                 }
             }
         }

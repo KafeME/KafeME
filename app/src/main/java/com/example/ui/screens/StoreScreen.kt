@@ -61,6 +61,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.model.AppStyle
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.J2meGame
+import com.example.engine.symbian.SymbianDeviceManager
 import com.example.viewmodel.StoreInstallEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,12 +97,12 @@ private fun fetchLiveAssetBaseFromGit(): String = runCatching {
 }.getOrDefault("")
 
 /**
- * Full-bleed App Store–style J2ME Store screen hosted inside an Android WebView.
+ * Full-bleed App Store–style J2ME & Symbian Store screen hosted inside an Android WebView.
  *
  * - Renders an instant native Compose shimmer skeleton on frame 0 so switching to the Store tab
  *   never flashes a black screen while Chromium boots.
  * - Loads the storefront shell from `assets/store/` over a secure intercepted HTTPS origin while
- *   fetching live `catalog.json`, icons, banners, and `.jar` ROMs from `KafeME/KafeME-DB` off the
+ *   fetching live `catalog.json`, icons, banners, and ROMs from `KafeME/KafeME-DB` off the
  *   WebView main thread via [KafeMEBridge.requestLiveAssetBase].
  * - Dynamically synchronizes KafeME (Material 3 Expressive) vs Liquid Glass (iOS 26/27) themes,
  *   dark/light polarity, accent color, safe-area insets, Search queries, and installed-game states.
@@ -122,7 +123,10 @@ fun StoreScreen(
         downloadUrl: String,
         iconUrl: String?,
         expectedSha256: String?,
-        resolutionHint: String?
+        resolutionHint: String?,
+        platform: String,
+        vendor: String,
+        linkedJ2meId: String?
     ) -> Unit,
     onOpenInstalledGame: (Long) -> Unit,
     onSwitchTab: (String) -> Unit,
@@ -165,12 +169,14 @@ fun StoreScreen(
         }
     }
 
-    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, statusTopPx, safeBottomPx) {
+    val effectiveProgressiveBlur = settings.effectiveProgressiveBlur
+    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, statusTopPx, safeBottomPx) {
         JSONObject().apply {
             put("style", styleKey)
             put("theme", themeKey)
             put("accentHex", accentHex ?: "")
             put("pureBlack", pureBlack)
+            put("progressiveBlur", effectiveProgressiveBlur)
             put("isEmbedded", true)
             put("topInsetPx", (statusTopPx / density.density).toInt())
             put("bottomInsetPx", (safeBottomPx / density.density).toInt())
@@ -187,6 +193,8 @@ fun StoreScreen(
                         put("vendor", g.vendor)
                         put("version", g.version)
                         put("resolutionKey", g.resolutionKey)
+                        put("platform", g.platform.lowercase())
+                        put("linkedJ2meId", g.linkedJ2meId ?: "")
                     }
                 )
             }
@@ -313,6 +321,9 @@ fun StoreScreen(
             fun resolveLiveAssetBase(): String = ""
 
             @JavascriptInterface
+            fun isSymbianRomInstalled(): Boolean = SymbianDeviceManager.isN95Installed(context)
+
+            @JavascriptInterface
             fun downloadGame(payloadJson: String) {
                 runCatching {
                     val obj = JSONObject(payloadJson)
@@ -323,9 +334,23 @@ fun StoreScreen(
                     val iconUrl = obj.optString("iconUrl").takeIf { it.isNotBlank() }
                     val expectedSha256 = obj.optString("expectedSha256").takeIf { it.isNotBlank() }
                     val resolutionHint = obj.optString("resolution").takeIf { it.isNotBlank() }
+                    val platform = obj.optString("platform", "j2me").ifBlank { "j2me" }
+                    val vendor = obj.optString("vendor", "")
+                    val linkedJ2meId = obj.optString("linkedJ2meId").takeIf { it.isNotBlank() }
                     if (downloadUrl.isNotBlank()) {
                         scope.launch {
-                            onDownloadRef(key, title, fileName, downloadUrl, iconUrl, expectedSha256, resolutionHint)
+                            onDownloadRef(
+                                key,
+                                title,
+                                fileName,
+                                downloadUrl,
+                                iconUrl,
+                                expectedSha256,
+                                resolutionHint,
+                                platform,
+                                vendor,
+                                linkedJ2meId
+                            )
                         }
                     }
                 }

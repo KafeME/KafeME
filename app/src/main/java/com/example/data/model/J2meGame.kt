@@ -34,9 +34,15 @@ enum class ResolutionProfile(
     }
 }
 
+enum class GamePlatform {
+    J2ME,
+    SYMBIAN
+}
+
 enum class GameSourceType {
     BUNDLED_MIDLET,
-    IMPORTED_JAR
+    IMPORTED_JAR,
+    STORE_SYMBIAN
 }
 
 @Entity(tableName = "j2me_games")
@@ -55,15 +61,22 @@ data class J2meGame(
     val accentHex: Long = 0xFF7B2CBF,
     val playCount: Int = 0,
     val lastPlayedAt: Long = 0L,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val platform: String = GamePlatform.J2ME.name,
+    val symbianUid: Long = 0L,
+    val symbianPackagePath: String? = null,
+    val linkedJ2meId: String? = null
 ) {
     val resolution: ResolutionProfile
         get() = ResolutionProfile.fromStorageKey(resolutionKey)
 
     val source: GameSourceType
-        get() = if (sourceType == GameSourceType.IMPORTED_JAR.name) {
-            GameSourceType.IMPORTED_JAR
-        } else {
-            GameSourceType.BUNDLED_MIDLET
+        get() = when (sourceType) {
+            GameSourceType.IMPORTED_JAR.name -> GameSourceType.IMPORTED_JAR
+            GameSourceType.STORE_SYMBIAN.name -> GameSourceType.STORE_SYMBIAN
+            else -> GameSourceType.BUNDLED_MIDLET
         }
+
+    val isSymbian: Boolean
+        get() = platform == GamePlatform.SYMBIAN.name || sourceType == GameSourceType.STORE_SYMBIAN.name
 }

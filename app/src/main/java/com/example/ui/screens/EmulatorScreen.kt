@@ -4,6 +4,9 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +85,7 @@ import com.example.engine.AmbientEdgeFrames
 import com.example.engine.DetectedInputProfile
 import com.example.engine.shader.ShaderPreset
 import com.example.ui.components.EmulatorKeyboardOverlay
+import com.example.ui.components.GameLaunchOverlay
 import com.example.ui.components.J2meGlViewport
 import com.example.ui.components.LandscapeLeftControlPanel
 import com.example.ui.components.LandscapeRightControlPanel
@@ -228,7 +232,22 @@ fun EmulatorScreen(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        if (settings.showFpsCounter) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = session.isLaunching || session.launchError != null,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(260)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            GameLaunchOverlay(
+                                game = session.game,
+                                statusText = session.launchStatus,
+                                errorText = session.launchError,
+                                isLandscape = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        if (settings.showFpsCounter && !session.isLaunching) {
                             FpsTelemetryPill(
                                 resolutionLabel = session.game.resolution.label,
                                 inputVendorLabel = session.inputProfile.shortBadge,
@@ -293,7 +312,22 @@ fun EmulatorScreen(
                                 .height(viewportHeight)
                         )
 
-                        if (settings.showFpsCounter) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = session.isLaunching || session.launchError != null,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(260)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            GameLaunchOverlay(
+                                game = session.game,
+                                statusText = session.launchStatus,
+                                errorText = session.launchError,
+                                isLandscape = false,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        if (settings.showFpsCounter && !session.isLaunching) {
                             FpsTelemetryPill(
                                 resolutionLabel = session.game.resolution.label,
                                 inputVendorLabel = session.inputProfile.shortBadge,

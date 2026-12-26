@@ -6,11 +6,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.local.GameDao
+import com.example.data.model.GamePlatform
 import com.example.data.model.GameSourceType
 import com.example.data.model.J2meGame
 import com.example.data.model.ResolutionProfile
 import com.example.engine.JarResolutionValidator
 import com.example.engine.JarValidationResult
+import com.example.engine.symbian.SymbianDeviceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -38,6 +40,16 @@ class GameRepository(
 
     suspend fun importJarFromUri(uri: Uri): JarValidationResult = withContext(Dispatchers.IO) {
         val displayName = resolveDisplayName(uri) ?: "imported_game.jar"
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+        if (SymbianDeviceManager.isSymbianFileName(displayName) ||
+            mime.contains("symbian") || mime.contains("epoc")
+        ) {
+            return@withContext JarValidationResult.Rejected(
+                title = displayName,
+                detectedResolution = null,
+                reason = SymbianDeviceManager.EXTERNAL_REJECT_MESSAGE
+            )
+        }
         val jarsDir = File(context.filesDir, "jars").apply { mkdirs() }
         val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
         val tempFile = File(jarsDir, "staging_${UUID.randomUUID()}.jar")
@@ -136,6 +148,71 @@ class GameRepository(
                 detectedResolution = null,
                 reason = "Failed to import archive: ${e.message ?: "Unexpected I/O error"}"
             )
+        }
+    }
+
+    suspend fun importStoreSymbianGame(
+        stagingPackage: File,
+        displayName: String,
+        title: String,
+        vendor: String,
+        customIconFile: File?,
+        linkedJ2meId: String?,
+        resolutionHint: ResolutionProfile?
+    ): Result<J2meGame> = withContext(Dispatchers.IO) {
+        val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
+        try {
+            val outcome = SymbianDeviceManager.installGamePackage(
+                context = context,
+                packageFile = stagingPackage,
+                fallbackTitle = title
+            ).getOrElse { return@withContext Result.failure(it) }
+
+            val iconPath = if (customIconFile != null && customIconFile.exists() && customIconFile.length() > 0L) {
+                val destIcon = File(iconsDir, "symbian_icon_${UUID.randomUUID()}.png")
+                if (!customIconFile.renameTo(destIcon)) {
+                    customIconFile.copyTo(destIcon, overwrite = true)
+                    customIconFile.delete()
+                }
+                destIcon.absolutePath
+            } else {
+                customIconFile?.delete()
+                outcome.iconBitmap?.let { bmp ->
+                    val destIcon = File(iconsDir, "symbian_icon_${UUID.randomUUID()}.png")
+                    runCatching {
+                        destIcon.outputStream().use { out ->
+                            bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                        }
+                        destIcon.absolutePath
+                    }.getOrNull()
+                }
+            }
+
+            stagingPackage.delete()
+            val resolvedRes = resolutionHint ?: ResolutionProfile.PORTRAIT_240X320
+            val entity = J2meGame(
+                title = title.trim().ifEmpty { outcome.appName },
+                vendor = vendor.trim().ifEmpty { "Symbian S60v3" },
+                version = "N95",
+                midletClass = "0x${outcome.uid.toString(16).uppercase()}",
+                resolutionKey = resolvedRes.name,
+                sourceType = GameSourceType.STORE_SYMBIAN.name,
+                jarLocalPath = null,
+                iconLocalPath = iconPath,
+                description = "High Resolution Symbian S60v3 (Nokia N95)",
+                accentHex = 0xFF22C55E,
+                addedAt = System.currentTimeMillis(),
+                platform = GamePlatform.SYMBIAN.name,
+                symbianUid = outcome.uid,
+                symbianPackagePath = displayName,
+                linkedJ2meId = linkedJ2meId?.takeIf { it.isNotBlank() }
+            )
+            val newId = gameDao.insertGame(entity)
+            Result.success(entity.copy(id = newId))
+        } catch (t: Throwable) {
+            stagingPackage.delete()
+            customIconFile?.delete()
+            Result.failure(t)
         }
     }
 

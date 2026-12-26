@@ -116,6 +116,17 @@ private fun KafeMEApp(
     val isImportingJar by viewModel.isImportingJar.collectAsStateWithLifecycle()
     val storeInstallEvent by viewModel.storeInstallEvent.collectAsStateWithLifecycle()
     val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
+    val pendingSymbianDownload by viewModel.pendingSymbianDownload.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
+    val morphDownloadsFromDialog by viewModel.morphDownloadsFromDialog.collectAsStateWithLifecycle()
+
+    var showActiveDownloadsSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(activeDownloads.isEmpty()) {
+        if (activeDownloads.isEmpty()) {
+            showActiveDownloadsSheet = false
+            viewModel.consumeMorphDownloadsFromDialog()
+        }
+    }
 
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var storeSearchExpanded by remember { mutableStateOf(false) }
@@ -358,6 +369,7 @@ private fun KafeMEApp(
             } else if (settingsPage == SettingsSubPage.UPDATE_INFO) {
                 AppUpdateFullScreen(
                     updateState = updateUiState,
+                    progressiveBlurEnabled = settings.effectiveProgressiveBlur,
                     onBack = viewModel::closeSettingsSubPage,
                     onRetryCheck = { viewModel.checkForAppUpdate(force = true, allowPopup = false) },
                     onStartDownload = { viewModel.startUpdateDownload(resumeExisting = false) },
@@ -560,13 +572,46 @@ private fun KafeMEApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 92.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = if (activeDownloads.isNotEmpty() && session == null && customizerMode == null && settingsPage != SettingsSubPage.UPDATE_INFO) 144.dp else 92.dp, start = 16.dp, end = 16.dp)
+            )
+
+            // Floating swipeable downloads pill positioned right above the bottom navbar
+            val showDownloadsPill = activeDownloads.isNotEmpty() &&
+                session == null &&
+                customizerMode == null &&
+                gameToEdit == null &&
+                settingsPage != SettingsSubPage.UPDATE_INFO &&
+                !showActiveDownloadsSheet
+            com.example.ui.components.FloatingActiveDownloadsPill(
+                items = if (showDownloadsPill) activeDownloads else emptyList(),
+                morphFromDialog = morphDownloadsFromDialog,
+                onClick = { showActiveDownloadsSheet = true },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            com.example.ui.components.ActiveDownloadsSheet(
+                visible = showActiveDownloadsSheet && activeDownloads.isNotEmpty(),
+                items = activeDownloads,
+                onDismiss = { showActiveDownloadsSheet = false },
+                onPauseItem = viewModel::pauseActiveDownload,
+                onResumeItem = viewModel::resumeActiveDownload,
+                onCancelItem = viewModel::cancelActiveDownload,
+                onInstallItem = viewModel::installActiveDownload
             )
 
             rejectionDialog?.let { rejected ->
                 ResolutionRejectedDialog(
                     rejection = rejected,
                     onDismiss = viewModel::dismissRejectionDialog
+                )
+            }
+
+            pendingSymbianDownload?.let {
+                com.example.ui.components.SymbianRomRequiredDialog(
+                    romName = com.example.engine.symbian.SymbianDeviceManager.N95_DISPLAY_NAME,
+                    romSizeLabel = "153.3 MB",
+                    onContinue = viewModel::confirmDownloadSymbianRomAndGame,
+                    onCancel = viewModel::dismissPendingSymbianDownload
                 )
             }
 

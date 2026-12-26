@@ -173,14 +173,43 @@ button, input, a {
   right: 0;
   z-index: 40;
   padding-top: var(--safe-top);
-  background: var(--topbar-bg);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-bottom: 1px solid var(--divider);
+  background: transparent;
+  border-bottom: 1px solid transparent;
   opacity: 0;
   transform: translateY(-8px);
   pointer-events: none;
-  transition: opacity 220ms ease, transform 240ms var(--ease-spring);
+  transition: opacity 220ms ease, transform 240ms var(--ease-spring), background-color 200ms ease, border-color 200ms ease;
+}
+
+/* Feathered multi-stop progressive blur extending smoothly below the header */
+.sticky-topbar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: -28px;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--topbar-bg) 0%,
+    var(--topbar-bg) 56%,
+    transparent 100%
+  );
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+}
+
+html[data-progressive-blur="off"] .sticky-topbar {
+  background: var(--bg);
+  border-bottom-color: var(--divider);
+}
+
+html[data-progressive-blur="off"] .sticky-topbar::before {
+  display: none;
 }
 
 .sticky-topbar.visible {
@@ -530,14 +559,29 @@ html[data-style="liquid_glass"] .inline-search-wrap {
 
 .chips-scroll {
   display: flex;
+  align-items: center;
   gap: 8px;
   overflow-x: auto;
-  padding: 0 20px;
+  padding: 6px 20px;
+  margin: -6px 0;
   scrollbar-width: none;
 }
 
 .chips-scroll::-webkit-scrollbar {
   display: none;
+}
+
+.chips-sticky-group {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 4px 10px 4px 0;
+  margin: -4px 0 -4px -2px;
+  background: linear-gradient(90deg, var(--bg) 82%, transparent 100%);
 }
 
 .filter-chip {
@@ -561,6 +605,158 @@ html[data-style="liquid_glass"] .inline-search-wrap {
   background: var(--chip-active-bg);
   color: var(--chip-active-fg);
   border-color: transparent;
+}
+
+/* Sticky YouTube "New to you" style gradient pill for High Resolution (Symbian) */
+.filter-chip-hires {
+  position: relative;
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  padding: 8px 15px;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  color: #f5f7fb;
+  cursor: pointer;
+  background:
+    linear-gradient(#17181f, #17181f) padding-box,
+    linear-gradient(110deg, #2ee59d 0%, #4b7cf3 48%, #ec4899 100%) border-box;
+  box-shadow:
+    -3px 0 10px rgba(46, 229, 157, 0.14),
+    3px 0 10px rgba(236, 72, 153, 0.14);
+  transition: transform var(--transition-fast), box-shadow 220ms ease, background 220ms ease, color 180ms ease;
+}
+
+html[data-theme="light"] .filter-chip-hires {
+  color: #161822;
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(110deg, #10b981 0%, #4f46e5 50%, #db2777 100%) border-box;
+  box-shadow:
+    -2px 0 8px rgba(16, 185, 129, 0.16),
+    2px 0 8px rgba(219, 39, 119, 0.16);
+}
+
+.filter-chip-hires:active {
+  transform: scale(0.95);
+}
+
+.filter-chip-hires.active {
+  color: #ffffff;
+  background:
+    linear-gradient(115deg, rgba(46, 229, 157, 0.44) 0%, rgba(99, 102, 241, 0.42) 44%, rgba(219, 39, 119, 0.72) 100%) padding-box,
+    linear-gradient(110deg, #4ade80 0%, #60a5fa 46%, #f472b6 100%) border-box;
+  box-shadow:
+    -6px 4px 18px rgba(46, 229, 157, 0.34),
+    6px 4px 20px rgba(236, 72, 153, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html[data-theme="light"] .filter-chip-hires.active {
+  color: #ffffff;
+  background:
+    linear-gradient(115deg, #10b981 0%, #6366f1 50%, #db2777 100%) padding-box,
+    linear-gradient(110deg, #34d399 0%, #818cf8 50%, #f472b6 100%) border-box;
+  box-shadow:
+    -4px 4px 14px rgba(16, 185, 129, 0.30),
+    4px 4px 16px rgba(219, 39, 119, 0.36);
+}
+
+.symbian-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.36);
+}
+
+html[data-theme="light"] .symbian-badge {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.10);
+  border-color: rgba(22, 163, 74, 0.34);
+}
+
+.linked-symbian-section {
+  margin-top: 2px;
+  margin-bottom: 18px;
+}
+
+.linked-symbian-heading {
+  font-size: 13px !important;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #4ade80;
+  margin-bottom: 10px;
+}
+
+html[data-theme="light"] .linked-symbian-heading {
+  color: #15803d;
+}
+
+.linked-symbian-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.linked-symbian-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(46, 229, 157, 0.32);
+  background: linear-gradient(120deg, rgba(46, 229, 157, 0.09) 0%, rgba(99, 102, 241, 0.08) 55%, rgba(236, 72, 153, 0.10) 100%);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.linked-symbian-card:active {
+  transform: scale(0.985);
+}
+
+.linked-symbian-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-high);
+}
+
+.linked-symbian-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.linked-symbian-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.linked-symbian-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 1px;
+}
+
+.linked-symbian-arrow {
+  color: var(--text-secondary);
+  font-size: 18px;
+  font-weight: 700;
+  padding-right: 4px;
 }
 
 /* ==========================================================================
@@ -1067,15 +1263,50 @@ body.is-detail-open .sticky-topbar {
   right: 0;
   z-index: 45;
   padding-top: var(--safe-top);
-  transition: background-color 220ms ease, border-color 220ms ease, backdrop-filter 220ms ease;
+  transition: background-color 220ms ease, border-color 220ms ease;
   border-bottom: 1px solid transparent;
 }
 
-.detail-topbar.scrolled {
-  background: var(--topbar-bg);
+.detail-topbar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: -28px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--topbar-bg) 0%,
+    var(--topbar-bg) 56%,
+    transparent 100%
+  );
   backdrop-filter: blur(24px) saturate(180%);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+  transition: opacity 220ms ease;
+}
+
+.detail-topbar.scrolled::before {
+  opacity: 1;
+}
+
+html[data-progressive-blur="off"] .detail-topbar::before {
+  display: none;
+}
+
+html[data-progressive-blur="off"] .detail-topbar.scrolled {
+  background: var(--bg);
   border-bottom-color: var(--divider);
+}
+
+html[data-progressive-blur="off"] .detail-back-btn,
+html[data-progressive-blur="off"] .store-toast {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .detail-topbar-inner {
@@ -1264,17 +1495,28 @@ body.is-detail-open .sticky-topbar {
   margin-bottom: 18px;
 }
 
-.detail-share-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 999px;
-  border: 1px solid var(--divider);
-  background: var(--surface);
-  color: var(--primary);
+.detail-hq-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1.5px solid #22c55e;
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+html[data-theme="light"] .detail-hq-badge {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.08);
+  color: #15803d;
 }
 
 .variant-picker-wrap {

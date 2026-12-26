@@ -1,0 +1,966 @@
+package com.example.ui.components
+
+import android.os.Build
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.example.data.model.ActiveDownloadItem
+import com.example.data.model.ActiveDownloadKind
+import com.example.data.model.ActiveDownloadStatus
+import com.example.data.model.formatDownloadSize
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.isLiquidGlassStyle
+import com.example.ui.theme.liquidGlassSurface
+import kotlin.math.absoluteValue
+
+/**
+ * Confirmation popup shown before downloading additional required Symbian ROMs.
+ *
+ * - M3E mode: rounded Material 3 Expressive dialog with stacked `[Continue]` / `[Cancel]` buttons.
+ * - Liquid Glass mode: frosted SwiftUI alert matching the game removal popup with side-by-side
+ *   `[Cancel]` / `[Continue]` full-pill glass buttons.
+ */
+@Composable
+fun SymbianRomRequiredDialog(
+    romName: String,
+    romSizeLabel: String,
+    onContinue: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val liquid = isLiquidGlassStyle()
+    val isDark = LocalIsDarkTheme.current
+
+    if (!liquid) {
+        Dialog(
+            onDismissRequest = onCancel,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 8.dp,
+                shadowElevation = 18.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "This game requires additional roms to be installed. Would you like to continue?",
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 22.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = romName,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = romSizeLabel,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    // M3E stacked buttons: [Continue] on top, [Cancel] below
+                    Button(
+                        onClick = onContinue,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Continue", fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onCancel,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text("Cancel", fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Liquid Glass mode (mirrors SwiftUiDestructiveAlertDialog from game removal popup)
+    val appleBlue = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+    val appleBlueDeep = if (isDark) Color(0xFF0066D6) else Color(0xFF0062CC)
+
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dialogWindow != null) {
+                dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                dialogWindow.attributes = dialogWindow.attributes.apply {
+                    blurBehindRadius = 26
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (isDark) Color.Black.copy(alpha = 0.48f)
+                    else Color(0xFF0A101C).copy(alpha = 0.24f)
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onCancel
+                )
+                .padding(horizontal = 32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val alertShape = RoundedCornerShape(34.dp)
+            val frostedBackdrop = if (isDark) {
+                Color(0xFF1C1E26).copy(alpha = 0.88f)
+            } else {
+                Color(0xFFF8F9FC).copy(alpha = 0.92f)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 316.dp)
+                    .clip(alertShape)
+                    .background(frostedBackdrop)
+                    .liquidGlassSurface(
+                        shape = alertShape,
+                        isTinted = false,
+                        isElevated = true,
+                        lensClarity = 0f,
+                        borderWidth = 1.25.dp
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "This game requires additional roms to be installed. Would you like to continue?",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (isDark) Color.White.copy(alpha = 0.08f)
+                            else Color.Black.copy(alpha = 0.05f)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = romName,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = romSizeLabel,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+                // Liquid Glass side-by-side buttons: [Cancel] [Continue]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val cancelInteraction = remember { MutableInteractionSource() }
+                    val cancelPressed by cancelInteraction.collectIsPressedAsState()
+                    val cancelScale by animateFloatAsState(
+                        targetValue = if (cancelPressed) 1.04f else 1f,
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 540f),
+                        label = "sym_cancel_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .graphicsLayer {
+                                scaleX = cancelScale
+                                scaleY = cancelScale
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                if (isDark) Color.White.copy(alpha = 0.12f)
+                                else Color.Black.copy(alpha = 0.07f)
+                            )
+                            .border(
+                                width = 0.85.dp,
+                                color = if (isDark) Color.White.copy(alpha = 0.18f)
+                                else Color.Black.copy(alpha = 0.10f),
+                                shape = CircleShape
+                            )
+                            .clickable(
+                                interactionSource = cancelInteraction,
+                                indication = null,
+                                onClick = onCancel
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    val contInteraction = remember { MutableInteractionSource() }
+                    val contPressed by contInteraction.collectIsPressedAsState()
+                    val contScale by animateFloatAsState(
+                        targetValue = if (contPressed) 1.04f else 1f,
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 540f),
+                        label = "sym_continue_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .graphicsLayer {
+                                scaleX = contScale
+                                scaleY = contScale
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                Brush.verticalGradient(listOf(appleBlue, appleBlueDeep))
+                            )
+                            .border(
+                                width = 0.85.dp,
+                                color = Color.White.copy(alpha = 0.34f),
+                                shape = CircleShape
+                            )
+                            .clickable(
+                                interactionSource = contInteraction,
+                                indication = null,
+                                onClick = onContinue
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Continue",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Matches the FloatingNavBar transparency, rim sheen, and elevation in both app styles.
+ */
+@Composable
+private fun Modifier.navbarMatchedSurface(shape: Shape): Modifier {
+    val liquid = isLiquidGlassStyle()
+    val isDark = LocalIsDarkTheme.current
+    if (!liquid) {
+        return this
+            .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+    }
+    return this
+        .shadow(
+            elevation = if (isDark) 20.dp else 16.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = if (isDark) 0.65f else 0.16f),
+            spotColor = Color.Black.copy(alpha = if (isDark) 0.72f else 0.20f)
+        )
+        .clip(shape)
+        .drawWithCache {
+            val strokeW = 1.05.dp.toPx()
+            val radius = if (shape == CircleShape) size.height * 0.5f else 28.dp.toPx()
+            val corner = CornerRadius(radius, radius)
+            val bodyBrush = if (isDark) {
+                Brush.verticalGradient(
+                    0.00f to Color(0xFF28292E).copy(alpha = 0.90f),
+                    0.50f to Color(0xFF1B1C20).copy(alpha = 0.88f),
+                    1.00f to Color(0xFF141519).copy(alpha = 0.92f)
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color(0xFFFAFBFD).copy(alpha = 0.94f),
+                    0.55f to Color(0xFFF1F3F8).copy(alpha = 0.92f),
+                    1.00f to Color(0xFFE7EAF3).copy(alpha = 0.94f)
+                )
+            }
+            val topSheen = Brush.verticalGradient(
+                0.00f to Color.White.copy(alpha = if (isDark) 0.12f else 0.72f),
+                0.30f to Color.Transparent,
+                1.00f to Color.Transparent
+            )
+            val rimBrush = if (isDark) {
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.30f),
+                    0.5f to Color.White.copy(alpha = 0.12f),
+                    1.0f to Color.White.copy(alpha = 0.20f)
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.90f),
+                    0.5f to Color.Black.copy(alpha = 0.08f),
+                    1.0f to Color.White.copy(alpha = 0.65f)
+                )
+            }
+            onDrawBehind {
+                drawRoundRect(brush = bodyBrush, cornerRadius = corner)
+                drawRoundRect(brush = topSheen, cornerRadius = corner)
+                drawRoundRect(
+                    brush = rimBrush,
+                    cornerRadius = corner,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW)
+                )
+            }
+        }
+}
+
+/**
+ * Compact swipeable rounded pill anchored right above the bottom FloatingNavBar.
+ * - Morphs into view ONLY in Liquid Glass mode (subtle slide/fade in M3E).
+ * - Matches navbar transparency in both modes.
+ * - `[Circular progress at extreme left] [Downloading (File name) centered] [percentage at extreme right]`
+ */
+@Composable
+fun FloatingActiveDownloadsPill(
+    items: List<ActiveDownloadItem>,
+    morphFromDialog: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liquid = isLiquidGlassStyle()
+    val visible = items.isNotEmpty()
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (liquid) {
+            scaleIn(
+                initialScale = if (morphFromDialog) 0.78f else 0.90f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f)
+            ) + slideInVertically(
+                initialOffsetY = { if (morphFromDialog) -it * 4 else it },
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f)
+            ) + fadeIn(tween(180))
+        } else {
+            slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(200)) + fadeIn(tween(180))
+        },
+        exit = if (liquid) {
+            scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(150))
+        } else {
+            slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(180)) + fadeOut(tween(150))
+        },
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(bottom = 84.dp, start = 20.dp, end = 20.dp)
+            .widthIn(max = 368.dp)
+            .fillMaxWidth()
+    ) {
+        if (items.isEmpty()) return@AnimatedVisibility
+        val pagerState = rememberPagerState(pageCount = { items.size })
+
+        val pillShape = CircleShape
+        val containerHeight by animateDpAsState(
+            targetValue = if (items.size > 1) 52.dp else 46.dp,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "downloads_pill_height"
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(containerHeight)
+                .navbarMatchedSurface(pillShape)
+                .clickable(onClick = onClick)
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val item = items.getOrNull(page) ?: return@HorizontalPager
+                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp)
+                        .graphicsLayer {
+                            if (liquid) {
+                                // Smooth liquid-glass optical scale & drift while sliding between downloads
+                                val s = lerp(0.92f, 1f, 1f - pageOffset)
+                                scaleX = s
+                                scaleY = lerp(0.88f, 1f, 1f - pageOffset)
+                                alpha = lerp(0.45f, 1f, 1f - pageOffset)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Extreme left: Circular progress bar / status glyph
+                    DownloadLeadingIndicator(item = item)
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Centered: Downloading (File name) or Ready to install
+                    Text(
+                        text = item.pillTitle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
+                            Color(0xFF34D399)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Extreme right: percentage (or Ready glyph)
+                    val rightText = when (item.status) {
+                        ActiveDownloadStatus.READY_TO_INSTALL -> "100%"
+                        ActiveDownloadStatus.ERROR -> "!"
+                        else -> item.percentageInt?.let { "$it%" } ?: "…"
+                    }
+                    Text(
+                        text = rightText,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
+                            Color(0xFF34D399)
+                        } else if (item.status == ActiveDownloadStatus.ERROR) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(min = 34.dp)
+                    )
+                }
+            }
+
+            // Tiny swipe indicator dots when multiple downloads are active
+            if (items.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    repeat(items.size) { idx ->
+                        val active = idx == pagerState.currentPage
+                        Box(
+                            modifier = Modifier
+                                .size(if (active) 5.dp else 3.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadLeadingIndicator(item: ActiveDownloadItem) {
+    when (item.status) {
+        ActiveDownloadStatus.READY_TO_INSTALL -> Icon(
+            imageVector = Icons.Rounded.CheckCircle,
+            contentDescription = "Ready to install",
+            tint = Color(0xFF34D399),
+            modifier = Modifier.size(21.dp)
+        )
+        ActiveDownloadStatus.ERROR -> Icon(
+            imageVector = Icons.Rounded.ErrorOutline,
+            contentDescription = "Error",
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(21.dp)
+        )
+        ActiveDownloadStatus.PAUSED -> Box(
+            modifier = Modifier
+                .size(21.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Pause,
+                contentDescription = "Paused",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        else -> {
+            val fraction = item.effectiveFraction
+            if (fraction != null && item.status == ActiveDownloadStatus.DOWNLOADING) {
+                CircularProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.size(21.dp),
+                    strokeWidth = 2.6.dp,
+                    strokeCap = StrokeCap.Round,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                )
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(21.dp),
+                    strokeWidth = 2.6.dp,
+                    strokeCap = StrokeCap.Round,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full Active Downloads panel opened when tapping the floating pill.
+ * Lists all active ROM, Store game, and App Update downloads together.
+ * Morphs upward from the pill ONLY in Liquid Glass mode.
+ */
+@Composable
+fun ActiveDownloadsSheet(
+    visible: Boolean,
+    items: List<ActiveDownloadItem>,
+    onDismiss: () -> Unit,
+    onPauseItem: (ActiveDownloadItem) -> Unit,
+    onResumeItem: (ActiveDownloadItem) -> Unit,
+    onCancelItem: (ActiveDownloadItem) -> Unit,
+    onInstallItem: (ActiveDownloadItem) -> Unit
+) {
+    val liquid = isLiquidGlassStyle()
+    val isDark = LocalIsDarkTheme.current
+
+    BackHandler(enabled = visible, onBack = onDismiss)
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (isDark) 0.50f else 0.28f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (liquid) {
+                    scaleIn(
+                        initialScale = 0.84f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                    ) + slideInVertically(
+                        initialOffsetY = { it / 3 },
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f)
+                    ) + fadeIn(tween(170))
+                } else {
+                    slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(220)) + fadeIn(tween(180))
+                },
+                exit = if (liquid) {
+                    scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(tween(140))
+                } else {
+                    slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(180)) + fadeOut(tween(140))
+                }
+            ) {
+                val sheetShape = RoundedCornerShape(28.dp)
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .navbarMatchedSurface(sheetShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Active Downloads",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${items.size} ${if (items.size == 1) "task" else "tasks"}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(items, key = { it.id }) { item ->
+                            ActiveDownloadRowCard(
+                                item = item,
+                                onPause = { onPauseItem(item) },
+                                onResume = { onResumeItem(item) },
+                                onCancel = { onCancelItem(item) },
+                                onInstall = { onInstallItem(item) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDownloadRowCard(
+    item: ActiveDownloadItem,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    onInstall: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val kindIcon = when (item.kind) {
+        ActiveDownloadKind.SYSTEM_ROM -> Icons.Rounded.PhoneAndroid
+        ActiveDownloadKind.APP_UPDATE -> Icons.Rounded.SystemUpdate
+        ActiveDownloadKind.GAME -> Icons.Rounded.SportsEsports
+    }
+    val statusColor = when (item.status) {
+        ActiveDownloadStatus.READY_TO_INSTALL -> Color(0xFF34D399)
+        ActiveDownloadStatus.ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (isDark) Color.White.copy(alpha = 0.06f)
+                else Color.Black.copy(alpha = 0.04f)
+            )
+            .border(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(statusColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = kindIcon,
+                    contentDescription = null,
+                    tint = statusColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.fileName,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val metaText = when (item.status) {
+                    ActiveDownloadStatus.READY_TO_INSTALL -> "Ready to install"
+                    ActiveDownloadStatus.ERROR -> item.errorMessage ?: "Download failed"
+                    ActiveDownloadStatus.INSTALLING -> item.subtitle.ifBlank { "Installing…" }
+                    ActiveDownloadStatus.PAUSED -> {
+                        val sizePart = if (item.totalBytes > 0L) {
+                            "${formatDownloadSize(item.bytesDownloaded)} / ${formatDownloadSize(item.totalBytes)}"
+                        } else {
+                            formatDownloadSize(item.bytesDownloaded)
+                        }
+                        if (sizePart.isNotBlank()) "Paused · $sizePart" else "Paused"
+                    }
+                    ActiveDownloadStatus.DOWNLOADING -> {
+                        val sizePart = if (item.totalBytes > 0L) {
+                            "${formatDownloadSize(item.bytesDownloaded)} / ${formatDownloadSize(item.totalBytes)}"
+                        } else {
+                            formatDownloadSize(item.bytesDownloaded)
+                        }
+                        if (sizePart.isNotBlank()) sizePart else item.subtitle.ifBlank { "Downloading…" }
+                    }
+                }
+                Text(
+                    text = metaText,
+                    fontSize = 12.sp,
+                    color = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
+                        Color(0xFF34D399)
+                    } else if (item.status == ActiveDownloadStatus.ERROR) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            when (item.status) {
+                ActiveDownloadStatus.READY_TO_INSTALL -> {
+                    Button(
+                        onClick = onInstall,
+                        shape = CircleShape,
+                        modifier = Modifier.height(34.dp),
+                        border = BorderStroke(0.dp, Color.Transparent)
+                    ) {
+                        Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                ActiveDownloadStatus.DOWNLOADING -> {
+                    if (item.kind == ActiveDownloadKind.APP_UPDATE) {
+                        IconButton(onClick = onPause, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Pause, contentDescription = "Pause", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (item.kind != ActiveDownloadKind.GAME) {
+                        IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                ActiveDownloadStatus.PAUSED -> {
+                    IconButton(onClick = onResume, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                    }
+                }
+                ActiveDownloadStatus.ERROR -> {
+                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                    }
+                }
+                ActiveDownloadStatus.INSTALLING -> Unit
+            }
+        }
+
+        if (item.status == ActiveDownloadStatus.DOWNLOADING ||
+            item.status == ActiveDownloadStatus.PAUSED ||
+            item.status == ActiveDownloadStatus.INSTALLING
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val frac = item.effectiveFraction
+                if (frac != null && item.status != ActiveDownloadStatus.INSTALLING) {
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                    )
+                }
+                Text(
+                    text = item.percentageInt?.let { "$it%" } ?: "…",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

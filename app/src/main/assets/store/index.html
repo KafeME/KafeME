@@ -200,13 +200,7 @@
 
         <div class="detail-cta-row">
           <button type="button" class="get-btn large" id="detailGetBtn">GET</button>
-          <button type="button" class="detail-share-btn" id="detailShareBtn" title="Share link" aria-label="Share game">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />
-              <polyline points="16 6 12 2 8 6" />
-              <line x1="12" y1="2" x2="12" y2="15" />
-            </svg>
-          </button>
+          <span class="detail-hq-badge hidden" id="detailHqBadge" aria-label="High Quality release">High Quality</span>
         </div>
 
         <!-- Orientation Selector -->
@@ -217,6 +211,12 @@
 
         <!-- App Store Stats Ribbon -->
         <div class="stats-ribbon" id="detailStats"></div>
+
+        <!-- Linked High Resolution Symbian Version -->
+        <section class="detail-section linked-symbian-section hidden" id="detailLinkedSymbianSection">
+          <h3 class="detail-section-title linked-symbian-heading">High Res version available</h3>
+          <div class="linked-symbian-list" id="detailLinkedSymbianList"></div>
+        </section>
 
         <!-- Screenshots Preview -->
         <section class="detail-section" id="detailScreenshotsSection">

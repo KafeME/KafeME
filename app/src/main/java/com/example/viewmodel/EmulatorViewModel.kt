@@ -108,7 +108,10 @@ data class ActiveSessionUiState(
     val ambientEdgeFrames: AmbientEdgeFrames = AmbientEdgeFrames(),
     val pressedKeyCodes: Set<Int> = emptySet(),
     val inputProfile: DetectedInputProfile = DetectedInputProfile.NOKIA_DEFAULT,
-    val lastAutoSaveMs: Long? = null
+    val lastAutoSaveMs: Long? = null,
+    val isLaunching: Boolean = false,
+    val launchStatus: String = "Preparing game…",
+    val launchError: String? = null
 )
 
 class EmulatorViewModel(application: Application) : AndroidViewModel(application) {
@@ -171,6 +174,109 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         AppUpdateUiState(currentVersion = BuildConfig.VERSION_NAME)
     )
     val updateUiState: StateFlow<AppUpdateUiState> = _updateUiState.asStateFlow()
+
+    data class PendingSymbianDownload(
+        val key: String,
+        val title: String,
+        val fileName: String,
+        val downloadUrl: String,
+        val iconUrl: String?,
+        val expectedSha256: String?,
+        val resolutionHint: String?,
+        val vendor: String,
+        val linkedJ2meId: String?
+    )
+
+    private val _pendingSymbianDownload = MutableStateFlow<PendingSymbianDownload?>(null)
+    val pendingSymbianDownload: StateFlow<PendingSymbianDownload?> = _pendingSymbianDownload.asStateFlow()
+    val symbianRomDownloadState = com.example.engine.symbian.SymbianDeviceManager.downloadState
+
+    private val _gameDownloads = MutableStateFlow<Map<String, com.example.data.model.ActiveDownloadItem>>(emptyMap())
+    private val _morphDownloadsFromDialog = MutableStateFlow(false)
+    val morphDownloadsFromDialog: StateFlow<Boolean> = _morphDownloadsFromDialog.asStateFlow()
+
+    val activeDownloads: StateFlow<List<com.example.data.model.ActiveDownloadItem>> = kotlinx.coroutines.flow.combine(
+        _updateUiState,
+        symbianRomDownloadState,
+        _gameDownloads
+    ) { upd, rom, gamesMap ->
+        val list = ArrayList<com.example.data.model.ActiveDownloadItem>(gamesMap.size + 2)
+        // App Update task (continues seamlessly when backing out of Update page)
+        val updLabel = upd.latestRelease?.versionName?.let { "KafeME v$it" } ?: "KafeME Update"
+        when (val ds = upd.downloadState) {
+            is AppUpdateDownloadState.Downloading -> list.add(
+                com.example.data.model.ActiveDownloadItem(
+                    id = "app_update",
+                    kind = com.example.data.model.ActiveDownloadKind.APP_UPDATE,
+                    fileName = updLabel,
+                    subtitle = "App update",
+                    bytesDownloaded = ds.bytesDownloaded,
+                    totalBytes = ds.totalBytes,
+                    progressFraction = ds.progressFraction,
+                    status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+                )
+            )
+            is AppUpdateDownloadState.Paused -> list.add(
+                com.example.data.model.ActiveDownloadItem(
+                    id = "app_update",
+                    kind = com.example.data.model.ActiveDownloadKind.APP_UPDATE,
+                    fileName = updLabel,
+                    subtitle = "Paused",
+                    bytesDownloaded = ds.bytesDownloaded,
+                    totalBytes = ds.totalBytes,
+                    progressFraction = ds.progressFraction,
+                    status = com.example.data.model.ActiveDownloadStatus.PAUSED
+                )
+            )
+            is AppUpdateDownloadState.ReadyToInstall,
+            is AppUpdateDownloadState.NeedsInstallPermission -> list.add(
+                com.example.data.model.ActiveDownloadItem(
+                    id = "app_update",
+                    kind = com.example.data.model.ActiveDownloadKind.APP_UPDATE,
+                    fileName = updLabel,
+                    subtitle = "Ready to install",
+                    progressFraction = 1f,
+                    status = com.example.data.model.ActiveDownloadStatus.READY_TO_INSTALL
+                )
+            )
+            is AppUpdateDownloadState.Error -> list.add(
+                com.example.data.model.ActiveDownloadItem(
+                    id = "app_update",
+                    kind = com.example.data.model.ActiveDownloadKind.APP_UPDATE,
+                    fileName = updLabel,
+                    status = com.example.data.model.ActiveDownloadStatus.ERROR,
+                    errorMessage = ds.message
+                )
+            )
+            AppUpdateDownloadState.Idle -> Unit
+        }
+
+        // Symbian N95 system ROM task
+        if (rom.isDownloading || rom.isInstalling || !rom.errorMessage.isNullOrBlank()) {
+            val status = when {
+                !rom.errorMessage.isNullOrBlank() -> com.example.data.model.ActiveDownloadStatus.ERROR
+                rom.isInstalling -> com.example.data.model.ActiveDownloadStatus.INSTALLING
+                else -> com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+            }
+            list.add(
+                com.example.data.model.ActiveDownloadItem(
+                    id = "symbian_n95_rom",
+                    kind = com.example.data.model.ActiveDownloadKind.SYSTEM_ROM,
+                    fileName = rom.activeFileName.ifBlank { "Nokia N95 ROM" },
+                    subtitle = rom.stageLabel,
+                    bytesDownloaded = rom.downloadedBytes,
+                    totalBytes = rom.totalBytes,
+                    progressFraction = if (rom.isInstalling) null else rom.progressFraction,
+                    status = status,
+                    errorMessage = rom.errorMessage
+                )
+            )
+        }
+
+        // Store game downloads (J2ME & Symbian)
+        list.addAll(gamesMap.values)
+        list
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     @Volatile
     private var activeMidlet: J2meMidletGame? = null
@@ -247,6 +353,77 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         launchGame(game)
     }
 
+    fun dismissPendingSymbianDownload() {
+        _pendingSymbianDownload.value = null
+    }
+
+    fun cancelSymbianRomDownload() {
+        com.example.engine.symbian.SymbianDeviceManager.cancelDownload()
+    }
+
+    fun dismissSymbianRomError() {
+        com.example.engine.symbian.SymbianDeviceManager.clearDownloadError()
+    }
+
+    fun confirmDownloadSymbianRomAndGame() {
+        val pending = _pendingSymbianDownload.value ?: return
+        _pendingSymbianDownload.value = null
+        _morphDownloadsFromDialog.value = true
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val romResult = com.example.engine.symbian.SymbianDeviceManager.downloadAndInstallN95(app)
+            if (romResult.isFailure) {
+                val msg = romResult.exceptionOrNull()?.message ?: "N95 ROM download failed"
+                _storeInstallEvent.value = StoreInstallEvent(
+                    key = pending.key,
+                    status = "error",
+                    title = pending.title,
+                    message = msg
+                )
+                return@launch
+            }
+            downloadAndInstallSymbianInternal(pending)
+        }
+    }
+
+    fun consumeMorphDownloadsFromDialog() {
+        _morphDownloadsFromDialog.value = false
+    }
+
+    fun pauseActiveDownload(item: com.example.data.model.ActiveDownloadItem) {
+        if (item.kind == com.example.data.model.ActiveDownloadKind.APP_UPDATE) {
+            pauseUpdateDownload()
+        }
+    }
+
+    fun resumeActiveDownload(item: com.example.data.model.ActiveDownloadItem) {
+        if (item.kind == com.example.data.model.ActiveDownloadKind.APP_UPDATE) {
+            resumeUpdateDownload()
+        }
+    }
+
+    fun cancelActiveDownload(item: com.example.data.model.ActiveDownloadItem) {
+        when (item.kind) {
+            com.example.data.model.ActiveDownloadKind.APP_UPDATE -> cancelUpdateDownload()
+            com.example.data.model.ActiveDownloadKind.SYSTEM_ROM -> {
+                if (item.status == com.example.data.model.ActiveDownloadStatus.ERROR) {
+                    dismissSymbianRomError()
+                } else {
+                    cancelSymbianRomDownload()
+                }
+            }
+            com.example.data.model.ActiveDownloadKind.GAME -> {
+                _gameDownloads.update { it - item.id }
+            }
+        }
+    }
+
+    fun installActiveDownload(item: com.example.data.model.ActiveDownloadItem) {
+        if (item.kind == com.example.data.model.ActiveDownloadKind.APP_UPDATE) {
+            installDownloadedUpdate()
+        }
+    }
+
     fun downloadAndInstallStoreGame(
         key: String,
         title: String,
@@ -254,7 +431,10 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         downloadUrl: String,
         iconUrl: String?,
         expectedSha256: String?,
-        resolutionHint: String? = null
+        resolutionHint: String? = null,
+        platform: String = "j2me",
+        vendor: String = "",
+        linkedJ2meId: String? = null
     ) {
         val allowedHosts = setOf(
             "raw.githubusercontent.com",
@@ -275,6 +455,30 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        val isSymbian = platform.equals("symbian", ignoreCase = true) ||
+            com.example.engine.symbian.SymbianDeviceManager.isSymbianFileName(fileName)
+        if (isSymbian) {
+            val pending = PendingSymbianDownload(
+                key = key,
+                title = title,
+                fileName = fileName,
+                downloadUrl = downloadUrl,
+                iconUrl = iconUrl,
+                expectedSha256 = expectedSha256,
+                resolutionHint = resolutionHint,
+                vendor = vendor,
+                linkedJ2meId = linkedJ2meId
+            )
+            if (!com.example.engine.symbian.SymbianDeviceManager.isN95Installed(getApplication())) {
+                _pendingSymbianDownload.value = pending
+                return
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                downloadAndInstallSymbianInternal(pending)
+            }
+            return
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
             _storeInstallEvent.value = StoreInstallEvent(
                 key = key,
@@ -288,8 +492,24 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             val stagingJar = File(jarsDir, "store_${java.util.UUID.randomUUID()}.jar")
             var stagingIcon: File? = null
 
+            val dlId = "game_$key"
             try {
-                downloadUrlToFile(downloadUrl, stagingJar)
+                _gameDownloads.update {
+                    it + (dlId to com.example.data.model.ActiveDownloadItem(
+                        id = dlId,
+                        kind = com.example.data.model.ActiveDownloadKind.GAME,
+                        fileName = safeFileName,
+                        subtitle = title,
+                        status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+                    ))
+                }
+                downloadUrlToFile(downloadUrl, stagingJar) { read, total ->
+                    val frac = if (total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                    _gameDownloads.update { map ->
+                        val cur = map[dlId] ?: return@update map
+                        map + (dlId to cur.copy(bytesDownloaded = read, totalBytes = total, progressFraction = frac))
+                    }
+                }
 
                 if (!expectedSha256.isNullOrBlank()) {
                     val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -304,6 +524,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
                     if (!actualHex.equals(expectedSha256.trim(), ignoreCase = true)) {
                         stagingJar.delete()
+                        _gameDownloads.update { it - dlId }
                         _storeInstallEvent.value = StoreInstallEvent(
                             key = key,
                             status = "error",
@@ -369,7 +590,136 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     message = msg
                 )
                 _statusBanner.value = "Failed to download $title: $msg"
+            } finally {
+                _gameDownloads.update { it - dlId }
             }
+        }
+    }
+
+    private suspend fun downloadAndInstallSymbianInternal(pending: PendingSymbianDownload) {
+        val allowedHosts = setOf(
+            "raw.githubusercontent.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "cdn.jsdelivr.net",
+            "kafeme.github.io"
+        )
+        _storeInstallEvent.value = StoreInstallEvent(
+            key = pending.key,
+            status = "downloading",
+            title = pending.title
+        )
+        val app = getApplication<Application>()
+        val symDir = File(app.filesDir, "symbian_staging").apply { mkdirs() }
+        val iconsDir = File(app.filesDir, "icons").apply { mkdirs() }
+        val safeFileName = pending.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "game.sisx" }
+        val stagingPkg = File(symDir, "${java.util.UUID.randomUUID()}_$safeFileName")
+        var stagingIcon: File? = null
+
+        val dlId = "sym_${pending.key}"
+        try {
+            _gameDownloads.update {
+                it + (dlId to com.example.data.model.ActiveDownloadItem(
+                    id = dlId,
+                    kind = com.example.data.model.ActiveDownloadKind.GAME,
+                    fileName = safeFileName,
+                    subtitle = pending.title,
+                    status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+                ))
+            }
+            downloadUrlToFile(pending.downloadUrl, stagingPkg) { read, total ->
+                val frac = if (total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+                _gameDownloads.update { map ->
+                    val cur = map[dlId] ?: return@update map
+                    map + (dlId to cur.copy(bytesDownloaded = read, totalBytes = total, progressFraction = frac))
+                }
+            }
+
+            if (!pending.expectedSha256.isNullOrBlank()) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                stagingPkg.inputStream().use { input ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        digest.update(buf, 0, read)
+                    }
+                }
+                val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualHex.equals(pending.expectedSha256.trim(), ignoreCase = true)) {
+                    stagingPkg.delete()
+                    _storeInstallEvent.value = StoreInstallEvent(
+                        key = pending.key,
+                        status = "error",
+                        title = pending.title,
+                        message = "SHA-256 verification failed"
+                    )
+                    _statusBanner.value = "Checksum mismatch for ${pending.title}."
+                    return
+                }
+            }
+
+            if (!pending.iconUrl.isNullOrBlank()) {
+                val iconUri = android.net.Uri.parse(pending.iconUrl)
+                if (iconUri.scheme == "https" && iconUri.host?.lowercase() in allowedHosts) {
+                    val tmpIcon = File(iconsDir, "tmp_sym_icon_${java.util.UUID.randomUUID()}.png")
+                    if (runCatching { downloadUrlToFile(pending.iconUrl, tmpIcon) }.isSuccess && tmpIcon.length() > 0L) {
+                        stagingIcon = tmpIcon
+                    } else {
+                        tmpIcon.delete()
+                    }
+                }
+            }
+
+            _gameDownloads.update { map ->
+                val cur = map[dlId] ?: return@update map
+                map + (dlId to cur.copy(subtitle = "Installing into Nokia N95…", status = com.example.data.model.ActiveDownloadStatus.INSTALLING, progressFraction = null))
+            }
+
+            val preferredRes = when (pending.resolutionHint?.trim()?.lowercase()?.replace('×', 'x')) {
+                "320x240", "landscape" -> ResolutionProfile.LANDSCAPE_320X240
+                else -> ResolutionProfile.PORTRAIT_240X320
+            }
+
+            val res = repository.importStoreSymbianGame(
+                stagingPackage = stagingPkg,
+                displayName = safeFileName,
+                title = pending.title,
+                vendor = pending.vendor,
+                customIconFile = stagingIcon,
+                linkedJ2meId = pending.linkedJ2meId,
+                resolutionHint = preferredRes
+            )
+            res.onSuccess { inserted ->
+                _storeInstallEvent.value = StoreInstallEvent(
+                    key = pending.key,
+                    status = "installed",
+                    title = inserted.title
+                )
+                _statusBanner.value = "Installed ${inserted.title} (Symbian HD)"
+            }.onFailure { err ->
+                val msg = err.message ?: "Failed to install Symbian package"
+                _storeInstallEvent.value = StoreInstallEvent(
+                    key = pending.key,
+                    status = "error",
+                    title = pending.title,
+                    message = msg
+                )
+                _statusBanner.value = msg
+            }
+        } catch (e: Exception) {
+            stagingPkg.delete()
+            stagingIcon?.delete()
+            val msg = e.message ?: "Download failed"
+            _storeInstallEvent.value = StoreInstallEvent(
+                key = pending.key,
+                status = "error",
+                title = pending.title,
+                message = msg
+            )
+            _statusBanner.value = "Failed to download ${pending.title}: $msg"
+        } finally {
+            _gameDownloads.update { it - dlId }
         }
     }
 
@@ -379,7 +729,11 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun downloadUrlToFile(urlString: String, target: File) {
+    private fun downloadUrlToFile(
+        urlString: String,
+        target: File,
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
+    ) {
         var currentUrl = urlString
         var redirects = 0
         while (redirects < 5) {
@@ -400,9 +754,27 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 if (code !in 200..299) {
                     error("HTTP $code")
                 }
+                val total = conn.contentLengthLong
                 conn.inputStream.use { src ->
                     target.outputStream().use { dst ->
-                        src.copyTo(dst)
+                        if (onProgress == null) {
+                            src.copyTo(dst)
+                        } else {
+                            val buf = ByteArray(16 * 1024)
+                            var readTotal = 0L
+                            var lastEmit = 0L
+                            while (true) {
+                                val read = src.read(buf)
+                                if (read <= 0) break
+                                dst.write(buf, 0, read)
+                                readTotal += read
+                                if (readTotal - lastEmit >= 32 * 1024) {
+                                    lastEmit = readTotal
+                                    onProgress(readTotal, total)
+                                }
+                            }
+                            onProgress(readTotal, total)
+                        }
                     }
                 }
                 return
@@ -443,6 +815,22 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun launchGame(game: J2meGame) {
         stopActiveSessionSync()
         exitInProgress.set(false)
+
+        if (game.isSymbian) {
+            val app = getApplication<Application>()
+            if (!com.example.engine.symbian.SymbianDeviceManager.isN95Installed(app)) {
+                _statusBanner.value = "Nokia N95 Symbian ROM is required. Re-download ${game.title} from the Store."
+                return
+            }
+            viewModelScope.launch {
+                repository.markGamePlayed(game.id)
+            }
+            val intent = com.example.ui.screens.SymbianEmulatorActivity.createIntent(app, game).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            return
+        }
 
         // Enforce strict 240x320 portrait / 320x240 landscape resolution lock at runtime too
         val profile = ResolutionProfile.fromDimensions(game.resolution.width, game.resolution.height)
@@ -507,6 +895,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         )
         _gameFrame.value = GameFramePacket(initialBitmap, 1L)
         _ambientEdgeFrames.value = initialEdgeFrames
+        val initialBooting = midlet.frameGeneration() < 0L
+        val initialLaunchError = midlet.launchErrorText
         _activeSession.value = ActiveSessionUiState(
             game = game,
             frameBitmap = initialBitmap,
@@ -515,7 +905,10 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             ambientPalette = initialAmbient,
             ambientEdgeFrames = initialEdgeFrames,
             inputProfile = midlet.inputProfile,
-            lastAutoSaveMs = null
+            lastAutoSaveMs = null,
+            isLaunching = initialBooting || initialLaunchError != null,
+            launchStatus = midlet.launchStatusText.ifBlank { "Preparing game…" },
+            launchError = initialLaunchError
         )
 
         viewModelScope.launch {
@@ -536,6 +929,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             var lastPeriodicSaveMs = System.currentTimeMillis()
             var currentAmbient = initialAmbient
             var nextAllowedPresentNs = System.nanoTime()
+            var lastObservedLaunching = initialBooting || initialLaunchError != null
+            var lastObservedStatus = midlet.launchStatusText.ifBlank { "Preparing game…" }
+            var lastObservedError = initialLaunchError
 
             while (isActive) {
                 if (midlet.hasRequestedExit) {
@@ -568,6 +964,27 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val isBooting = gen < 0L
+                val curLaunchError = midlet.launchErrorText
+                val curLaunchStatus = midlet.launchStatusText.ifBlank { "Preparing game…" }
+                val curLaunching = isBooting || curLaunchError != null
+                if (curLaunching != lastObservedLaunching ||
+                    curLaunchStatus != lastObservedStatus ||
+                    curLaunchError != lastObservedError
+                ) {
+                    lastObservedLaunching = curLaunching
+                    lastObservedStatus = curLaunchStatus
+                    lastObservedError = curLaunchError
+                    val prof = midlet.inputProfile
+                    _activeSession.update { existing ->
+                        existing?.copy(
+                            isLaunching = curLaunching,
+                            launchStatus = curLaunchStatus,
+                            launchError = curLaunchError,
+                            inputProfile = prof
+                        )
+                    }
+                }
+
                 val hasNewFrame = if (isBooting) {
                     (bootTickCounter++ % 6L) == 0L
                 } else {

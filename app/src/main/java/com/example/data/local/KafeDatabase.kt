@@ -4,13 +4,24 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.J2meGame
 
-@Database(entities = [J2meGame::class], version = 1, exportSchema = false)
+@Database(entities = [J2meGame::class], version = 2, exportSchema = false)
 abstract class KafeDatabase : RoomDatabase() {
     abstract fun gameDao(): GameDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE j2me_games ADD COLUMN platform TEXT NOT NULL DEFAULT 'J2ME'")
+                db.execSQL("ALTER TABLE j2me_games ADD COLUMN symbianUid INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE j2me_games ADD COLUMN symbianPackagePath TEXT")
+                db.execSQL("ALTER TABLE j2me_games ADD COLUMN linkedJ2meId TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: KafeDatabase? = null
 
@@ -20,7 +31,9 @@ abstract class KafeDatabase : RoomDatabase() {
                     context.applicationContext,
                     KafeDatabase::class.java,
                     "kafeme_j2me_vault.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

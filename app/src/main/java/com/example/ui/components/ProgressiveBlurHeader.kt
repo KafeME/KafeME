@@ -56,18 +56,27 @@ fun ProgressiveBlurScrollContainer(
     listState: LazyListState,
     progressiveBlurEnabled: Boolean,
     modifier: Modifier = Modifier,
+    bottomBlurEnabled: Boolean = false,
     header: @Composable () -> Unit,
+    bottomOverlay: (@Composable () -> Unit)? = null,
     content: @Composable (topContentPadding: Dp) -> Unit
 ) {
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val fallbackHeaderHeight = statusBarTop + 76.dp
     var measuredHeaderPx by remember { mutableIntStateOf(0) }
+    var measuredBottomPx by remember { mutableIntStateOf(0) }
 
     val headerHeightDp = if (measuredHeaderPx > 0) {
         with(density) { measuredHeaderPx.toDp() }
     } else {
         fallbackHeaderHeight
+    }
+
+    val bottomHeightDp = if (measuredBottomPx > 0) {
+        with(density) { measuredBottomPx.toDp() }
+    } else {
+        92.dp
     }
 
     val scrollProgress by remember(listState) {
@@ -80,10 +89,24 @@ fun ProgressiveBlurScrollContainer(
         }
     }
 
+    val bottomScrollProgress by remember(listState, bottomBlurEnabled) {
+        derivedStateOf {
+            if (!bottomBlurEnabled) 0f
+            else if (listState.canScrollForward) 1f
+            else 0f
+        }
+    }
+
     val blurAlpha by animateFloatAsState(
         targetValue = if (progressiveBlurEnabled) scrollProgress else 0f,
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 620f),
         label = "progressive_blur_alpha"
+    )
+
+    val bottomBlurAlpha by animateFloatAsState(
+        targetValue = if (progressiveBlurEnabled && bottomBlurEnabled) bottomScrollProgress else 0f,
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 620f),
+        label = "progressive_bottom_blur_alpha"
     )
 
     val solidDividerAlpha by animateFloatAsState(
@@ -92,12 +115,19 @@ fun ProgressiveBlurScrollContainer(
         label = "solid_header_divider_alpha"
     )
 
+    val solidBottomDividerAlpha by animateFloatAsState(
+        targetValue = if (!progressiveBlurEnabled && bottomBlurEnabled) bottomScrollProgress else 0f,
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 620f),
+        label = "solid_bottom_divider_alpha"
+    )
+
     val canUseHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val shouldCaptureLayer = progressiveBlurEnabled && canUseHardwareBlur && blurAlpha > 0.01f
+    val shouldCaptureLayer = progressiveBlurEnabled && canUseHardwareBlur &&
+        (blurAlpha > 0.01f || bottomBlurAlpha > 0.01f)
     val contentLayer = rememberGraphicsLayer()
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Layer 1: Scrollable content (passes underneath the floating header)
+        // Layer 1: Scrollable content (passes underneath the floating header & optional bottom overlay)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -117,7 +147,7 @@ fun ProgressiveBlurScrollContainer(
             content(headerHeightDp)
         }
 
-        // Layer 2: Progressive blur overlay (when enabled & scrolled) OR clean solid header backdrop (when disabled)
+        // Layer 2A: Top progressive blur overlay (when enabled & scrolled) OR clean solid header backdrop
         if (progressiveBlurEnabled) {
             if (blurAlpha > 0.01f) {
                 val featherTail = 42.dp
@@ -133,7 +163,6 @@ fun ProgressiveBlurScrollContainer(
                         .graphicsLayer { alpha = blurAlpha }
                 ) {
                     if (canUseHardwareBlur) {
-                        // Band 1: Soft outer feather reaching below the header
                         ProgressiveBlurBand(
                             contentLayer = contentLayer,
                             blurRadius = 7.dp,
@@ -144,7 +173,6 @@ fun ProgressiveBlurScrollContainer(
                                 1.00f to Color.Transparent
                             )
                         )
-                        // Band 2: Medium frosted glass across the header body
                         ProgressiveBlurBand(
                             contentLayer = contentLayer,
                             blurRadius = 15.dp,
@@ -155,7 +183,6 @@ fun ProgressiveBlurScrollContainer(
                                 0.90f to Color.Transparent
                             )
                         )
-                        // Band 3: Deep progressive frosted blur at the status bar & top edge
                         ProgressiveBlurBand(
                             contentLayer = contentLayer,
                             blurRadius = 26.dp,
@@ -168,7 +195,6 @@ fun ProgressiveBlurScrollContainer(
                         )
                     }
 
-                    // Translucent top-to-bottom atmospheric veil keeping header controls crisp
                     val liquid = isLiquidGlassStyle()
                     val isDark = LocalIsDarkTheme.current
                     val topTintAlpha = when {
@@ -220,7 +246,6 @@ fun ProgressiveBlurScrollContainer(
                 }
             }
         } else {
-            // Solid clean header surface when progressive blur is turned OFF
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -244,7 +269,114 @@ fun ProgressiveBlurScrollContainer(
             }
         }
 
-        // Layer 3: Floating Top App Bar & optional Search field
+        // Layer 2B: Optional bottom progressive blur (used ONLY on AppUpdateFullScreen behind/below the Download button)
+        if (bottomBlurEnabled && bottomOverlay != null) {
+            if (progressiveBlurEnabled) {
+                if (bottomBlurAlpha > 0.01f) {
+                    val featherTail = 42.dp
+                    val blurZoneHeight = bottomHeightDp + featherTail
+                    val surfaceBg = MaterialTheme.colorScheme.background
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(blurZoneHeight)
+                            .clipToBounds()
+                            .graphicsLayer { alpha = bottomBlurAlpha }
+                    ) {
+                        if (canUseHardwareBlur) {
+                            ProgressiveBlurBand(
+                                contentLayer = contentLayer,
+                                blurRadius = 7.dp,
+                                maskStops = arrayOf(
+                                    0.00f to Color.Transparent,
+                                    0.12f to Color.Black.copy(alpha = 0.35f),
+                                    0.34f to Color.Black,
+                                    1.00f to Color.Black
+                                )
+                            )
+                            ProgressiveBlurBand(
+                                contentLayer = contentLayer,
+                                blurRadius = 15.dp,
+                                maskStops = arrayOf(
+                                    0.10f to Color.Transparent,
+                                    0.26f to Color.Black.copy(alpha = 0.30f),
+                                    0.52f to Color.Black,
+                                    1.00f to Color.Black
+                                )
+                            )
+                            ProgressiveBlurBand(
+                                contentLayer = contentLayer,
+                                blurRadius = 26.dp,
+                                maskStops = arrayOf(
+                                    0.24f to Color.Transparent,
+                                    0.44f to Color.Black.copy(alpha = 0.28f),
+                                    0.72f to Color.Black,
+                                    1.00f to Color.Black
+                                )
+                            )
+                        }
+
+                        val liquid = isLiquidGlassStyle()
+                        val lowTintAlpha = when {
+                            liquid && canUseHardwareBlur -> 0.12f
+                            liquid -> 0.26f
+                            canUseHardwareBlur -> 0.16f
+                            else -> 0.34f
+                        }
+                        val midTintAlpha = when {
+                            liquid && canUseHardwareBlur -> 0.48f
+                            liquid -> 0.76f
+                            canUseHardwareBlur -> 0.58f
+                            else -> 0.84f
+                        }
+                        val bottomTintAlpha = when {
+                            liquid && canUseHardwareBlur -> 0.76f
+                            liquid -> 0.92f
+                            canUseHardwareBlur -> 0.82f
+                            else -> 0.96f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.00f to Color.Transparent,
+                                        0.20f to surfaceBg.copy(alpha = lowTintAlpha),
+                                        0.48f to surfaceBg.copy(alpha = midTintAlpha),
+                                        1.00f to surfaceBg.copy(alpha = bottomTintAlpha)
+                                    )
+                                )
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(bottomHeightDp)
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    if (solidBottomDividerAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.outlineVariant.copy(
+                                        alpha = 0.45f * solidBottomDividerAlpha
+                                    )
+                                )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Layer 3A: Floating Top App Bar & optional Search field
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -252,6 +384,18 @@ fun ProgressiveBlurScrollContainer(
                 .onSizeChanged { measuredHeaderPx = it.height }
         ) {
             header()
+        }
+
+        // Layer 3B: Optional Floating Bottom Action Bar
+        if (bottomOverlay != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { measuredBottomPx = it.height }
+            ) {
+                bottomOverlay()
+            }
         }
     }
 }
