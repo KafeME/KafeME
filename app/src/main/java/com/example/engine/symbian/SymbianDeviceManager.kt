@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.util.Log
+import com.example.engine.shader.ShaderPreset
 import com.github.eka2l1.emu.Emulator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+data class SymbianShaderConfig(
+    val filterShaderName: String,
+    val nearestNeighbor: Boolean,
+    val lockUpscaleMethod: Boolean
+)
 
 data class SymbianRomDownloadState(
     val isDownloading: Boolean = false,
@@ -90,6 +97,131 @@ object SymbianDeviceManager {
 
     private fun markerFile(context: Context): File =
         File(getRootDir(context), MARKER_FILE)
+
+    /**
+     * Maps KafeME's Display [ShaderPreset] to EKA2L1's bundled GLSL ES 3.00 upscale shaders
+     * located in `assets/resources/upscale/<name>.frag` plus texture filter mode.
+     */
+    fun mapShaderPresetToSymbian(preset: ShaderPreset): SymbianShaderConfig = when (preset) {
+        ShaderPreset.PIXEL_PERFECT -> SymbianShaderConfig(
+            filterShaderName = "",
+            nearestNeighbor = true,
+            lockUpscaleMethod = false
+        )
+        ShaderPreset.BILINEAR -> SymbianShaderConfig(
+            filterShaderName = "",
+            nearestNeighbor = false,
+            lockUpscaleMethod = false
+        )
+        ShaderPreset.SHARP_BILINEAR -> SymbianShaderConfig(
+            filterShaderName = "fxaa",
+            nearestNeighbor = false,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.CRT_SCANLINES -> SymbianShaderConfig(
+            filterShaderName = "CRT-Lottes",
+            nearestNeighbor = false,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.LCD_TFT_GRID -> SymbianShaderConfig(
+            filterShaderName = "zfast_lcd_mobile",
+            nearestNeighbor = true,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.XBR_PIXEL_ART -> SymbianShaderConfig(
+            filterShaderName = "4xBR",
+            nearestNeighbor = true,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.HQ_SMOOTH -> SymbianShaderConfig(
+            filterShaderName = "4xhq",
+            nearestNeighbor = true,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.RETRO_VIVID -> SymbianShaderConfig(
+            filterShaderName = "natural",
+            nearestNeighbor = false,
+            lockUpscaleMethod = true
+        )
+        ShaderPreset.CUSTOM_GLSL -> SymbianShaderConfig(
+            filterShaderName = "",
+            nearestNeighbor = false,
+            lockUpscaleMethod = false
+        )
+    }
+
+    /**
+     * Updates EKA2L1's `config.yml` display filtering & integer-scaling entries without
+     * disturbing any other existing configuration keys.
+     */
+    fun applyGlobalDisplayConfig(
+        context: Context,
+        preset: ShaderPreset,
+        integerScaling: Boolean
+    ) {
+        val cfg = mapShaderPresetToSymbian(preset)
+        val root = getRootDir(context).apply { mkdirs() }
+        val configFile = File(root, "config.yml")
+        runCatching {
+            upsertYamlKeys(
+                file = configFile,
+                updates = linkedMapOf(
+                    "enable-nearest-neighbor-filter" to cfg.nearestNeighbor.toString(),
+                    "integer-scaling" to integerScaling.toString()
+                )
+            )
+        }.onFailure {
+            Log.w(TAG, "Failed updating EKA2L1 config.yml display options", it)
+        }
+    }
+
+    /**
+     * Writes per-app `compat/<UID_HEX>.yml` so EKA2L1 activates the mapped bundled upscale
+     * shader (`resources/upscale/<name>.frag`) when launching or updating the Symbian app.
+     * Preserves all existing per-app compatibility keys (e.g., `t9-bypass-hack`, `time-delay`).
+     */
+    fun applyAppShaderConfig(
+        context: Context,
+        uid: Long,
+        preset: ShaderPreset
+    ) {
+        if (uid == 0L) return
+        val cfg = mapShaderPresetToSymbian(preset)
+        val compatDir = File(getRootDir(context), "compat").apply { mkdirs() }
+        val hexUid = uid.toUInt().toString(16).uppercase()
+        val compatFile = File(compatDir, "$hexUid.yml")
+        runCatching {
+            upsertYamlKeys(
+                file = compatFile,
+                updates = linkedMapOf(
+                    "screen-upscale-method" to if (cfg.lockUpscaleMethod) "1" else "0",
+                    "filter-shader-path" to if (cfg.filterShaderName.isEmpty()) "\"\"" else cfg.filterShaderName
+                )
+            )
+        }.onFailure {
+            Log.w(TAG, "Failed updating EKA2L1 compat/$hexUid.yml shader config", it)
+        }
+    }
+
+    private fun upsertYamlKeys(file: File, updates: Map<String, String>) {
+        val lines = if (file.exists()) file.readLines().toMutableList() else mutableListOf()
+        val remaining = LinkedHashMap(updates)
+        for (i in lines.indices) {
+            val trimmed = lines[i].trimStart()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val colonIdx = trimmed.indexOf(':')
+            if (colonIdx <= 0) continue
+            val key = trimmed.substring(0, colonIdx).trim()
+            val replacement = remaining.remove(key) ?: continue
+            val indent = lines[i].takeWhile { it == ' ' || it == '\t' }
+            lines[i] = "$indent$key: $replacement"
+        }
+        for ((k, v) in remaining) {
+            lines.add("$k: $v")
+        }
+        file.parentFile?.mkdirs()
+        file.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
 
     /**
      * Fast disk check so the Store/UI never has to load the 31 MB native EKA2L1 library

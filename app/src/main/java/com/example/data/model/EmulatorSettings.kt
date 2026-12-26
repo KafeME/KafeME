@@ -176,6 +176,9 @@ data class EmulatorSettings(
         put("progressiveBlur", progressiveBlur)
         put("showJoystickKeyHints", showJoystickKeyHints)
         put("joystickStyle", joystickStyle.name)
+        put("integerPixelScaling", integerPixelScaling)
+        put("shaderPreset", shaderPreset.name)
+        put("shaderIntensity", shaderIntensity.toDouble())
         put("themeMode", themeMode.name)
         put("appStyle", appStyle.name)
         put("colorStyle", colorStyle.name)
@@ -228,6 +231,10 @@ data class EmulatorSettings(
                     showJoystickKeyHints = j.optBoolean("showJoystickKeyHints", d.showJoystickKeyHints),
                     joystickStyle = runCatching { JoystickStyle.valueOf(j.optString("joystickStyle")) }
                         .getOrDefault(d.joystickStyle),
+                    integerPixelScaling = j.optBoolean("integerPixelScaling", d.integerPixelScaling),
+                    shaderPreset = runCatching { ShaderPreset.valueOf(j.optString("shaderPreset")) }
+                        .getOrDefault(d.shaderPreset),
+                    shaderIntensity = j.optDouble("shaderIntensity", d.shaderIntensity.toDouble()).toFloat(),
                     themeMode = runCatching { AppThemeMode.valueOf(j.optString("themeMode")) }
                         .getOrDefault(d.themeMode),
                     appStyle = runCatching { AppStyle.valueOf(j.optString("appStyle")) }

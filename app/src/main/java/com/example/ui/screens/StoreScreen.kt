@@ -131,6 +131,7 @@ fun StoreScreen(
     onOpenInstalledGame: (Long) -> Unit,
     onSwitchTab: (String) -> Unit,
     onConsumeInstallEvent: (Long) -> Unit = {},
+    hasActiveDownloads: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -170,7 +171,7 @@ fun StoreScreen(
     }
 
     val effectiveProgressiveBlur = settings.effectiveProgressiveBlur
-    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, statusTopPx, safeBottomPx) {
+    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, statusTopPx, safeBottomPx, hasActiveDownloads) {
         JSONObject().apply {
             put("style", styleKey)
             put("theme", themeKey)
@@ -178,6 +179,7 @@ fun StoreScreen(
             put("pureBlack", pureBlack)
             put("progressiveBlur", effectiveProgressiveBlur)
             put("isEmbedded", true)
+            put("hasActiveDownloads", hasActiveDownloads)
             put("topInsetPx", (statusTopPx / density.density).toInt())
             put("bottomInsetPx", (safeBottomPx / density.density).toInt())
         }.toString()

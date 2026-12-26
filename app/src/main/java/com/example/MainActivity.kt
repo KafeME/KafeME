@@ -469,6 +469,7 @@ private fun KafeMEApp(
                                 onDownloadStoreGame = viewModel::downloadAndInstallStoreGame,
                                 onOpenInstalledGame = viewModel::launchGameById,
                                 onConsumeInstallEvent = viewModel::consumeStoreInstallEvent,
+                                hasActiveDownloads = activeDownloads.isNotEmpty(),
                                 onSwitchTab = { tabName ->
                                     when (tabName) {
                                         "home" -> viewModel.selectTab(MainTab.HOME)
@@ -572,7 +573,7 @@ private fun KafeMEApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (activeDownloads.isNotEmpty() && session == null && customizerMode == null && settingsPage != SettingsSubPage.UPDATE_INFO) 144.dp else 92.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = if (activeDownloads.isNotEmpty() && session == null && customizerMode == null && settingsPage != SettingsSubPage.UPDATE_INFO) 150.dp else 92.dp, start = 16.dp, end = 16.dp)
             )
 
             // Floating swipeable downloads pill positioned right above the bottom navbar

@@ -698,12 +698,28 @@ html[data-theme="light"] .linked-symbian-heading {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 16px;
-  border: 1px solid rgba(46, 229, 157, 0.32);
-  background: linear-gradient(120deg, rgba(46, 229, 157, 0.09) 0%, rgba(99, 102, 241, 0.08) 55%, rgba(236, 72, 153, 0.10) 100%);
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(120deg, rgba(46, 229, 157, 0.24) 0%, rgba(75, 124, 243, 0.22) 48%, rgba(236, 72, 153, 0.26) 100%) padding-box,
+    linear-gradient(#14161f, #14161f) padding-box,
+    linear-gradient(110deg, #2ee59d 0%, #4b7cf3 48%, #ec4899 100%) border-box;
+  box-shadow:
+    -4px 2px 14px rgba(46, 229, 157, 0.16),
+    4px 2px 14px rgba(236, 72, 153, 0.16);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: transform var(--transition-fast), border-color var(--transition-fast);
+  transition: transform var(--transition-fast), box-shadow 220ms ease;
+}
+
+html[data-theme="light"] .linked-symbian-card {
+  background:
+    linear-gradient(120deg, rgba(16, 185, 129, 0.10) 0%, rgba(99, 102, 241, 0.09) 52%, rgba(219, 39, 119, 0.10) 100%) padding-box,
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(110deg, #10b981 0%, #4f46e5 50%, #db2777 100%) border-box;
+  box-shadow:
+    -2px 2px 10px rgba(16, 185, 129, 0.12),
+    2px 2px 10px rgba(219, 39, 119, 0.12);
 }
 
 .linked-symbian-card:active {
@@ -1816,6 +1832,11 @@ html[data-style="kafeme"] .seg-btn.active {
   max-width: calc(100vw - 32px);
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: bottom 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-active-downloads="true"] .toast {
+  bottom: calc(var(--safe-bottom) + 54px);
 }
 
 /* ==========================================================================

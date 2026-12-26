@@ -197,6 +197,11 @@
     if (typeof cfg.bottomInsetPx === 'number' && cfg.bottomInsetPx >= 0) {
       document.documentElement.style.setProperty('--safe-bottom', `${cfg.bottomInsetPx}px`);
     }
+    if (typeof cfg.hasActiveDownloads === 'boolean') {
+      state.hasActiveDownloads = cfg.hasActiveDownloads;
+      document.documentElement.dataset.activeDownloads =
+        (state.hasActiveDownloads || state.downloadingKeys.size > 0) ? 'true' : 'false';
+    }
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
@@ -914,7 +919,6 @@
       }
       state.downloadingKeys.add(key);
       renderAll();
-      showToast(`Downloading ${game.title}${isSymbian ? ' (Symbian)' : ` (${variant.resolution.replace('x', '×')})`}…`);
       try {
         window.KafeMEBridge.downloadGame(JSON.stringify({
           gameId: game.id,
@@ -944,7 +948,6 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      showToast(`Downloading ${variant.fileName || game.title}…`);
     }
   }
 

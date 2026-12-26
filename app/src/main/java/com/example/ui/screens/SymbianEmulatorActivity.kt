@@ -33,14 +33,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
@@ -60,12 +67,17 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -77,11 +89,13 @@ import com.example.data.model.J2meGame
 import com.example.data.model.ResolutionProfile
 import com.example.engine.AmbientPalette
 import com.example.engine.J2meKeyCode
+import com.example.engine.shader.ShaderPreset
 import com.example.engine.symbian.SymbianDeviceManager
 import com.example.ui.components.EmulatorKeyboardOverlay
 import com.example.ui.components.GameLaunchOverlay
 import com.example.ui.components.LandscapeLeftControlPanel
 import com.example.ui.components.LandscapeRightControlPanel
+import com.example.ui.components.LiquidGlassMenuMorphState
 import com.example.ui.components.PortraitControlDeck
 import com.example.ui.components.rememberLiquidGlassMenuMorphState
 import com.example.ui.components.rememberResolvedControlTheme
@@ -92,6 +106,10 @@ import com.example.ui.theme.liquidGlassSurface
 import com.github.eka2l1.emu.Emulator
 import com.github.eka2l1.emu.Keycode
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Headless Symbian game runtime activity powered by EKA2L1.
@@ -130,12 +148,16 @@ class SymbianEmulatorActivity : ComponentActivity() {
     private val launched = AtomicBoolean(false)
     @Volatile
     private var pendingSurface: Triple<android.view.Surface, Int, Int>? = null
+    @Volatile
+    private var activeUid: Long = 0L
     private val keyLock = Any()
     private val heldNativeCounts = HashMap<Int, Int>()
     private val activeGamepadKeys = HashMap<Int, List<Int>>()
     private val activeRawKeys = HashMap<Int, List<Int>>()
 
     private var pressedUiKeys by mutableStateOf<Set<Int>>(emptySet())
+    private var activeShaderPreset by mutableStateOf(ShaderPreset.PIXEL_PERFECT)
+    private var integerScalingEnabled = false
     private var launchStatus by mutableStateOf("Preparing Nokia N95…")
     private var launchError by mutableStateOf<String?>(null)
     private var isLaunching by mutableStateOf(true)
@@ -153,6 +175,8 @@ class SymbianEmulatorActivity : ComponentActivity() {
         val iconPath = intent.getStringExtra(EXTRA_ICON)
         val isLandscape = intent.getBooleanExtra(EXTRA_LANDSCAPE, false)
         val settings = EmulatorSettings.fromJson(intent.getStringExtra(EXTRA_SETTINGS_JSON))
+        activeShaderPreset = settings.shaderPreset
+        integerScalingEnabled = settings.integerPixelScaling
 
         requestedOrientation = if (isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -187,6 +211,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 SymbianHeadlessScreen(
                     game = stubGame,
                     settings = settings,
+                    activeShaderPreset = activeShaderPreset,
                     pressedKeys = pressedUiKeys,
                     isLaunching = isLaunching,
                     launchStatus = launchStatus,
@@ -212,6 +237,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
                     onGamepadKeyUp = { code -> dispatchGamepadKey(code, pressed = false) },
                     onRawKeyDown = { code -> dispatchRawKey(code, pressed = true) },
                     onRawKeyUp = { code -> dispatchRawKey(code, pressed = false) },
+                    onSelectShaderPreset = { preset -> applyLiveShaderPreset(preset) },
                     onSaveState = { saveSymbianState() },
                     onLoadState = { loadLatestSymbianState() },
                     onRequestExit = {
@@ -340,6 +366,32 @@ class SymbianEmulatorActivity : ComponentActivity() {
         }
     }
 
+    private fun applyLiveShaderPreset(preset: ShaderPreset) {
+        activeShaderPreset = preset
+        val uidSnapshot = activeUid
+        Thread({
+            SymbianDeviceManager.applyGlobalDisplayConfig(this, preset, integerScalingEnabled)
+            if (uidSnapshot != 0L) {
+                SymbianDeviceManager.applyAppShaderConfig(this, uidSnapshot, preset)
+            }
+            if (Emulator.isInitialized()) {
+                runCatching { Emulator.loadConfig() }
+                if (uidSnapshot != 0L) {
+                    runCatching { Emulator.updateAppSetting(uidSnapshot.toInt()) }
+                }
+            }
+            runOnUiThread {
+                val mapped = SymbianDeviceManager.mapShaderPresetToSymbian(preset).filterShaderName
+                val note = if (mapped.isNotEmpty()) {
+                    "Shader: ${preset.label} ($mapped) — relaunch if unchanged"
+                } else {
+                    "Shader: ${preset.label}"
+                }
+                Toast.makeText(this, note, Toast.LENGTH_SHORT).show()
+            }
+        }, "KafeME-SymbianShader").start()
+    }
+
     private fun saveSymbianState() {
         if (!Emulator.isInitialized()) return
         Thread({
@@ -373,6 +425,12 @@ class SymbianEmulatorActivity : ComponentActivity() {
                         isLaunching = true
                     }
                     return@Thread
+                }
+
+                // Apply display filter & integer-scaling preferences to config.yml before booting EKA2L1.
+                SymbianDeviceManager.applyGlobalDisplayConfig(this, activeShaderPreset, integerScalingEnabled)
+                if (uid != 0L) {
+                    SymbianDeviceManager.applyAppShaderConfig(this, uid, activeShaderPreset)
                 }
 
                 runOnUiThread { launchStatus = "Booting Nokia N95…" }
@@ -414,6 +472,11 @@ class SymbianEmulatorActivity : ComponentActivity() {
                     }
                     return@Thread
                 }
+
+                activeUid = resolvedUid
+                // Ensure per-app compat/<UID_HEX>.yml carries the selected upscale shader before launch.
+                SymbianDeviceManager.applyAppShaderConfig(this, resolvedUid, activeShaderPreset)
+                runCatching { Emulator.updateAppSetting(resolvedUid.toInt()) }
 
                 runOnUiThread { launchStatus = "Launching…" }
                 Emulator.setScreenParams(AndroidColor.BLACK, 100, 1, 0, "", 0f, true)
@@ -458,6 +521,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
 private fun SymbianHeadlessScreen(
     game: J2meGame,
     settings: EmulatorSettings,
+    activeShaderPreset: ShaderPreset,
     pressedKeys: Set<Int>,
     isLaunching: Boolean,
     launchStatus: String,
@@ -468,6 +532,7 @@ private fun SymbianHeadlessScreen(
     onGamepadKeyUp: (Int) -> Unit,
     onRawKeyDown: (Int) -> Unit,
     onRawKeyUp: (Int) -> Unit,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
     onSaveState: () -> Unit,
     onLoadState: () -> Unit,
     onRequestExit: () -> Unit
@@ -684,10 +749,42 @@ private fun SymbianHeadlessScreen(
             onDismiss = { showKeyboard = false }
         )
 
-        if (showQuickMenu) {
-            SymbianQuickMenuOverlay(
+        if (liquid) {
+            LiquidGlassSymbianQuickMenuOverlay(
+                visible = showQuickMenu,
+                morphState = menuMorphState,
+                isLandscape = isLandscapeGame,
+                anchorRectInRoot = menuAnchorRect,
+                rootBoundsInRoot = rootBounds,
+                anchorIconTint = resolvedTheme.onButton,
                 gameTitle = game.title,
-                liquid = liquid,
+                activeShaderPreset = activeShaderPreset,
+                onSelectShaderPreset = { preset ->
+                    showQuickMenu = false
+                    onSelectShaderPreset(preset)
+                },
+                onSaveState = {
+                    showQuickMenu = false
+                    onSaveState()
+                },
+                onLoadState = {
+                    showQuickMenu = false
+                    onLoadState()
+                },
+                onExit = {
+                    showQuickMenu = false
+                    onRequestExit()
+                },
+                onDismiss = { showQuickMenu = false }
+            )
+        } else if (showQuickMenu) {
+            SymbianQuickMenuDialog(
+                gameTitle = game.title,
+                activeShaderPreset = activeShaderPreset,
+                onSelectShaderPreset = { preset ->
+                    showQuickMenu = false
+                    onSelectShaderPreset(preset)
+                },
                 onSaveState = {
                     showQuickMenu = false
                     onSaveState()
@@ -745,22 +842,414 @@ private fun SymbianSurfaceViewport(
     )
 }
 
+private val SYMBIAN_MENU_SHADERS = listOf(
+    ShaderPreset.PIXEL_PERFECT,
+    ShaderPreset.BILINEAR,
+    ShaderPreset.SHARP_BILINEAR,
+    ShaderPreset.XBR_PIXEL_ART,
+    ShaderPreset.HQ_SMOOTH,
+    ShaderPreset.RETRO_VIVID,
+    ShaderPreset.LCD_TFT_GRID,
+    ShaderPreset.CRT_SCANLINES
+)
+
+private fun shaderBadgeColors(preset: ShaderPreset): Pair<Color, Color> = when (preset) {
+    ShaderPreset.PIXEL_PERFECT -> Color(0xFF4F9CFF) to Color(0xFF226BFF)
+    ShaderPreset.BILINEAR -> Color(0xFF60A5FA) to Color(0xFF3B82F6)
+    ShaderPreset.SHARP_BILINEAR -> Color(0xFF38BDF8) to Color(0xFF0284C7)
+    ShaderPreset.XBR_PIXEL_ART -> Color(0xFFC86BF5) to Color(0xFF9A3CD4)
+    ShaderPreset.HQ_SMOOTH -> Color(0xFF818CF8) to Color(0xFF4F46E5)
+    ShaderPreset.RETRO_VIVID -> Color(0xFF44DF6B) to Color(0xFF24B347)
+    ShaderPreset.LCD_TFT_GRID -> Color(0xFFFBBF24) to Color(0xFFD97706)
+    ShaderPreset.CRT_SCANLINES -> Color(0xFF98989D) to Color(0xFF636366)
+    ShaderPreset.CUSTOM_GLSL -> Color(0xFFF472B6) to Color(0xFFDB2777)
+}
+
+/**
+ * Shared-geometry Liquid Glass Quick Menu overlay matching J2ME's exact two-phase droplet morph
+ * animation (`height` stretches first into a glossy vertical capsule, then `width` blooms out;
+ * closing reverses) and iOS-style rounded-square gradient icon badges.
+ */
 @Composable
-private fun SymbianQuickMenuOverlay(
+private fun LiquidGlassSymbianQuickMenuOverlay(
+    visible: Boolean,
+    morphState: LiquidGlassMenuMorphState,
+    isLandscape: Boolean,
+    anchorRectInRoot: Rect?,
+    rootBoundsInRoot: Rect?,
+    anchorIconTint: Color,
     gameTitle: String,
-    liquid: Boolean,
+    activeShaderPreset: ShaderPreset,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
     onSaveState: () -> Unit,
     onLoadState: () -> Unit,
     onExit: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (!morphState.isMounted) return
+
     val isDark = LocalIsDarkTheme.current
-    if (!liquid) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(gameTitle, maxLines = 1) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val density = LocalDensity.current
+    val hProg = morphState.heightProgress
+    val wProg = morphState.widthProgress
+    val pProg = morphState.posProgress
+
+    val clampedH = hProg.coerceIn(0f, 1f)
+    val clampedW = wProg.coerceIn(0f, 1f)
+
+    val morphEnergy = (abs(clampedH - clampedW) * 1.75f + sin(clampedH * PI).toFloat() * 0.42f)
+        .coerceIn(0f, 1f)
+    val liveClarity = (0.24f + morphEnergy * 0.24f).coerceIn(0.20f, 0.50f)
+    val contentAlpha = ((minOf(clampedW, clampedH) - 0.34f) / 0.52f).coerceIn(0f, 1f)
+    val dotsAlpha = (1f - maxOf(clampedH, clampedW) * 3.1f).coerceIn(0f, 1f)
+    val scrimAlpha = (if (isDark) 0.44f else 0.24f) * clampedH
+
+    var showShaders by remember(visible) { mutableStateOf(false) }
+
+    val shaderLabel: (ShaderPreset) -> String = { preset ->
+        val mapped = SymbianDeviceManager.mapShaderPresetToSymbian(preset).filterShaderName
+        if (mapped.isNotEmpty()) "${preset.label} ($mapped)" else preset.label
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val containerW = maxWidth
+        val containerH = maxHeight
+
+        val anchorW = if (anchorRectInRoot != null && anchorRectInRoot.width > 0f) {
+            with(density) { anchorRectInRoot.width.toDp() }.coerceIn(40.dp, 64.dp)
+        } else {
+            48.dp
+        }
+        val anchorH = if (anchorRectInRoot != null && anchorRectInRoot.height > 0f) {
+            with(density) { anchorRectInRoot.height.toDp() }.coerceIn(40.dp, 64.dp)
+        } else {
+            48.dp
+        }
+        val anchorCenterX = if (anchorRectInRoot != null && rootBoundsInRoot != null) {
+            with(density) { (anchorRectInRoot.center.x - rootBoundsInRoot.left).toDp() }
+        } else {
+            if (isLandscape) containerW * 0.14f else containerW * 0.42f
+        }
+        val anchorCenterY = if (anchorRectInRoot != null && rootBoundsInRoot != null) {
+            with(density) { (anchorRectInRoot.center.y - rootBoundsInRoot.top).toDp() }
+        } else {
+            if (isLandscape) 36.dp else containerH * 0.62f
+        }
+
+        val targetW = if (isLandscape) {
+            (containerW - 48.dp).coerceIn(280.dp, 404.dp)
+        } else {
+            (containerW - 36.dp).coerceIn(280.dp, 384.dp)
+        }
+        val targetH = if (showShaders) {
+            if (isLandscape) (containerH - 28.dp).coerceIn(240.dp, 340.dp)
+            else (containerH - 120.dp).coerceIn(360.dp, 500.dp)
+        } else {
+            if (isLandscape) (containerH - 48.dp).coerceIn(220.dp, 300.dp)
+            else 316.dp
+        }
+        val targetCenterX = containerW / 2f
+        val targetCenterY = containerH / 2f
+
+        val liveW = (anchorW + (targetW - anchorW) * wProg)
+            .coerceIn(anchorW * 0.90f, (containerW - 12.dp).coerceAtLeast(anchorW))
+        val liveH = (anchorH + (targetH - anchorH) * hProg)
+            .coerceIn(anchorH * 0.90f, (containerH - 12.dp).coerceAtLeast(anchorH))
+        val liveCenterX = anchorCenterX + (targetCenterX - anchorCenterX) * pProg
+        val liveCenterY = anchorCenterY + (targetCenterY - anchorCenterY) * pProg
+
+        val liveLeftPx = with(density) { (liveCenterX - liveW / 2f).toPx() }
+        val liveTopPx = with(density) { (liveCenterY - liveH / 2f).toPx() }
+
+        val startCorner = minOf(anchorW, anchorH) / 2f
+        val capsuleBoost = (14f * morphEnergy).dp
+        val liveCorner = (startCorner + (30.dp - startCorner) * clampedW + capsuleBoost)
+            .coerceAtMost(minOf(liveW, liveH) / 2f)
+        val liveShape = RoundedCornerShape(liveCorner)
+        val dividerColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFC6C6CC)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = scrimAlpha))
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(liveLeftPx.roundToInt(), liveTopPx.roundToInt()) }
+                .size(width = liveW, height = liveH)
+                .liquidGlassSurface(
+                    shape = liveShape,
+                    isElevated = true,
+                    lensClarity = liveClarity,
+                    borderWidth = (1.15f + 0.35f * morphEnergy).dp
+                )
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (morphEnergy > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = (if (isDark) 0.17f else 0.30f) * morphEnergy),
+                                    0.38f to Color.White.copy(alpha = (if (isDark) 0.04f else 0.08f) * morphEnergy),
+                                    0.78f to Color.Transparent,
+                                    1.0f to Color.White.copy(alpha = (if (isDark) 0.08f else 0.14f) * morphEnergy)
+                                )
+                            )
+                        )
+                )
+            }
+
+            if (contentAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .requiredSize(width = targetW, height = targetH)
+                        .graphicsLayer {
+                            alpha = contentAlpha
+                            val scale = 0.93f + 0.07f * contentAlpha
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (showShaders) "Display Shader" else gameTitle,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.25).sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (showShaders) "Choose EKA2L1 upscale filter" else "Symbian S60v3 · Nokia N95",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            if (showShaders) {
+                                SYMBIAN_MENU_SHADERS.forEachIndexed { idx, preset ->
+                                    val selected = preset == activeShaderPreset
+                                    val (topCol, botCol) = shaderBadgeColors(preset)
+                                    LiquidGlassSymbianIconRow(
+                                        icon = if (selected) Icons.Rounded.Check else Icons.Rounded.AutoAwesome,
+                                        label = shaderLabel(preset),
+                                        tintTop = topCol,
+                                        tintBottom = botCol,
+                                        textColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        onClick = { onSelectShaderPreset(preset) }
+                                    )
+                                    if (idx < SYMBIAN_MENU_SHADERS.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 42.dp),
+                                            thickness = 0.65.dp,
+                                            color = dividerColor
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 42.dp),
+                                    thickness = 0.65.dp,
+                                    color = dividerColor
+                                )
+                                LiquidGlassSymbianIconRow(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    label = "Back",
+                                    tintTop = Color(0xFF98989D),
+                                    tintBottom = Color(0xFF636366),
+                                    onClick = { showShaders = false }
+                                )
+                            } else {
+                                LiquidGlassSymbianIconRow(
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    label = "Shader: ${activeShaderPreset.label}",
+                                    tintTop = Color(0xFFC86BF5),
+                                    tintBottom = Color(0xFF9A3CD4),
+                                    onClick = { showShaders = true }
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 42.dp),
+                                    thickness = 0.65.dp,
+                                    color = dividerColor
+                                )
+                                LiquidGlassSymbianIconRow(
+                                    icon = Icons.Rounded.Save,
+                                    label = "Save state",
+                                    tintTop = Color(0xFF44DF6B),
+                                    tintBottom = Color(0xFF24B347),
+                                    onClick = onSaveState
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 42.dp),
+                                    thickness = 0.65.dp,
+                                    color = dividerColor
+                                )
+                                LiquidGlassSymbianIconRow(
+                                    icon = Icons.Rounded.Restore,
+                                    label = "Load latest state",
+                                    tintTop = Color(0xFF40A0FF),
+                                    tintBottom = Color(0xFF0A74FF),
+                                    onClick = onLoadState
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 42.dp),
+                                    thickness = 0.65.dp,
+                                    color = dividerColor
+                                )
+                                LiquidGlassSymbianIconRow(
+                                    icon = Icons.AutoMirrored.Rounded.ExitToApp,
+                                    label = "Exit to library",
+                                    tintTop = Color(0xFFFF5A52),
+                                    tintBottom = Color(0xFFD92B22),
+                                    textColor = MaterialTheme.colorScheme.error,
+                                    onClick = onExit
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dotsAlpha > 0.005f) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = null,
+                    tint = anchorIconTint.copy(alpha = dotsAlpha),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            val iconScale = 0.78f + 0.22f * dotsAlpha
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassSymbianIconRow(
+    icon: ImageVector,
+    label: String,
+    tintTop: Color,
+    tintBottom: Color,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.verticalGradient(listOf(tintTop, tintBottom))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SymbianQuickMenuDialog(
+    gameTitle: String,
+    activeShaderPreset: ShaderPreset,
+    onSelectShaderPreset: (ShaderPreset) -> Unit,
+    onSaveState: () -> Unit,
+    onLoadState: () -> Unit,
+    onExit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showShaders by remember { mutableStateOf(false) }
+
+    val shaderLabel: (ShaderPreset) -> String = { preset ->
+        val mapped = SymbianDeviceManager.mapShaderPresetToSymbian(preset).filterShaderName
+        if (mapped.isNotEmpty()) "${preset.label} ($mapped)" else preset.label
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (showShaders) "Display Shader" else gameTitle, maxLines = 1) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showShaders) {
+                    SYMBIAN_MENU_SHADERS.forEach { preset ->
+                        val selected = preset == activeShaderPreset
+                        SymbianMenuRow(
+                            icon = if (selected) Icons.Rounded.Check else Icons.Rounded.AutoAwesome,
+                            label = shaderLabel(preset),
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            onClick = { onSelectShaderPreset(preset) }
+                        )
+                    }
+                } else {
+                    SymbianMenuRow(
+                        Icons.Rounded.AutoAwesome,
+                        "Shader: ${activeShaderPreset.label}",
+                        onClick = { showShaders = true }
+                    )
                     SymbianMenuRow(Icons.Rounded.Save, "Save state", onClick = onSaveState)
                     SymbianMenuRow(Icons.Rounded.Restore, "Load latest state", onClick = onLoadState)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -771,73 +1260,14 @@ private fun SymbianQuickMenuOverlay(
                         onClick = onExit
                     )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismiss) { Text("Close") }
             }
-        )
-        return
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = if (isDark) 0.44f else 0.24f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        val shape = RoundedCornerShape(28.dp)
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 28.dp)
-                .widthIn(max = 320.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .background(
-                    if (isDark) Color(0xFF1C1E26).copy(alpha = 0.88f)
-                    else Color(0xFFF8F9FC).copy(alpha = 0.92f)
-                )
-                .liquidGlassSurface(
-                    shape = shape,
-                    isTinted = false,
-                    isElevated = true,
-                    lensClarity = 0f,
-                    borderWidth = 1.25.dp
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .padding(vertical = 14.dp, horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = gameTitle,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-            SymbianMenuRow(Icons.Rounded.Save, "Save state", onClick = onSaveState)
-            SymbianMenuRow(Icons.Rounded.Restore, "Load latest state", onClick = onLoadState)
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                modifier = Modifier.padding(vertical = 4.dp, horizontal = 6.dp)
-            )
-            SymbianMenuRow(
-                Icons.AutoMirrored.Rounded.ExitToApp,
-                "Exit to library",
-                tint = MaterialTheme.colorScheme.error,
-                onClick = onExit
-            )
+        },
+        confirmButton = {
+            TextButton(onClick = { if (showShaders) showShaders = false else onDismiss() }) {
+                Text(if (showShaders) "Back" else "Close")
+            }
         }
-    }
+    )
 }
 
 @Composable
