@@ -20,6 +20,9 @@
     <string name="settings_subtitle">Controls, Ambient Glow &amp; Engine Tuning</string>
     <string name="resolution_rejected_title">Unsupported Resolution</string>
     <string name="resolution_rejected_action">Understood</string>
+    <string name="symbian_rejected_title">Symbian ROMs Are Store-Only</string>
+    <string name="symbian_rejected_open_store">Browse Store</string>
+    <string name="symbian_rejected_dismiss">Close</string>
     <string name="action_play">Play</string>
     <string name="action_remove">Remove</string>
     <string name="action_close">Close</string>

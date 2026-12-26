@@ -171,13 +171,15 @@ fun StoreScreen(
     }
 
     val effectiveProgressiveBlur = settings.effectiveProgressiveBlur
-    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, statusTopPx, safeBottomPx, hasActiveDownloads) {
+    val showNsfw = settings.showNsfwListings
+    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, showNsfw, statusTopPx, safeBottomPx, hasActiveDownloads) {
         JSONObject().apply {
             put("style", styleKey)
             put("theme", themeKey)
             put("accentHex", accentHex ?: "")
             put("pureBlack", pureBlack)
             put("progressiveBlur", effectiveProgressiveBlur)
+            put("showNsfw", showNsfw)
             put("isEmbedded", true)
             put("hasActiveDownloads", hasActiveDownloads)
             put("topInsetPx", (statusTopPx / density.density).toInt())
@@ -324,6 +326,13 @@ fun StoreScreen(
 
             @JavascriptInterface
             fun isSymbianRomInstalled(): Boolean = SymbianDeviceManager.isN95Installed(context)
+
+            @JavascriptInterface
+            fun isSymbianRomInstalledForResolution(resolutionHint: String): Boolean =
+                SymbianDeviceManager.isDeviceInstalled(
+                    context,
+                    SymbianDeviceManager.profileForResolution(resolutionHint)
+                )
 
             @JavascriptInterface
             fun downloadGame(payloadJson: String) {

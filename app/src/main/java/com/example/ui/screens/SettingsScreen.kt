@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -200,6 +201,20 @@ fun SettingsScreen(
                         )
                     )
                 }
+                add(
+                    SettingsRowModel(
+                        id = "content_preferences",
+                        title = "Content Preferences",
+                        subtitle = if (settings.showNsfwListings) "Store • NSFW listings shown" else "Store • NSFW listings hidden",
+                        icon = Icons.Outlined.Tune,
+                        appleIcon = Icons.Rounded.Tune,
+                        appleTintTop = Color(0xFF5E5CE6),
+                        appleTintBottom = Color(0xFF3A37C8),
+                        appleTrailingValue = if (settings.showNsfwListings) "NSFW on" else "Filtered",
+                        onClick = { onOpenSubPage(SettingsSubPage.CONTENT_PREFERENCES) },
+                        testTag = "settings_row_content_preferences"
+                    )
+                )
                 add(
                     SettingsRowModel(
                         id = "game_haptics",

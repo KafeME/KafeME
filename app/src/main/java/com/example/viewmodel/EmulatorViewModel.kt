@@ -73,6 +73,7 @@ enum class CustomizerOrientation {
 
 enum class SettingsSubPage {
     APPEARANCE,
+    CONTENT_PREFERENCES,
     CONTROLS_THEME,
     SHADERS,
     ENGINE_PERFORMANCE,
@@ -143,6 +144,10 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     private val _rejectionDialog = MutableStateFlow<JarValidationResult.Rejected?>(null)
     val rejectionDialog: StateFlow<JarValidationResult.Rejected?> = _rejectionDialog.asStateFlow()
 
+    private val _symbianRejectionDialog = MutableStateFlow<com.example.data.repository.ExternalImportResult.SymbianRejected?>(null)
+    val symbianRejectionDialog: StateFlow<com.example.data.repository.ExternalImportResult.SymbianRejected?> =
+        _symbianRejectionDialog.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -184,7 +189,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         val expectedSha256: String?,
         val resolutionHint: String?,
         val vendor: String,
-        val linkedJ2meId: String?
+        val linkedJ2meId: String?,
+        val deviceProfile: com.example.engine.symbian.SymbianDeviceProfile =
+            com.example.engine.symbian.SymbianDeviceManager.profileForResolution(resolutionHint)
     )
 
     private val _pendingSymbianDownload = MutableStateFlow<PendingSymbianDownload?>(null)
@@ -251,7 +258,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             AppUpdateDownloadState.Idle -> Unit
         }
 
-        // Symbian N95 system ROM task
+        // Symbian system ROM task (N95 portrait or E71 landscape)
         if (rom.isDownloading || rom.isInstalling || !rom.errorMessage.isNullOrBlank()) {
             val status = when {
                 !rom.errorMessage.isNullOrBlank() -> com.example.data.model.ActiveDownloadStatus.ERROR
@@ -260,9 +267,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             }
             list.add(
                 com.example.data.model.ActiveDownloadItem(
-                    id = "symbian_n95_rom",
+                    id = "symbian_${rom.deviceProfile.id}_rom",
                     kind = com.example.data.model.ActiveDownloadKind.SYSTEM_ROM,
-                    fileName = rom.activeFileName.ifBlank { "Nokia N95 ROM" },
+                    fileName = rom.activeFileName.ifBlank { "${rom.deviceProfile.shortName} ROM" },
                     subtitle = rom.stageLabel,
                     bytesDownloaded = rom.downloadedBytes,
                     totalBytes = rom.totalBytes,
@@ -326,6 +333,10 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         _rejectionDialog.value = null
     }
 
+    fun dismissSymbianRejectionDialog() {
+        _symbianRejectionDialog.value = null
+    }
+
     fun clearStatusBanner() {
         _statusBanner.value = null
     }
@@ -335,11 +346,14 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             _isImportingJar.value = true
             try {
                 when (val result = repository.importJarFromUri(uri)) {
-                    is JarValidationResult.Accepted -> {
-                        _statusBanner.value = "Added ${result.title} (${result.resolution.label})"
+                    is com.example.data.repository.ExternalImportResult.Accepted -> {
+                        _statusBanner.value = "Added ${result.validation.title} (${result.validation.resolution.label})"
                     }
-                    is JarValidationResult.Rejected -> {
-                        _rejectionDialog.value = result
+                    is com.example.data.repository.ExternalImportResult.ResolutionRejected -> {
+                        _rejectionDialog.value = result.rejection
+                    }
+                    is com.example.data.repository.ExternalImportResult.SymbianRejected -> {
+                        _symbianRejectionDialog.value = result
                     }
                 }
             } finally {
@@ -371,9 +385,12 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         _morphDownloadsFromDialog.value = true
         val app = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            val romResult = com.example.engine.symbian.SymbianDeviceManager.downloadAndInstallN95(app)
+            val romResult = com.example.engine.symbian.SymbianDeviceManager.downloadAndInstallDevice(
+                app,
+                pending.deviceProfile
+            )
             if (romResult.isFailure) {
-                val msg = romResult.exceptionOrNull()?.message ?: "N95 ROM download failed"
+                val msg = romResult.exceptionOrNull()?.message ?: "${pending.deviceProfile.shortName} ROM download failed"
                 _storeInstallEvent.value = StoreInstallEvent(
                     key = pending.key,
                     status = "error",
@@ -469,7 +486,11 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 vendor = vendor,
                 linkedJ2meId = linkedJ2meId
             )
-            if (!com.example.engine.symbian.SymbianDeviceManager.isN95Installed(getApplication())) {
+            if (!com.example.engine.symbian.SymbianDeviceManager.isDeviceInstalled(
+                    getApplication(),
+                    pending.deviceProfile
+                )
+            ) {
                 _pendingSymbianDownload.value = pending
                 return
             }
@@ -673,7 +694,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
 
             _gameDownloads.update { map ->
                 val cur = map[dlId] ?: return@update map
-                map + (dlId to cur.copy(subtitle = "Installing into Nokia N95…", status = com.example.data.model.ActiveDownloadStatus.INSTALLING, progressFraction = null))
+                map + (dlId to cur.copy(subtitle = "Installing into ${pending.deviceProfile.shortName}…", status = com.example.data.model.ActiveDownloadStatus.INSTALLING, progressFraction = null))
             }
 
             val preferredRes = when (pending.resolutionHint?.trim()?.lowercase()?.replace('×', 'x')) {
@@ -688,7 +709,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 vendor = pending.vendor,
                 customIconFile = stagingIcon,
                 linkedJ2meId = pending.linkedJ2meId,
-                resolutionHint = preferredRes
+                resolutionHint = preferredRes,
+                deviceProfile = pending.deviceProfile
             )
             res.onSuccess { inserted ->
                 _storeInstallEvent.value = StoreInstallEvent(
@@ -818,8 +840,13 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
 
         if (game.isSymbian) {
             val app = getApplication<Application>()
-            if (!com.example.engine.symbian.SymbianDeviceManager.isN95Installed(app)) {
-                _statusBanner.value = "Nokia N95 Symbian ROM is required. Re-download ${game.title} from the Store."
+            val profile = if (game.resolution.isLandscape) {
+                com.example.engine.symbian.SymbianDeviceProfile.E71
+            } else {
+                com.example.engine.symbian.SymbianDeviceProfile.N95
+            }
+            if (!com.example.engine.symbian.SymbianDeviceManager.isDeviceInstalled(app, profile)) {
+                _statusBanner.value = "${profile.shortName} Symbian ROM is required. Re-download ${game.title} from the Store."
                 return
             }
             viewModelScope.launch {
@@ -1553,6 +1580,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setControlOpacity(opacity: Float) = updateSettings { it.copy(controlOpacity = opacity) }
     fun setHapticFeedback(enabled: Boolean) = updateSettings { it.copy(hapticFeedback = enabled) }
     fun setGameHaptics(enabled: Boolean) = updateSettings { it.copy(gameHaptics = enabled) }
+    fun setShowNsfwListings(enabled: Boolean) = updateSettings { it.copy(showNsfwListings = enabled) }
     fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
     fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
     fun setJoystickStyle(style: JoystickStyle) = updateSettings { it.copy(joystickStyle = style) }

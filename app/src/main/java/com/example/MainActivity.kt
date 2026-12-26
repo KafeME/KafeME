@@ -108,6 +108,7 @@ private fun KafeMEApp(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val rejectionDialog by viewModel.rejectionDialog.collectAsStateWithLifecycle()
+    val symbianRejectionDialog by viewModel.symbianRejectionDialog.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val customizerOrientation by viewModel.customizerOrientation.collectAsStateWithLifecycle()
@@ -411,6 +412,7 @@ private fun KafeMEApp(
                     onSelectTargetFps = viewModel::setTargetFps,
                     onToggleFpsCounter = viewModel::setShowFpsCounter,
                     onToggleRetroAudio = viewModel::setEnableRetroAudio,
+                    onToggleShowNsfwListings = viewModel::setShowNsfwListings,
                     updateUiState = updateUiState,
                     onOpenUpdateInfoPage = { viewModel.openSettingsSubPage(SettingsSubPage.UPDATE_INFO) },
                     onRetryUpdateCheck = { viewModel.checkForAppUpdate(force = true, allowPopup = false) },
@@ -608,10 +610,22 @@ private fun KafeMEApp(
                 )
             }
 
-            pendingSymbianDownload?.let {
+            symbianRejectionDialog?.let { rejected ->
+                com.example.ui.components.ExternalSymbianRejectedDialog(
+                    fileName = rejected.fileName,
+                    reason = rejected.reason,
+                    onOpenStore = {
+                        viewModel.dismissSymbianRejectionDialog()
+                        viewModel.selectTab(MainTab.STORE)
+                    },
+                    onDismiss = viewModel::dismissSymbianRejectionDialog
+                )
+            }
+
+            pendingSymbianDownload?.let { pending ->
                 com.example.ui.components.SymbianRomRequiredDialog(
-                    romName = com.example.engine.symbian.SymbianDeviceManager.N95_DISPLAY_NAME,
-                    romSizeLabel = "153.3 MB",
+                    romName = pending.deviceProfile.displayName,
+                    romSizeLabel = pending.deviceProfile.sizeLabel,
                     onContinue = viewModel::confirmDownloadSymbianRomAndGame,
                     onCancel = viewModel::dismissPendingSymbianDownload
                 )

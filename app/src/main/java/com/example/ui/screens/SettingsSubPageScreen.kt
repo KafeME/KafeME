@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.Check
@@ -60,7 +61,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,6 +140,7 @@ fun SettingsSubPageScreen(
     onSelectTargetFps: (Int) -> Unit,
     onToggleFpsCounter: (Boolean) -> Unit,
     onToggleRetroAudio: (Boolean) -> Unit,
+    onToggleShowNsfwListings: (Boolean) -> Unit = {},
     updateUiState: AppUpdateUiState = AppUpdateUiState(currentVersion = "1.0.0"),
     onOpenUpdateInfoPage: () -> Unit = {},
     onRetryUpdateCheck: () -> Unit = {},
@@ -146,12 +150,15 @@ fun SettingsSubPageScreen(
 ) {
     BackHandler { onBack() }
 
+    var showNsfwConfirmDialog by remember { mutableStateOf(false) }
+
     val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
     val iosSectionHeaderColor = if (isDark) Color(0xFF8E8E93) else Color(0xFF6D6D72)
     val listState = rememberLazyListState()
     val pageTitle = when (page) {
         SettingsSubPage.APPEARANCE -> "Appearance"
+        SettingsSubPage.CONTENT_PREFERENCES -> "Content Preferences"
         SettingsSubPage.CONTROLS_THEME -> "Controls theme"
         SettingsSubPage.SHADERS -> "Shaders engine"
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
@@ -1116,6 +1123,61 @@ fun SettingsSubPageScreen(
                         }
                     }
 
+                    SettingsSubPage.CONTENT_PREFERENCES -> {
+                        item(key = "content_prefs_store_header") {
+                            if (liquid) {
+                                Text(
+                                    text = "STORE",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        letterSpacing = 0.45.sp
+                                    ),
+                                    color = iosSectionHeaderColor,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Storefront,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Store",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        item(key = "content_prefs_nsfw_toggle") {
+                            SubPageSwitchCard(
+                                title = "Show NSFW listings",
+                                subtitle = "Show 18+ rated games in the Store feed, High Res tab, and search",
+                                checked = settings.showNsfwListings,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        showNsfwConfirmDialog = true
+                                    } else {
+                                        onToggleShowNsfwListings(false)
+                                    }
+                                },
+                                testTag = "switch_show_nsfw_listings"
+                            )
+                        }
+                    }
+
                     SettingsSubPage.ABOUT_KAFEME -> {
                         item(key = "about_kafeme_content") {
                             AboutKafeMeContent(
@@ -1130,6 +1192,18 @@ fun SettingsSubPageScreen(
                 }
             }
         }
+    }
+
+    if (showNsfwConfirmDialog) {
+        com.example.ui.components.NsfwListingsConfirmDialog(
+            onConfirm = {
+                showNsfwConfirmDialog = false
+                onToggleShowNsfwListings(true)
+            },
+            onGoBack = {
+                showNsfwConfirmDialog = false
+            }
+        )
     }
 }
 

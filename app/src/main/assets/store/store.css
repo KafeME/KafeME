@@ -650,6 +650,25 @@ html[data-theme="light"] .filter-chip-hires.active {
     4px 4px 16px rgba(219, 39, 119, 0.36);
 }
 
+/* Subtle 18+ pill for NSFW listings when unlocked in Content Preferences */
+.nsfw-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff453a;
+  border: 1px solid rgba(255, 69, 58, 0.35);
+}
+[data-theme="light"] .nsfw-badge {
+  background: rgba(255, 59, 48, 0.11);
+  color: #d92d20;
+  border-color: rgba(217, 45, 32, 0.32);
+}
+
 .symbian-badge {
   display: inline-flex;
   align-items: center;

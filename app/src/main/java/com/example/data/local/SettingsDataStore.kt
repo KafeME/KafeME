@@ -59,6 +59,7 @@ class SettingsDataStore(private val context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val APP_ACCENT_COLOR = intPreferencesKey("app_accent_color_argb")
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
+        val SHOW_NSFW_LISTINGS = booleanPreferencesKey("show_nsfw_listings")
 
         // Portrait control customization
         val PORTRAIT_JOY_X = floatPreferencesKey("portrait_joy_x")
@@ -160,6 +161,7 @@ class SettingsDataStore(private val context: Context) {
                 }
             },
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: false,
+            showNsfwListings = prefs[Keys.SHOW_NSFW_LISTINGS] ?: false,
             portraitLayout = portraitLayout,
             landscapeLayout = landscapeLayout
         )
@@ -205,6 +207,7 @@ class SettingsDataStore(private val context: Context) {
                 next.appAccentColorArgb or 0xFF000000.toInt()
             }
             prefs[Keys.PURE_BLACK_BACKGROUND] = next.pureBlackBackground
+            prefs[Keys.SHOW_NSFW_LISTINGS] = next.showNsfwListings
 
             val p = next.portraitLayout
             prefs[Keys.PORTRAIT_JOY_X] = p.joystickX.coerceIn(0f, 1f)

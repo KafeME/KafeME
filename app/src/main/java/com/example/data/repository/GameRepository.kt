@@ -20,6 +20,12 @@ import java.io.File
 import java.util.UUID
 import java.util.zip.ZipFile
 
+sealed class ExternalImportResult {
+    data class Accepted(val validation: JarValidationResult.Accepted) : ExternalImportResult()
+    data class ResolutionRejected(val rejection: JarValidationResult.Rejected) : ExternalImportResult()
+    data class SymbianRejected(val fileName: String, val reason: String) : ExternalImportResult()
+}
+
 class GameRepository(
     private val context: Context,
     private val gameDao: GameDao
@@ -38,41 +44,46 @@ class GameRepository(
         }
     }
 
-    suspend fun importJarFromUri(uri: Uri): JarValidationResult = withContext(Dispatchers.IO) {
+    suspend fun importJarFromUri(uri: Uri): ExternalImportResult = withContext(Dispatchers.IO) {
         val displayName = resolveDisplayName(uri) ?: "imported_game.jar"
         val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
         if (SymbianDeviceManager.isSymbianFileName(displayName) ||
             mime.contains("symbian") || mime.contains("epoc")
         ) {
-            return@withContext JarValidationResult.Rejected(
-                title = displayName,
-                detectedResolution = null,
+            return@withContext ExternalImportResult.SymbianRejected(
+                fileName = displayName,
                 reason = SymbianDeviceManager.EXTERNAL_REJECT_MESSAGE
             )
         }
         val jarsDir = File(context.filesDir, "jars").apply { mkdirs() }
-        val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
         val tempFile = File(jarsDir, "staging_${UUID.randomUUID()}.jar")
 
         try {
             val input = context.contentResolver.openInputStream(uri)
-                ?: return@withContext JarValidationResult.Rejected(
-                    title = displayName,
-                    detectedResolution = null,
-                    reason = "Unable to read the selected file from device storage."
+                ?: return@withContext ExternalImportResult.ResolutionRejected(
+                    JarValidationResult.Rejected(
+                        title = displayName,
+                        detectedResolution = null,
+                        reason = "Unable to read the selected file from device storage."
+                    )
                 )
 
             input.use { src ->
                 tempFile.outputStream().use { dst -> src.copyTo(dst) }
             }
 
-            importJarFile(tempFile, displayName, customIconFile = null, titleOverride = null)
+            when (val result = importJarFile(tempFile, displayName, customIconFile = null, titleOverride = null)) {
+                is JarValidationResult.Accepted -> ExternalImportResult.Accepted(result)
+                is JarValidationResult.Rejected -> ExternalImportResult.ResolutionRejected(result)
+            }
         } catch (e: Exception) {
             tempFile.delete()
-            JarValidationResult.Rejected(
-                title = displayName,
-                detectedResolution = null,
-                reason = "Failed to import archive: ${e.message ?: "Unexpected I/O error"}"
+            ExternalImportResult.ResolutionRejected(
+                JarValidationResult.Rejected(
+                    title = displayName,
+                    detectedResolution = null,
+                    reason = "Failed to import archive: ${e.message ?: "Unexpected I/O error"}"
+                )
             )
         }
     }
@@ -158,14 +169,17 @@ class GameRepository(
         vendor: String,
         customIconFile: File?,
         linkedJ2meId: String?,
-        resolutionHint: ResolutionProfile?
+        resolutionHint: ResolutionProfile?,
+        deviceProfile: com.example.engine.symbian.SymbianDeviceProfile =
+            SymbianDeviceManager.profileForResolution(resolutionHint?.label)
     ): Result<J2meGame> = withContext(Dispatchers.IO) {
         val iconsDir = File(context.filesDir, "icons").apply { mkdirs() }
         try {
             val outcome = SymbianDeviceManager.installGamePackage(
                 context = context,
                 packageFile = stagingPackage,
-                fallbackTitle = title
+                fallbackTitle = title,
+                profile = deviceProfile
             ).getOrElse { return@withContext Result.failure(it) }
 
             val iconPath = if (customIconFile != null && customIconFile.exists() && customIconFile.length() > 0L) {
@@ -189,11 +203,15 @@ class GameRepository(
             }
 
             stagingPackage.delete()
-            val resolvedRes = resolutionHint ?: ResolutionProfile.PORTRAIT_240X320
+            val resolvedRes = resolutionHint ?: if (deviceProfile == com.example.engine.symbian.SymbianDeviceProfile.E71) {
+                ResolutionProfile.LANDSCAPE_320X240
+            } else {
+                ResolutionProfile.PORTRAIT_240X320
+            }
             val entity = J2meGame(
                 title = title.trim().ifEmpty { outcome.appName },
                 vendor = vendor.trim().ifEmpty { "Symbian S60v3" },
-                version = "N95",
+                version = if (deviceProfile == com.example.engine.symbian.SymbianDeviceProfile.E71) "E71" else "N95",
                 midletClass = "0x${outcome.uid.toString(16).uppercase()}",
                 resolutionKey = resolvedRes.name,
                 sourceType = GameSourceType.STORE_SYMBIAN.name,

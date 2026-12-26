@@ -28,6 +28,7 @@
     theme: 'dark',   // 'dark' | 'light'
     accentHex: '',
     pureBlack: false,
+    showNsfw: false,
     isEmbedded: false,
     activeNavTab: 'store',
     heroIndex: 0,
@@ -201,6 +202,15 @@
       state.hasActiveDownloads = cfg.hasActiveDownloads;
       document.documentElement.dataset.activeDownloads =
         (state.hasActiveDownloads || state.downloadingKeys.size > 0) ? 'true' : 'false';
+    }
+    if (typeof cfg.showNsfw === 'boolean' && cfg.showNsfw !== state.showNsfw) {
+      state.showNsfw = cfg.showNsfw;
+      if (state.games.length) {
+        if (!state.showNsfw && state.activeGame && isNsfwGame(state.activeGame)) {
+          closeGameDetail();
+        }
+        renderAll();
+      }
     }
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -387,15 +397,32 @@
     return String(game?.platform || '').toLowerCase() === 'symbian';
   }
 
+  function isNsfwGame(game) {
+    if (!game) return false;
+    return Boolean(game.nsfw) || String(game.ageRating || '').trim() === '18+';
+  }
+
+  function visibleGames() {
+    return state.showNsfw ? state.games : state.games.filter((g) => !isNsfwGame(g));
+  }
+
+  function symbianDeviceLabel(variant) {
+    const res = String(variant?.resolution || '').toLowerCase().replace('×', 'x');
+    const ori = String(variant?.orientation || '').toLowerCase();
+    return (res === '320x240' || ori === 'landscape') ? 'Nokia E71' : 'Nokia N95';
+  }
+
   function findInstalledVariant(game, variant) {
     const targetTitle = normalizeTitle(game.title);
+    const targetRes = variant.resolution === '320x240' ? 'LANDSCAPE_320X240' : 'PORTRAIT_240X320';
     if (isSymbianGame(game)) {
+      const multi = (game.variants || []).length > 1;
       return state.installedGames.find((inst) => (
         String(inst.platform || '').toLowerCase() === 'symbian' &&
-        normalizeTitle(inst.title) === targetTitle
+        normalizeTitle(inst.title) === targetTitle &&
+        (!multi || !inst.resolutionKey || inst.resolutionKey === targetRes)
       ));
     }
-    const targetRes = variant.resolution === '320x240' ? 'LANDSCAPE_320X240' : 'PORTRAIT_240X320';
     return state.installedGames.find((inst) => {
       if (String(inst.platform || '').toLowerCase() === 'symbian') return false;
       const sameTitle = normalizeTitle(inst.title) === targetTitle ||
@@ -485,7 +512,7 @@
   }
 
   function renderFeatured() {
-    const j2meGames = state.games.filter((g) => !isSymbianGame(g));
+    const j2meGames = visibleGames().filter((g) => !isSymbianGame(g));
     const featured = j2meGames.filter((g) => g.featured);
     const list = featured.length ? featured : j2meGames.slice(0, 3);
     dom.featuredSection.classList.toggle('hidden', list.length === 0);
@@ -543,7 +570,7 @@
   }
 
   function renderFilterChips() {
-    const j2meCategories = [...new Set(state.games.filter((g) => !isSymbianGame(g)).map((g) => g.category).filter(Boolean))];
+    const j2meCategories = [...new Set(visibleGames().filter((g) => !isSymbianGame(g)).map((g) => g.category).filter(Boolean))];
     const resChips = [
       { key: '240x320', label: '240×320' },
       { key: '320x240', label: '320×240' },
@@ -579,10 +606,11 @@
   }
 
   function filteredCatalogGames() {
+    const pool = visibleGames();
     if (state.selectedCategory === HIGH_RES_CAT) {
-      return state.games.filter((g) => isSymbianGame(g));
+      return pool.filter((g) => isSymbianGame(g));
     }
-    return state.games.filter((g) => {
+    return pool.filter((g) => {
       if (isSymbianGame(g)) return false;
       if (state.selectedCategory !== 'All' && g.category !== state.selectedCategory) return false;
       if (state.selectedResolution !== 'all') {
@@ -598,11 +626,12 @@
     const actState = isGameDownloading(game) ? 'downloading' : (findInstalledVariant(game, v) || anyInstalled ? 'open' : 'get');
     const btnLabel = actState === 'open' ? 'OPEN' : actState === 'downloading' ? '<span class="btn-spinner"></span>' : 'GET';
     const btnCls = `get-btn${actState === 'open' ? ' open' : ''}${actState === 'downloading' ? ' downloading' : ''}`;
+    const nsfwBadge = isNsfwGame(game) ? `<span class="nsfw-badge">18+</span>` : '';
     const badges = isSymbianGame(game)
-      ? `<span class="symbian-badge">Symbian N95</span>`
+      ? `<span class="symbian-badge">Symbian ${escapeHtml((game.variants || []).length > 1 ? 'N95 / E71' : symbianDeviceLabel(v).replace('Nokia ', ''))}</span>${nsfwBadge}`
       : (game.variants || []).map((vr) => (
           `<span class="res-badge">${escapeHtml(vr.resolution.replace('x', '×'))}</span>`
-        )).join('');
+        )).join('') + nsfwBadge;
 
     return `
       <div class="app-row" data-game-id="${escapeHtml(game.id)}">
@@ -653,7 +682,7 @@
   }
 
   function renderEditorialShelf() {
-    const games = state.games.filter((g) => !isSymbianGame(g)).reverse();
+    const games = visibleGames().filter((g) => !isSymbianGame(g)).reverse();
     dom.editorialSection.classList.toggle('hidden', games.length === 0);
     dom.editorialTrack.innerHTML = games.map((g) => `
       <article class="editorial-card" data-game-id="${escapeHtml(g.id)}">
@@ -678,7 +707,7 @@
     if (!isSearching) return;
 
     // Symbian games do not appear in search — only inside the High Res tab and linked JAR pages
-    const matches = state.games.filter((g) => {
+    const matches = visibleGames().filter((g) => {
       if (isSymbianGame(g)) return false;
       const hay = [
         g.title,
@@ -793,6 +822,7 @@
       });
     });
 
+    const symDevice = symbianDeviceLabel(variant);
     dom.detailStats.innerHTML = `
       <div class="stat-cell">
         <div class="stat-label">${formatCount(game.ratingCount)} Ratings</div>
@@ -801,7 +831,7 @@
       </div>
       <div class="stat-cell">
         <div class="stat-label">Age</div>
-        <div class="stat-value">${escapeHtml(game.ageRating || '9+')}</div>
+        <div class="stat-value">${escapeHtml(game.ageRating || (isNsfwGame(game) ? '18+' : '9+'))}</div>
         <div class="stat-sub">Years Old</div>
       </div>
       <div class="stat-cell">
@@ -812,7 +842,7 @@
       <div class="stat-cell">
         <div class="stat-label">Size</div>
         <div class="stat-value" style="font-size:16px;padding-top:2px;">${formatBytes(variant.sizeBytes)}</div>
-        <div class="stat-sub">${isSymbian ? 'Nokia N95' : escapeHtml(variant.resolution.replace('x', '×'))}</div>
+        <div class="stat-sub">${isSymbian ? symDevice : escapeHtml(variant.resolution.replace('x', '×'))}</div>
       </div>
     `;
 
@@ -820,18 +850,22 @@
     if (dom.detailLinkedSymbianSection && dom.detailLinkedSymbianList) {
       const linkedSymbian = isSymbian
         ? []
-        : state.games.filter((s) => isSymbianGame(s) && s.linkedJ2meId === game.id);
+        : visibleGames().filter((s) => isSymbianGame(s) && s.linkedJ2meId === game.id);
       dom.detailLinkedSymbianSection.classList.toggle('hidden', linkedSymbian.length === 0);
-      dom.detailLinkedSymbianList.innerHTML = linkedSymbian.map((sym) => `
+      dom.detailLinkedSymbianList.innerHTML = linkedSymbian.map((sym) => {
+        const sv = preferredVariant(sym);
+        const label = (sym.variants || []).length > 1 ? 'Nokia N95 / E71' : symbianDeviceLabel(sv);
+        return `
         <button type="button" class="linked-symbian-card" data-open-symbian="${escapeHtml(sym.id)}">
           <img class="linked-symbian-icon" src="${escapeHtml(resolveAssetUrl(sym.iconUrl))}" alt="${escapeHtml(sym.title)}" />
           <div class="linked-symbian-meta">
             <div class="linked-symbian-name">${escapeHtml(sym.title)}</div>
-            <div class="linked-symbian-sub">Symbian S60v3 · Nokia N95</div>
+            <div class="linked-symbian-sub">Symbian S60v3 · ${escapeHtml(label)}</div>
           </div>
           <span class="linked-symbian-arrow" aria-hidden="true">›</span>
         </button>
-      `).join('');
+      `;
+      }).join('');
       dom.detailLinkedSymbianList.querySelectorAll('[data-open-symbian]').forEach((btn) => {
         btn.addEventListener('click', () => {
           openGameDetail(btn.dataset.openSymbian);
@@ -845,7 +879,7 @@
       `<img class="screenshot-img" src="${escapeHtml(resolveAssetUrl(src))}" alt="${escapeHtml(game.title)} preview" loading="lazy" />`
     )).join('');
 
-    dom.detailDescription.textContent = game.description || (isSymbian ? 'High Res Symbian S60v3 game powered by EKA2L1 (Nokia N95).' : 'Verified J2ME MIDP-2.0 classic ready for KafeME.');
+    dom.detailDescription.textContent = game.description || (isSymbian ? `High Res Symbian S60v3 game powered by EKA2L1 (${symDevice}).` : 'Verified J2ME MIDP-2.0 classic ready for KafeME.');
     dom.detailWhatsNewSection.classList.toggle('hidden', !game.whatsNew);
     dom.detailVersionBadge.textContent = `Version ${variant.version || '1.0'}`;
     dom.detailWhatsNew.textContent = game.whatsNew || '';
@@ -853,11 +887,12 @@
     dom.detailInfoTable.innerHTML = (isSymbian ? [
       ['Vendor', game.vendor || 'Unknown'],
       ['Category', game.category || 'Game'],
-      ['Platform', 'Symbian S60v3 (Nokia N95)'],
+      ['Platform', `Symbian S60v3 (${symDevice})`],
+      ['Resolution', `${variant.resolution.replace('x', '×')} (${variant.orientation})`],
       ['Package', variant.fileName || '—', true],
       ['Release Year', game.releaseYear || 'Classic'],
       ['Language', game.language || 'EN'],
-      ['Compatibility', 'EKA2L1 Engine (Headless N95)'],
+      ['Compatibility', `EKA2L1 Engine (Headless ${symDevice.replace('Nokia ', '')})`],
       ['SHA-256', variant.sha256 ? `${variant.sha256.slice(0, 16)}…` : '—', true],
     ] : [
       ['Vendor', game.vendor || 'Unknown'],
@@ -898,8 +933,14 @@
     if (hasBridge) {
       const key = variantKey(game, variant);
       if (state.downloadingKeys.has(key)) return;
-      if (isSymbian && typeof window.KafeMEBridge?.isSymbianRomInstalled === 'function' && !window.KafeMEBridge.isSymbianRomInstalled()) {
-        // Native Android dialog will prompt for the N95 ROM before downloading
+      const targetRes = variant.resolution || '240x320';
+      const hasRomInstalled = typeof window.KafeMEBridge?.isSymbianRomInstalledForResolution === 'function'
+        ? window.KafeMEBridge.isSymbianRomInstalledForResolution(targetRes)
+        : (typeof window.KafeMEBridge?.isSymbianRomInstalled === 'function'
+            ? window.KafeMEBridge.isSymbianRomInstalled()
+            : true);
+      if (isSymbian && !hasRomInstalled) {
+        // Native Android dialog will prompt for the required device ROM (N95 portrait / E71 landscape)
         try {
           window.KafeMEBridge.downloadGame(JSON.stringify({
             gameId: game.id,
@@ -908,7 +949,7 @@
             fileName: variant.fileName || `${game.id}.sisx`,
             downloadUrl: dlUrl,
             iconUrl: resolveAssetUrl(game.iconUrl),
-            resolution: variant.resolution || '240x320',
+            resolution: targetRes,
             expectedSha256: variant.sha256 || '',
             platform: 'symbian',
             vendor: game.vendor || '',
@@ -1237,6 +1278,6 @@
     cacheDom();
     readInitialConfig();
     wireEvents();
-    requestAnimationFrame(() => loadCatalog());
+    loadCatalog();
   });
 })();

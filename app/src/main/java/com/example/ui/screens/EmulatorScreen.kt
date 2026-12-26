@@ -2,20 +2,16 @@ package com.example.ui.screens
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
@@ -31,29 +27,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ColorLens
-import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,19 +51,16 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.model.EmulatorSettings
 import com.example.engine.AmbientEdgeFrames
 import com.example.engine.DetectedInputProfile
@@ -93,13 +74,6 @@ import com.example.ui.components.LiquidGlassMorphingQuickMenuOverlay
 import com.example.ui.components.PortraitControlDeck
 import com.example.ui.components.rememberLiquidGlassMenuMorphState
 import com.example.ui.components.rememberResolvedControlTheme
-import com.example.ui.theme.AdaptiveAppButton
-import com.example.ui.theme.AdaptiveAppCard
-import com.example.ui.theme.AdaptiveAppDialog
-import com.example.ui.theme.AdaptiveAppSwitch
-import com.example.ui.theme.AdaptiveGlassFilterChip
-import com.example.ui.theme.GlassButtonVariant
-import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.isLiquidGlassStyle
 import com.example.viewmodel.ActiveSessionUiState
 import com.example.viewmodel.GameFramePacket
@@ -489,6 +463,7 @@ private fun FpsTelemetryPill(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 private fun EmulatorQuickMenuDialog(
     gameTitle: String,
@@ -506,380 +481,101 @@ private fun EmulatorQuickMenuDialog(
     onExit: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val saveStatusText = remember(lastAutoSaveMs, settings.autoSaveEnabled) {
-        when {
-            lastAutoSaveMs != null -> {
-                val secs = ((System.currentTimeMillis() - lastAutoSaveMs) / 1000L).coerceAtLeast(0L)
-                if (secs < 5L) "Auto-saved just now" else "Auto-saved ${secs}s ago"
-            }
-            settings.autoSaveEnabled -> "Auto-save active (RMS & exit)"
-            else -> "Auto-save paused"
+    var showShaders by remember { mutableStateOf(false) }
+
+    val availableShaders = remember(settings.customShaderSource) {
+        ShaderPreset.entries.filter { preset ->
+            preset != ShaderPreset.CUSTOM_GLSL || settings.customShaderSource.isNotBlank()
+        }
+    }
+    val shaderLabel: (ShaderPreset) -> String = { preset ->
+        if (preset == ShaderPreset.CUSTOM_GLSL && settings.customShaderName.isNotBlank()) {
+            settings.customShaderName.substringBeforeLast('.')
+        } else {
+            preset.label
         }
     }
 
-    val liquid = isLiquidGlassStyle()
-    val isDark = LocalIsDarkTheme.current
-    AdaptiveAppDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = gameTitle,
-                    style = if (liquid) {
-                        MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.25).sp
-                        )
-                    } else {
-                        MaterialTheme.typography.headlineSmall
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$resolutionLabel • $saveStatusText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (liquid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = if (showShaders) "Display Shader" else gameTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                AdaptiveAppCard(
-                    shape = RoundedCornerShape(18.dp),
-                    isTinted = true,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("quick_detected_input_profile")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Gamepad,
-                            contentDescription = null,
-                            tint = if (liquid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(20.dp)
+                if (showShaders) {
+                    availableShaders.forEach { preset ->
+                        val selected = preset == settings.shaderPreset
+                        QuickMenuRow(
+                            icon = if (selected) Icons.Rounded.Check else Icons.Rounded.AutoAwesome,
+                            label = shaderLabel(preset),
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("quick_shader_${preset.name.lowercase()}"),
+                            onClick = { onSelectShaderPreset(preset) }
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Synced Input: ${inputProfile.variantLabel}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (liquid) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = inputProfile.detailSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (liquid) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (liquid) {
-                    val dividerColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFC6C6CC)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isDark) Color(0xFF262933).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            QuickMenuToggleRow(
-                                icon = Icons.Rounded.ColorLens,
-                                label = "Live Ambient Theme",
-                                checked = settings.liveAmbientTheme,
-                                onCheckedChange = onToggleLiveAmbient,
-                                switchTestTag = "quick_switch_ambient",
-                                liquid = true,
-                                appleTintTop = Color(0xFFC86BF5),
-                                appleTintBottom = Color(0xFF9A3CD4)
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-                                thickness = 0.65.dp,
-                                color = dividerColor
-                            )
-                            QuickMenuToggleRow(
-                                icon = Icons.Rounded.Save,
-                                label = "Auto-Save Progress",
-                                checked = settings.autoSaveEnabled,
-                                onCheckedChange = onToggleAutoSave,
-                                switchTestTag = "quick_switch_autosave",
-                                liquid = true,
-                                appleTintTop = Color(0xFF44DF6B),
-                                appleTintBottom = Color(0xFF24B347)
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-                                thickness = 0.65.dp,
-                                color = dividerColor
-                            )
-                            QuickMenuToggleRow(
-                                icon = Icons.Rounded.Tv,
-                                label = "Retro LCD Scanlines",
-                                checked = settings.crtScanlines,
-                                onCheckedChange = onToggleCrtScanlines,
-                                switchTestTag = "quick_switch_scanlines",
-                                liquid = true,
-                                appleTintTop = Color(0xFF98989D),
-                                appleTintBottom = Color(0xFF636366)
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 54.dp, end = 14.dp),
-                                thickness = 0.65.dp,
-                                color = dividerColor
-                            )
-                            QuickMenuToggleRow(
-                                icon = if (settings.enableRetroAudio) {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeOff
-                                },
-                                label = "Retro Tone Audio",
-                                checked = settings.enableRetroAudio,
-                                onCheckedChange = onToggleAudio,
-                                switchTestTag = "quick_switch_audio",
-                                liquid = true,
-                                appleTintTop = Color(0xFFFF5A52),
-                                appleTintBottom = Color(0xFFD92B22)
-                            )
-                        }
                     }
                 } else {
-                    QuickMenuToggleRow(
+                    QuickMenuRow(
                         icon = Icons.Rounded.AutoAwesome,
-                        label = "Live Ambient Theme",
-                        checked = settings.liveAmbientTheme,
-                        onCheckedChange = onToggleLiveAmbient,
-                        switchTestTag = "quick_switch_ambient"
+                        label = "Shader: ${shaderLabel(settings.shaderPreset)}",
+                        onClick = { showShaders = true }
                     )
-
-                    QuickMenuToggleRow(
+                    QuickMenuRow(
                         icon = Icons.Rounded.Save,
-                        label = "Auto-Save Progress",
-                        checked = settings.autoSaveEnabled,
-                        onCheckedChange = onToggleAutoSave,
-                        switchTestTag = "quick_switch_autosave"
+                        label = "Save state",
+                        modifier = Modifier.testTag("quick_save_now"),
+                        onClick = onSaveNow
                     )
-
-                    QuickMenuToggleRow(
-                        icon = Icons.Rounded.Tv,
-                        label = "Retro LCD Scanlines",
-                        checked = settings.crtScanlines,
-                        onCheckedChange = onToggleCrtScanlines,
-                        switchTestTag = "quick_switch_scanlines"
+                    QuickMenuRow(
+                        icon = Icons.Rounded.Refresh,
+                        label = "Reset game",
+                        modifier = Modifier.testTag("quick_reset_game"),
+                        onClick = onReset
                     )
-
-                    QuickMenuToggleRow(
-                        icon = if (settings.enableRetroAudio) {
-                            Icons.AutoMirrored.Rounded.VolumeUp
-                        } else {
-                            Icons.AutoMirrored.Rounded.VolumeOff
-                        },
-                        label = "Retro Tone Audio",
-                        checked = settings.enableRetroAudio,
-                        onCheckedChange = onToggleAudio,
-                        switchTestTag = "quick_switch_audio"
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    QuickMenuRow(
+                        icon = Icons.AutoMirrored.Rounded.ExitToApp,
+                        label = "Exit to library",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("quick_exit_game"),
+                        onClick = onExit
                     )
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "GPU Shader (${settings.shaderPreset.label})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val availableShaders = remember(settings.customShaderSource) {
-                        ShaderPreset.entries.filter { preset ->
-                            preset != ShaderPreset.CUSTOM_GLSL || settings.customShaderSource.isNotBlank()
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        availableShaders.forEach { preset ->
-                            val chipLabel = if (preset == ShaderPreset.CUSTOM_GLSL && settings.customShaderName.isNotBlank()) {
-                                settings.customShaderName.substringBeforeLast('.')
-                            } else {
-                                preset.label
-                            }
-                            AdaptiveGlassFilterChip(
-                                selected = settings.shaderPreset == preset,
-                                onClick = { onSelectShaderPreset(preset) },
-                                label = chipLabel,
-                                modifier = Modifier.testTag("quick_shader_${preset.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AdaptiveAppButton(
-                        onClick = onSaveNow,
-                        variant = GlassButtonVariant.TONAL_GLASS,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_save_now")
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_save_now),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    AdaptiveAppButton(
-                        onClick = onReset,
-                        variant = GlassButtonVariant.TONAL_GLASS,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_reset_game")
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_reset_game),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         },
         confirmButton = {
-            AdaptiveAppButton(
-                onClick = onExit,
-                variant = GlassButtonVariant.PRIMARY_TINTED,
-                modifier = Modifier.testTag("quick_exit_game")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_exit_game))
-            }
-        },
-        dismissButton = {
-            AdaptiveAppButton(
-                onClick = onDismiss,
-                variant = GlassButtonVariant.SUBTLE_TEXT
-            ) {
-                Text(stringResource(R.string.action_close))
+            TextButton(onClick = { if (showShaders) showShaders = false else onDismiss() }) {
+                Text(if (showShaders) "Back" else "Close")
             }
         }
     )
 }
 
 @Composable
-private fun QuickMenuToggleRow(
+private fun QuickMenuRow(
     icon: ImageVector,
     label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    switchTestTag: String,
-    liquid: Boolean = false,
-    appleTintTop: Color = Color(0xFF2896FF),
-    appleTintBottom: Color = Color(0xFF0066E6)
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(
-                horizontal = if (liquid) 12.dp else 0.dp,
-                vertical = if (liquid) 8.dp else 2.dp
-            ),
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (liquid) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Brush.verticalGradient(listOf(appleTintTop, appleTintBottom))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = if (checked) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-                modifier = Modifier.size(34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (checked) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (liquid) FontWeight.Medium else MaterialTheme.typography.titleSmall.fontWeight
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        AdaptiveAppSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            testTag = switchTestTag
-        )
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = label, color = tint, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }
 }

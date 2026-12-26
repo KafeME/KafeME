@@ -35,10 +35,13 @@ class SymbianToolService : Service() {
 
         const val MSG_INSTALL_N95 = 1
         const val MSG_INSTALL_GAME = 2
+        const val MSG_INSTALL_FIRMWARE = 3
         const val MSG_REPLY = 100
 
         const val KEY_ROM_PATH = "rom_path"
         const val KEY_RPKG_PATH = "rpkg_path"
+        const val KEY_VPL_PATH = "vpl_path"
+        const val KEY_DEVICE_PROFILE = "device_profile"
         const val KEY_PACKAGE_PATH = "package_path"
         const val KEY_FALLBACK_TITLE = "fallback_title"
 
@@ -60,6 +63,7 @@ class SymbianToolService : Service() {
             when (msg.what) {
                 MSG_INSTALL_N95 -> runOnce(replyTo) { handleInstallN95(payload) }
                 MSG_INSTALL_GAME -> runOnce(replyTo) { handleInstallGame(payload) }
+                MSG_INSTALL_FIRMWARE -> runOnce(replyTo) { handleInstallFirmware(payload) }
                 else -> sendReply(replyTo, Bundle().apply {
                     putBoolean(KEY_OK, false)
                     putString(KEY_ERROR, "Unknown Symbian tool request (${msg.what})")
@@ -144,16 +148,49 @@ class SymbianToolService : Service() {
         }
     }
 
+    private fun handleInstallFirmware(args: Bundle): Bundle {
+        val vplPath = args.getString(KEY_VPL_PATH).orEmpty()
+        val profileId = args.getString(KEY_DEVICE_PROFILE).orEmpty()
+        val profile = SymbianDeviceProfile.entries.firstOrNull { it.id == profileId } ?: SymbianDeviceProfile.E71
+        if (vplPath.isBlank() || !File(vplPath).exists()) {
+            error("Missing ${profile.shortName} VPL firmware manifest.")
+        }
+
+        Emulator.initializeForDeviceInstall(applicationContext)
+
+        // installRPKG = false invokes EKA2L1's native VPL/FPSX firmware installer.
+        val resultCode = Emulator.installDevice("", vplPath, false, false)
+        if (resultCode != Emulator.INSTALL_DEVICE_ERROR_NONE &&
+            resultCode != Emulator.INSTALL_DEVICE_ERROR_ALREADY_EXIST
+        ) {
+            error(SymbianDeviceManager.describeInstallDeviceError(resultCode, profile))
+        }
+
+        runCatching { Emulator.rescanDevices() }
+        val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
+        val fwCode = codes.firstOrNull {
+            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
+                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+        } ?: profile.firmwarePrefix
+
+        return Bundle().apply {
+            putBoolean(KEY_OK, true)
+            putString(KEY_FIRMWARE_CODE, fwCode)
+        }
+    }
+
     private fun handleInstallGame(args: Bundle): Bundle {
         val packagePath = args.getString(KEY_PACKAGE_PATH).orEmpty()
         val fallbackTitle = args.getString(KEY_FALLBACK_TITLE).orEmpty().ifBlank { "Symbian Game" }
+        val profileId = args.getString(KEY_DEVICE_PROFILE).orEmpty()
+        val profile = SymbianDeviceProfile.entries.firstOrNull { it.id == profileId } ?: SymbianDeviceProfile.N95
         val packageFile = File(packagePath)
         if (!packageFile.exists() || packageFile.length() == 0L) {
             error("Downloaded Symbian package file is missing.")
         }
 
-        // Runs in a fresh process AFTER N95 is on disk so stage_two() + os_thread start cleanly.
-        SymbianDeviceManager.ensureDeviceSelected(applicationContext)
+        // Runs in a fresh process AFTER target device is on disk so stage_two() + os_thread start cleanly.
+        SymbianDeviceManager.ensureDeviceSelected(applicationContext, profile)
 
         // IMPORTANT: Do NOT call Emulator.getAppsSafe() before installing!
         // Upstream applist_server::get_registerations() sets AL_INITED on first call and caches

@@ -419,9 +419,15 @@ class SymbianEmulatorActivity : ComponentActivity() {
     private fun bootAndLaunchGame(uid: Long, title: String) {
         Thread({
             try {
-                if (!SymbianDeviceManager.isN95Installed(this)) {
+                val isLandscapeGame = intent.getBooleanExtra(EXTRA_LANDSCAPE, false)
+                val deviceProfile = if (isLandscapeGame) {
+                    com.example.engine.symbian.SymbianDeviceProfile.E71
+                } else {
+                    com.example.engine.symbian.SymbianDeviceProfile.N95
+                }
+                if (!SymbianDeviceManager.isDeviceInstalled(this, deviceProfile)) {
                     runOnUiThread {
-                        launchError = "Nokia N95 Symbian ROM is missing. Re-download the game from the Store."
+                        launchError = "${deviceProfile.shortName} Symbian ROM is missing. Re-download the game from the Store."
                         isLaunching = true
                     }
                     return@Thread
@@ -433,8 +439,8 @@ class SymbianEmulatorActivity : ComponentActivity() {
                     SymbianDeviceManager.applyAppShaderConfig(this, uid, activeShaderPreset)
                 }
 
-                runOnUiThread { launchStatus = "Booting Nokia N95…" }
-                SymbianDeviceManager.ensureDeviceSelected(this)
+                runOnUiThread { launchStatus = "Booting ${deviceProfile.shortName}…" }
+                SymbianDeviceManager.ensureDeviceSelected(this, deviceProfile)
 
                 pendingSurface?.let { (surface, w, h) ->
                     runCatching { Emulator.surfaceChanged(surface, w, h) }
@@ -1055,7 +1061,13 @@ private fun LiquidGlassSymbianQuickMenuOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (showShaders) "Choose EKA2L1 upscale filter" else "Symbian S60v3 · Nokia N95",
+                                text = if (showShaders) {
+                                    "Choose EKA2L1 upscale filter"
+                                } else if (isLandscape) {
+                                    "Symbian S60v3 · Nokia E71"
+                                } else {
+                                    "Symbian S60v3 · Nokia N95"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

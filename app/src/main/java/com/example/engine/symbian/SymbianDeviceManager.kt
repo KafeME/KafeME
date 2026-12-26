@@ -35,9 +35,45 @@ data class SymbianShaderConfig(
     val lockUpscaleMethod: Boolean
 )
 
+enum class SymbianDeviceProfile(
+    val id: String,
+    val displayName: String,
+    val shortName: String,
+    val firmwarePrefix: String,
+    val altFirmwarePrefix: String,
+    val nameToken: String,
+    val markerFileName: String,
+    val totalBytes: Long,
+    val sizeLabel: String
+) {
+    N95(
+        id = "n95",
+        displayName = "Nokia N95 (S60v3)",
+        shortName = "Nokia N95",
+        firmwarePrefix = "RM-159",
+        altFirmwarePrefix = "RM-160",
+        nameToken = "N95",
+        markerFileName = "n95_installed.flag",
+        totalBytes = SymbianDeviceManager.TOTAL_N95_BYTES,
+        sizeLabel = "153.3 MB"
+    ),
+    E71(
+        id = "e71",
+        displayName = "Nokia E71 (S60v3 Landscape)",
+        shortName = "Nokia E71",
+        firmwarePrefix = "RM-346",
+        altFirmwarePrefix = "RM-357",
+        nameToken = "E71",
+        markerFileName = "e71_installed.flag",
+        totalBytes = SymbianDeviceManager.TOTAL_E71_BYTES,
+        sizeLabel = "100.5 MB"
+    )
+}
+
 data class SymbianRomDownloadState(
     val isDownloading: Boolean = false,
     val isInstalling: Boolean = false,
+    val deviceProfile: SymbianDeviceProfile = SymbianDeviceProfile.N95,
     val stageLabel: String = "",
     val activeFileName: String = "",
     val downloadedBytes: Long = 0L,
@@ -56,8 +92,9 @@ data class SymbianInstallOutcome(
 )
 
 /**
- * Manages the Nokia N95 (S60v3, RM-159) Symbian OS system ROM fetched on-demand
- * from KafeME/KafeME-DB, plus headless EKA2L1 device selection and game package installation.
+ * Manages the Nokia N95 (S60v3, RM-159, 240×320 Portrait) and Nokia E71 (S60v3, RM-346,
+ * 320×240 Landscape) Symbian OS system ROMs fetched on-demand from KafeME/KafeME-DB, plus
+ * headless EKA2L1 device selection and game package installation.
  *
  * Users never see or interact with EKA2L1's standalone device manager or Symbian home screen.
  */
@@ -74,10 +111,28 @@ object SymbianDeviceManager {
     const val N95_RPKG_URL =
         "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/N95%20(S60v3)/N95.RPKG"
 
+    const val E71_DISPLAY_NAME = "Nokia E71 (S60v3 Landscape)"
+    private const val E71_BASE_URL =
+        "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/E71/"
+
+    data class FirmwareFileSpec(
+        val fileName: String,
+        val sizeBytes: Long,
+        val isVpl: Boolean = false
+    )
+
+    val E71_FILES = listOf(
+        FirmwareFileSpec("RM346_0558844_210.21.006_001.vpl", 4_652L, isVpl = true),
+        FirmwareFileSpec("rm346_210.21.006_prd.c00", 67_100_767L),
+        FirmwareFileSpec("rm346_210.21.006_prd.v14", 28_475_203L),
+        FirmwareFileSpec("rm346_210.21.006.02U", 8_234_872L),
+        FirmwareFileSpec("RM346_ENO_0741.10_08wk42.a34.fpsx", 1_600_342L)
+    )
+    const val TOTAL_E71_BYTES = 4_652L + 67_100_767L + 28_475_203L + 8_234_872L + 1_600_342L
+
     const val EXTERNAL_REJECT_MESSAGE =
         "Due to complexity involved in symbian roms, only roms downloaded from store are accepted"
 
-    private const val MARKER_FILE = "n95_installed.flag"
     private val SYMBIAN_EXTENSIONS = setOf("sis", "sisx", "n-gage", "ngage")
 
     private val _downloadState = MutableStateFlow(SymbianRomDownloadState())
@@ -85,6 +140,15 @@ object SymbianDeviceManager {
 
     @Volatile
     private var cancelled = false
+
+    fun profileForResolution(resolutionHint: String?): SymbianDeviceProfile {
+        val norm = resolutionHint?.trim()?.lowercase()?.replace('×', 'x').orEmpty()
+        return if (norm == "320x240" || norm == "landscape") {
+            SymbianDeviceProfile.E71
+        } else {
+            SymbianDeviceProfile.N95
+        }
+    }
 
     fun isSymbianFileName(name: String?): Boolean {
         if (name.isNullOrBlank()) return false
@@ -95,8 +159,8 @@ object SymbianDeviceManager {
     fun getRootDir(context: Context): File =
         File(context.applicationContext.filesDir, "eka2l1")
 
-    private fun markerFile(context: Context): File =
-        File(getRootDir(context), MARKER_FILE)
+    private fun markerFile(context: Context, profile: SymbianDeviceProfile = SymbianDeviceProfile.N95): File =
+        File(getRootDir(context), profile.markerFileName)
 
     /**
      * Maps KafeME's Display [ShaderPreset] to EKA2L1's bundled GLSL ES 3.00 upscale shaders
@@ -223,16 +287,125 @@ object SymbianDeviceManager {
         file.writeText(lines.joinToString("\n", postfix = "\n"))
     }
 
+    fun isDeviceInstalled(context: Context, profile: SymbianDeviceProfile): Boolean {
+        return markerFile(context, profile).exists()
+    }
+
     /**
      * Fast disk check so the Store/UI never has to load the 31 MB native EKA2L1 library
      * just to verify whether the N95 firmware is already installed.
      */
-    fun isN95Installed(context: Context): Boolean {
-        return markerFile(context).exists()
-    }
+    fun isN95Installed(context: Context): Boolean = isDeviceInstalled(context, SymbianDeviceProfile.N95)
+
+    fun isE71Installed(context: Context): Boolean = isDeviceInstalled(context, SymbianDeviceProfile.E71)
 
     fun cancelDownload() {
         cancelled = true
+    }
+
+    suspend fun downloadAndInstallDevice(
+        context: Context,
+        profile: SymbianDeviceProfile
+    ): Result<Unit> = when (profile) {
+        SymbianDeviceProfile.N95 -> downloadAndInstallN95(context)
+        SymbianDeviceProfile.E71 -> downloadAndInstallE71(context)
+    }
+
+    /**
+     * Downloads Nokia E71 (RM-346) VPL + FPSX firmware files from KafeME-DB (reusing complete
+     * cached files on retry) and installs them silently into EKA2L1 via `:symbian_tool`.
+     */
+    suspend fun downloadAndInstallE71(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
+        val profile = SymbianDeviceProfile.E71
+        if (isDeviceInstalled(context, profile)) {
+            return@withContext Result.success(Unit)
+        }
+        cancelled = false
+        val appCtx = context.applicationContext
+        val cacheDir = File(getRootDir(appCtx), "firmware_cache/e71").apply { mkdirs() }
+        var vplFile: File? = null
+        var completedBytes = 0L
+
+        try {
+            E71_FILES.forEachIndexed { idx, spec ->
+                val target = File(cacheDir, spec.fileName)
+                val tmp = File(cacheDir, "${spec.fileName}.part")
+                if (spec.isVpl) vplFile = target
+                if (!target.exists() || target.length() != spec.sizeBytes) {
+                    val baseOffset = completedBytes
+                    _downloadState.value = SymbianRomDownloadState(
+                        isDownloading = true,
+                        deviceProfile = profile,
+                        stageLabel = "Downloading E71 firmware (${idx + 1}/${E71_FILES.size})…",
+                        activeFileName = spec.fileName,
+                        downloadedBytes = baseOffset,
+                        totalBytes = TOTAL_E71_BYTES
+                    )
+                    downloadWithProgress("$E71_BASE_URL${spec.fileName}", tmp) { fileBytes ->
+                        _downloadState.value = SymbianRomDownloadState(
+                            isDownloading = true,
+                            deviceProfile = profile,
+                            stageLabel = "Downloading E71 firmware (${idx + 1}/${E71_FILES.size})…",
+                            activeFileName = spec.fileName,
+                            downloadedBytes = (baseOffset + fileBytes.coerceAtMost(spec.sizeBytes)).coerceAtMost(TOTAL_E71_BYTES),
+                            totalBytes = TOTAL_E71_BYTES
+                        )
+                    }
+                    if (cancelled) error("Download cancelled")
+                    if (target.exists()) target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                }
+                completedBytes += spec.sizeBytes
+            }
+
+            val resolvedVpl = vplFile ?: error("E71 VPL manifest missing")
+            _downloadState.value = SymbianRomDownloadState(
+                isDownloading = false,
+                isInstalling = true,
+                deviceProfile = profile,
+                stageLabel = "Installing Nokia E71 firmware…",
+                activeFileName = profile.shortName,
+                downloadedBytes = TOTAL_E71_BYTES,
+                totalBytes = TOTAL_E71_BYTES
+            )
+
+            val reply = runInToolProcess(
+                context = appCtx,
+                what = SymbianToolService.MSG_INSTALL_FIRMWARE,
+                args = Bundle().apply {
+                    putString(SymbianToolService.KEY_VPL_PATH, resolvedVpl.absolutePath)
+                    putString(SymbianToolService.KEY_DEVICE_PROFILE, profile.id)
+                }
+            )
+            if (!reply.getBoolean(SymbianToolService.KEY_OK, false)) {
+                error(reply.getString(SymbianToolService.KEY_ERROR) ?: "Failed to install E71 Symbian firmware")
+            }
+
+            val fwCode = reply.getString(SymbianToolService.KEY_FIRMWARE_CODE).orEmpty().ifBlank { profile.firmwarePrefix }
+            markerFile(appCtx, profile).parentFile?.mkdirs()
+            markerFile(appCtx, profile).writeText(fwCode)
+
+            // Clean up temporary firmware download cache (~100.5 MB)
+            cacheDir.deleteRecursively()
+
+            _downloadState.value = SymbianRomDownloadState(deviceProfile = profile)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed installing E71 Symbian firmware", t)
+            cacheDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
+            val msg = t.message ?: "Failed to install E71 Symbian firmware"
+            _downloadState.value = SymbianRomDownloadState(
+                isDownloading = false,
+                isInstalling = false,
+                deviceProfile = profile,
+                stageLabel = "",
+                errorMessage = msg
+            )
+            Result.failure(t)
+        }
     }
 
     /**
@@ -240,7 +413,8 @@ object SymbianDeviceManager {
      * and installs them silently into EKA2L1 via the isolated `:symbian_tool` process.
      */
     suspend fun downloadAndInstallN95(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isN95Installed(context)) {
+        val profile = SymbianDeviceProfile.N95
+        if (isDeviceInstalled(context, profile)) {
             return@withContext Result.success(Unit)
         }
         cancelled = false
@@ -255,6 +429,7 @@ object SymbianDeviceManager {
             if (!romFile.exists() || romFile.length() != N95_ROM_BYTES) {
                 _downloadState.value = SymbianRomDownloadState(
                     isDownloading = true,
+                    deviceProfile = profile,
                     stageLabel = "Downloading N95 ROM (1/2)…",
                     activeFileName = "N95.ROM",
                     downloadedBytes = 0L,
@@ -264,6 +439,7 @@ object SymbianDeviceManager {
                 downloadWithProgress(N95_ROM_URL, romTmp) { fileBytes ->
                     _downloadState.value = SymbianRomDownloadState(
                         isDownloading = true,
+                        deviceProfile = profile,
                         stageLabel = "Downloading N95 ROM (1/2)…",
                         activeFileName = "N95.ROM",
                         downloadedBytes = fileBytes.coerceAtMost(N95_ROM_BYTES),
@@ -281,6 +457,7 @@ object SymbianDeviceManager {
             if (!rpkgFile.exists() || rpkgFile.length() != N95_RPKG_BYTES) {
                 _downloadState.value = SymbianRomDownloadState(
                     isDownloading = true,
+                    deviceProfile = profile,
                     stageLabel = "Downloading N95 System (2/2)…",
                     activeFileName = "N95.RPKG",
                     downloadedBytes = N95_ROM_BYTES,
@@ -290,6 +467,7 @@ object SymbianDeviceManager {
                 downloadWithProgress(N95_RPKG_URL, rpkgTmp) { fileBytes ->
                     _downloadState.value = SymbianRomDownloadState(
                         isDownloading = true,
+                        deviceProfile = profile,
                         stageLabel = "Downloading N95 System (2/2)…",
                         activeFileName = "N95.RPKG",
                         downloadedBytes = N95_ROM_BYTES + fileBytes.coerceAtMost(N95_RPKG_BYTES),
@@ -307,8 +485,9 @@ object SymbianDeviceManager {
             _downloadState.value = SymbianRomDownloadState(
                 isDownloading = false,
                 isInstalling = true,
+                deviceProfile = profile,
                 stageLabel = "Installing Nokia N95 firmware…",
-                activeFileName = "Nokia N95",
+                activeFileName = profile.shortName,
                 downloadedBytes = TOTAL_N95_BYTES,
                 totalBytes = TOTAL_N95_BYTES
             )
@@ -326,14 +505,14 @@ object SymbianDeviceManager {
             }
 
             val fwCode = reply.getString(SymbianToolService.KEY_FIRMWARE_CODE).orEmpty().ifBlank { "RM-159" }
-            markerFile(appCtx).parentFile?.mkdirs()
-            markerFile(appCtx).writeText(fwCode)
+            markerFile(appCtx, profile).parentFile?.mkdirs()
+            markerFile(appCtx, profile).writeText(fwCode)
 
             // Remove temporary download blobs after extraction to save ~154 MB
             romFile.delete()
             rpkgFile.delete()
 
-            _downloadState.value = SymbianRomDownloadState()
+            _downloadState.value = SymbianRomDownloadState(deviceProfile = profile)
             Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed installing N95 Symbian firmware", t)
@@ -343,6 +522,7 @@ object SymbianDeviceManager {
             _downloadState.value = SymbianRomDownloadState(
                 isDownloading = false,
                 isInstalling = false,
+                deviceProfile = profile,
                 stageLabel = "",
                 errorMessage = msg
             )
@@ -355,35 +535,47 @@ object SymbianDeviceManager {
     }
 
     /**
-     * Silently initializes EKA2L1 and activates the Nokia N95 (RM-159) device in the background.
-     * Should only be called inside isolated Symbian processes (`:symbian` or `:symbian_tool`).
+     * Silently initializes EKA2L1 and activates the target Symbian device (N95 portrait or E71
+     * landscape) in the background. Should only be called inside isolated Symbian processes.
      */
-    fun ensureDeviceSelected(context: Context): Int {
+    fun ensureDeviceSelected(
+        context: Context,
+        profile: SymbianDeviceProfile = SymbianDeviceProfile.N95
+    ): Int {
         Emulator.initializeHeadless(context.applicationContext)
         Emulator.rescanDevices()
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val names = runCatching { Emulator.getDevices() }.getOrNull().orEmpty()
         if (codes.isEmpty() && names.isEmpty()) {
-            markerFile(context).delete()
-            throw IllegalStateException("Nokia N95 Symbian ROM is not installed.")
+            markerFile(context, profile).delete()
+            throw IllegalStateException("${profile.shortName} Symbian ROM is not installed.")
         }
-        val n95Idx = codes.indexOfFirst { it.contains("RM-159", ignoreCase = true) || it.contains("RM-160", ignoreCase = true) }
+        val idx = codes.indexOfFirst {
+            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
+                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+        }
             .takeIf { it >= 0 }
-            ?: names.indexOfFirst { it.contains("N95", ignoreCase = true) }.takeIf { it >= 0 }
-            ?: 0
-        Emulator.setCurrentDevice(n95Idx, false)
+            ?: names.indexOfFirst { it.contains(profile.nameToken, ignoreCase = true) }.takeIf { it >= 0 }
+            ?: if (profile == SymbianDeviceProfile.E71) {
+                markerFile(context, profile).delete()
+                throw IllegalStateException("${profile.shortName} Symbian ROM is not installed.")
+            } else {
+                0
+            }
+        Emulator.setCurrentDevice(idx, false)
         Emulator.loadConfig()
-        return n95Idx
+        return idx
     }
 
     /**
-     * Installs a store-downloaded `.sis`, `.sisx`, or `.n-gage` package into the headless N95 device
-     * via the isolated `:symbian_tool` process, returning the discovered app UID and saved icon path.
+     * Installs a store-downloaded `.sis`, `.sisx`, or `.n-gage` package into the target Symbian
+     * device via the isolated `:symbian_tool` process.
      */
     suspend fun installGamePackage(
         context: Context,
         packageFile: File,
-        fallbackTitle: String
+        fallbackTitle: String,
+        profile: SymbianDeviceProfile = SymbianDeviceProfile.N95
     ): Result<SymbianInstallOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             val reply = runInToolProcess(
@@ -392,6 +584,7 @@ object SymbianDeviceManager {
                 args = Bundle().apply {
                     putString(SymbianToolService.KEY_PACKAGE_PATH, packageFile.absolutePath)
                     putString(SymbianToolService.KEY_FALLBACK_TITLE, fallbackTitle)
+                    putString(SymbianToolService.KEY_DEVICE_PROFILE, profile.id)
                 }
             )
             if (!reply.getBoolean(SymbianToolService.KEY_OK, false)) {
@@ -649,13 +842,19 @@ object SymbianDeviceManager {
         error("Too many redirects")
     }
 
-    internal fun describeInstallDeviceError(code: Int): String = when (code) {
-        Emulator.INSTALL_DEVICE_ERROR_NOT_EXIST -> "N95 ROM or RPKG file missing"
+    internal fun describeInstallDeviceError(
+        code: Int,
+        profile: SymbianDeviceProfile = SymbianDeviceProfile.N95
+    ): String = when (code) {
+        Emulator.INSTALL_DEVICE_ERROR_NOT_EXIST -> "${profile.shortName} firmware file missing"
         Emulator.INSTALL_DEVICE_ERROR_INSUFFICENT -> "Insufficient storage space"
-        Emulator.INSTALL_DEVICE_ERROR_RPKG_CORRUPT -> "N95.RPKG archive is corrupted"
-        Emulator.INSTALL_DEVICE_ERROR_DETERMINE_PRODUCT_FAIL -> "Unable to identify N95 firmware product"
-        Emulator.INSTALL_DEVICE_ERROR_ROM_FAIL_TO_COPY -> "Failed copying N95.ROM"
-        Emulator.INSTALL_DEVICE_ERROR_ROM_CORRUPTED -> "N95.ROM is corrupted"
+        Emulator.INSTALL_DEVICE_ERROR_RPKG_CORRUPT -> "${profile.shortName} RPKG archive is corrupted"
+        Emulator.INSTALL_DEVICE_ERROR_DETERMINE_PRODUCT_FAIL -> "Unable to identify ${profile.shortName} firmware product"
+        Emulator.INSTALL_DEVICE_ERROR_ROM_FAIL_TO_COPY -> "Failed copying ${profile.shortName} ROM"
+        Emulator.INSTALL_DEVICE_ERROR_ROM_CORRUPTED -> "${profile.shortName} ROM is corrupted"
+        Emulator.INSTALL_DEVICE_ERROR_VPL_FILE_INVALID -> "${profile.shortName} VPL manifest is invalid"
+        Emulator.INSTALL_DEVICE_ERROR_ROFS_CORRUPTED -> "${profile.shortName} ROFS partition is corrupted"
+        Emulator.INSTALL_DEVICE_ERROR_FPSX_CORRUPTED -> "${profile.shortName} FPSX firmware file is corrupted"
         else -> "Device install failed (code $code)"
     }
 
