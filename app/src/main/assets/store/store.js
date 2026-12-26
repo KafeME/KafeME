@@ -544,14 +544,12 @@
       { key: '320x240', label: '320×240' },
     ];
 
-    const stickyHtml = `
-      <div class="chips-sticky-group">
-        <button type="button" class="filter-chip${state.selectedCategory === 'All' ? ' active' : ''}" data-cat="All">All</button>
-        <button type="button" class="filter-chip-hires${state.selectedCategory === HIGH_RES_CAT ? ' active' : ''}" data-cat="${HIGH_RES_CAT}">High Res</button>
-      </div>
+    const leadingHtml = `
+      <button type="button" class="filter-chip${state.selectedCategory === 'All' ? ' active' : ''}" data-cat="All">All</button>
+      <button type="button" class="filter-chip-hires${state.selectedCategory === HIGH_RES_CAT ? ' active' : ''}" data-cat="${HIGH_RES_CAT}">High Res</button>
     `;
 
-    const html = stickyHtml + j2meCategories.map((cat) => (
+    const html = leadingHtml + j2meCategories.map((cat) => (
       `<button type="button" class="filter-chip${state.selectedCategory === cat ? ' active' : ''}" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`
     )).join('') + (state.selectedCategory === HIGH_RES_CAT ? '' : resChips.map((r) => (
       `<button type="button" class="filter-chip${state.selectedResolution === r.key ? ' active' : ''}" data-res="${r.key}">${r.label}</button>`

@@ -571,19 +571,6 @@ html[data-style="liquid_glass"] .inline-search-wrap {
   display: none;
 }
 
-.chips-sticky-group {
-  position: sticky;
-  left: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  padding: 4px 10px 4px 0;
-  margin: -4px 0 -4px -2px;
-  background: linear-gradient(90deg, var(--bg) 82%, transparent 100%);
-}
-
 .filter-chip {
   flex: 0 0 auto;
   border: 1px solid var(--divider);
@@ -607,7 +594,7 @@ html[data-style="liquid_glass"] .inline-search-wrap {
   border-color: transparent;
 }
 
-/* Sticky YouTube "New to you" style gradient pill for High Resolution (Symbian) */
+/* YouTube "New to you" style gradient pill for High Res (Symbian), scrolling with other chips */
 .filter-chip-hires {
   position: relative;
   flex: 0 0 auto;
@@ -615,7 +602,7 @@ html[data-style="liquid_glass"] .inline-search-wrap {
   font-weight: 700;
   letter-spacing: 0.01em;
   padding: 8px 15px;
-  border-radius: 10px;
+  border-radius: 999px;
   border: 1.5px solid transparent;
   color: #f5f7fb;
   cursor: pointer;
