@@ -62,6 +62,41 @@ public class Manager {
 	private static final String[] CAPTURE_PROTOCOLS = {"capture"};
 	private static final String[] PROTOCOLS = merge(DEVICE_PROTOCOLS, FILE_PROTOCOLS, CAPTURE_PROTOCOLS);
 
+	private static final java.util.Set<Player> ACTIVE_PLAYERS =
+			java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+	private static Player track(Player player) {
+		if (player != null) {
+			synchronized (ACTIVE_PLAYERS) {
+				ACTIVE_PLAYERS.add(player);
+			}
+		}
+		return player;
+	}
+
+	public static void closeAllPlayers() {
+		List<Player> snapshot;
+		synchronized (ACTIVE_PLAYERS) {
+			snapshot = new ArrayList<>(ACTIVE_PLAYERS);
+			ACTIVE_PLAYERS.clear();
+		}
+		for (Player p : snapshot) {
+			try {
+				if (p.getState() == Player.STARTED) {
+					p.stop();
+				}
+			} catch (Throwable ignored) {}
+			try {
+				if (p.getState() != Player.CLOSED) {
+					p.close();
+				}
+			} catch (Throwable ignored) {}
+		}
+		try {
+			ToneManager.getInstance().stopAll();
+		} catch (Throwable ignored) {}
+	}
+
 	public static Player createPlayer(String locator) throws IOException, MediaException {
 		if (locator == null) {
 			throw new IllegalArgumentException();
@@ -70,10 +105,10 @@ public class Manager {
 			for (Plugin plugin : PLUGINS) {
 				Player player = plugin.createPlayer(locator);
 				if (player != null) {
-					return player;
+					return track(player);
 				}
 			}
-			return new MicroPlayer(locator);
+			return track(new MicroPlayer(locator));
 		} else if (locator.startsWith(FILE_LOCATOR) || locator.startsWith(RESOURCE_LOCATOR)) {
 			InputStream stream = Connector.openInputStream(locator);
 			String extension = locator.substring(locator.lastIndexOf('.') + 1);
@@ -81,12 +116,12 @@ public class Manager {
 			return createPlayer(stream, type);
 		} else if (locator.startsWith(CAPTURE_AUDIO_LOCATOR) &&
 				ContextHolder.requestPermission(Manifest.permission.RECORD_AUDIO)) {
-			return new RecordPlayer(locator);
+			return track(new RecordPlayer(locator));
 		} else if ((locator.startsWith(CAPTURE_IMAGE_LOCATOR) || locator.startsWith(CAPTURE_VIDEO_LOCATOR)) &&
 				ContextHolder.requestPermission(Manifest.permission.CAMERA)) {
-			return new CameraPlayer();
+			return track(new CameraPlayer());
 		} else {
-			return new BasePlayer();
+			return track(new BasePlayer());
 		}
 	}
 
@@ -105,9 +140,9 @@ public class Manager {
 			SourceStream sourceStream = sourceStreams[0];
 			InputStream stream = new InternalSourceStream(sourceStream);
 			InternalDataSource datasource = new InternalDataSource(stream, type);
-			return new MicroPlayer(datasource);
+			return track(new MicroPlayer(datasource));
 		} else {
-			return new BasePlayer();
+			return track(new BasePlayer());
 		}
 	}
 
@@ -120,14 +155,14 @@ public class Manager {
 		for (Plugin plugin : PLUGINS) {
 			Player player = plugin.createPlayer(datasource);
 			if (player != null) {
-				return player;
+				return track(player);
 			}
 		}
 		String[] supportedTypes = PLAYBACK_CONTENT_TYPES;
 		if (type != null && Arrays.asList(supportedTypes).contains(type.toLowerCase(Locale.ROOT))) {
-			return new MicroPlayer(datasource);
+			return track(new MicroPlayer(datasource));
 		} else {
-			return new BasePlayer();
+			return track(new BasePlayer());
 		}
 	}
 

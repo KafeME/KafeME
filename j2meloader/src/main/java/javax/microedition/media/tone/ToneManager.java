@@ -109,6 +109,23 @@ public class ToneManager implements PlayerListener {
 		}
 	}
 
+	public synchronized void stopAll() {
+		Vector<Player> snapshot = new Vector<>(players);
+		players.removeAllElements();
+		for (Player p : snapshot) {
+			try {
+				if (p.getState() == Player.STARTED) {
+					p.stop();
+				}
+			} catch (Throwable ignored) {}
+			try {
+				if (p.getState() != Player.CLOSED) {
+					p.close();
+				}
+			} catch (Throwable ignored) {}
+		}
+	}
+
 	public void playerUpdate(Player player, String event, Object eventData) {
 		if (END_OF_MEDIA.equals(event) || ERROR.equals(event)) {
 			player.close();

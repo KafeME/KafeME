@@ -118,7 +118,7 @@ object SymbianDeviceManager {
 
     const val E71_DISPLAY_NAME = "Nokia E71 (S60v3 Landscape)"
     const val E71_ROM_BYTES = 18_423_808L
-    const val E71_RPKG_BYTES = 92_050_295L
+    const val E71_RPKG_BYTES = 92_050_289L
     const val TOTAL_E71_BYTES = E71_ROM_BYTES + E71_RPKG_BYTES
 
     const val E71_ROM_URL =

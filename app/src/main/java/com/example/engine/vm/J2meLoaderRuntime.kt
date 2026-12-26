@@ -518,6 +518,9 @@ class J2meLoaderRuntime(
         microActivity?.setVisible(false)
         microActivity?.setHostCallback(null)
 
+        // Immediately silence any active MIDI/WAV/MP3/tone players before shutting down MIDlet threads.
+        runCatching { javax.microedition.media.Manager.closeAllPlayers() }
+
         val instance = midletInstance
         midletInstance = null
         runCatching { LcduiCanvas.getActiveHeadlessCanvas()?.hideHeadless() }
@@ -530,6 +533,8 @@ class J2meLoaderRuntime(
             runCatching { t.join(350L) }
         }
         runCatching { MidletThread.stopAndReset() }
+        // Clean up any player created or restarted during destroyApp() / teardown.
+        runCatching { javax.microedition.media.Manager.closeAllPlayers() }
         runCatching { Display.initDisplay() }
         runCatching { LcduiCanvas.resetHeadlessState() }
         bootThread?.interrupt()
