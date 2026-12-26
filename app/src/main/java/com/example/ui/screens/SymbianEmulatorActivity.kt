@@ -82,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.model.EmulatorSettings
 import com.example.data.model.GamePlatform
 import com.example.data.model.GameSourceType
@@ -163,6 +165,8 @@ class SymbianEmulatorActivity : ComponentActivity() {
     private var isLaunching by mutableStateOf(true)
     private var showExitDialog by mutableStateOf(false)
 
+    private var isLandscapeMode = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -174,6 +178,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Symbian Game"
         val iconPath = intent.getStringExtra(EXTRA_ICON)
         val isLandscape = intent.getBooleanExtra(EXTRA_LANDSCAPE, false)
+        isLandscapeMode = isLandscape
         val settings = EmulatorSettings.fromJson(intent.getStringExtra(EXTRA_SETTINGS_JSON))
         activeShaderPreset = settings.shaderPreset
         integerScalingEnabled = settings.integerPixelScaling
@@ -183,6 +188,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+        applySystemBarsVisibility()
 
         val stubGame = J2meGame(
             title = title,
@@ -499,6 +505,31 @@ class SymbianEmulatorActivity : ComponentActivity() {
         }, "KafeME-SymbianBoot").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun applySystemBarsVisibility() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isLandscapeMode) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applySystemBarsVisibility()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applySystemBarsVisibility()
         }
     }
 

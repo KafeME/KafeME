@@ -554,20 +554,110 @@ object SymbianDeviceManager {
         _downloadState.value = SymbianRomDownloadState()
     }
 
+    private fun resolveDeviceIndexFromYaml(context: Context, profile: SymbianDeviceProfile): Int? {
+        val devicesFile = File(getRootDir(context), "devices.yml")
+        if (!devicesFile.exists()) return null
+        val entries = mutableListOf<Triple<String, String, Boolean>>() // key, model, pendingDeletion
+        var currentKey: String? = null
+        var currentModel = ""
+        var currentPendingDeletion = false
+
+        fun flush() {
+            val k = currentKey ?: return
+            if (!currentPendingDeletion) {
+                entries.add(Triple(k, currentModel, false))
+            }
+            currentKey = null
+            currentModel = ""
+            currentPendingDeletion = false
+        }
+
+        runCatching {
+            for (raw in devicesFile.readLines()) {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                val isTopLevel = !raw[0].isWhitespace()
+                if (isTopLevel) {
+                    val colon = trimmed.indexOf(':')
+                    if (colon > 0) {
+                        flush()
+                        currentKey = trimmed.substring(0, colon).trim().trim('"', '\'')
+                    }
+                } else if (currentKey != null) {
+                    val colon = trimmed.indexOf(':')
+                    if (colon > 0) {
+                        val k = trimmed.substring(0, colon).trim()
+                        val v = trimmed.substring(colon + 1).trim().trim('"', '\'')
+                        when (k) {
+                            "model" -> currentModel = v
+                            "pending-deletion" -> currentPendingDeletion = v.equals("true", ignoreCase = true)
+                        }
+                    }
+                }
+            }
+            flush()
+        }.onFailure { return null }
+
+        if (entries.isEmpty()) return null
+        return entries.indexOfFirst { (fw, _, _) ->
+            fw.contains(profile.firmwarePrefix, ignoreCase = true) ||
+                fw.contains(profile.altFirmwarePrefix, ignoreCase = true)
+        }.takeIf { it >= 0 }
+            ?: entries.indexOfFirst { (_, model, _) ->
+                model.contains(profile.nameToken, ignoreCase = true)
+            }.takeIf { it >= 0 }
+    }
+
+    private fun readConfiguredDeviceIndex(configFile: File): Int? {
+        if (!configFile.exists()) return null
+        return runCatching {
+            configFile.readLines().firstNotNullOfOrNull { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.startsWith("device:")) {
+                    trimmed.substringAfter(':').trim().toIntOrNull()
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
     /**
-     * Silently initializes EKA2L1 and activates the target Symbian device (N95 portrait or E71
-     * landscape) in the background. Should only be called inside isolated Symbian processes.
+     * Silently initializes EKA2L1 and boots directly into the target Symbian device (N95 portrait
+     * 240×320 or E71 landscape 320×240). Should only be called inside isolated Symbian processes.
+     *
+     * Upstream `state::stage_one()` mounts drives, loads ROM, and initializes `window_server` from
+     * `config.yml`'s `device` index *before* returning from `startNative(0)`. Calling
+     * `setCurrentDevice(idx, false)` afterwards only updates `devices.yml`/`config.yml` without
+     * switching the live `window_server` (causing E71 320×240 games to render into N95's 240×320
+     * framebuffer). We therefore pre-write `device: <idx>` into `config.yml` before starting.
      */
     fun ensureDeviceSelected(
         context: Context,
         profile: SymbianDeviceProfile = SymbianDeviceProfile.N95
     ): Int {
-        Emulator.initializeHeadless(context.applicationContext)
+        val appCtx = context.applicationContext
+        val configFile = File(getRootDir(appCtx), "config.yml")
+        val prevConfiguredIdx = readConfiguredDeviceIndex(configFile)
+        val preIdx = resolveDeviceIndexFromYaml(appCtx, profile)
+        if (!Emulator.isNativeStarted() && preIdx != null) {
+            runCatching {
+                val updates = linkedMapOf("device" to preIdx.toString())
+                if (prevConfiguredIdx != null && prevConfiguredIdx != preIdx) {
+                    updates["language"] = "-1"
+                }
+                upsertYamlKeys(configFile, updates)
+            }.onFailure {
+                Log.w(TAG, "Failed pre-selecting device index $preIdx in config.yml", it)
+            }
+        }
+
+        Emulator.initializeHeadless(appCtx)
         Emulator.rescanDevices()
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val names = runCatching { Emulator.getDevices() }.getOrNull().orEmpty()
         if (codes.isEmpty() && names.isEmpty()) {
-            markerFile(context, profile).delete()
+            markerFile(appCtx, profile).delete()
             throw IllegalStateException("${profile.shortName} Symbian ROM is not installed.")
         }
         val idx = codes.indexOfFirst {
@@ -577,12 +667,18 @@ object SymbianDeviceManager {
             .takeIf { it >= 0 }
             ?: names.indexOfFirst { it.contains(profile.nameToken, ignoreCase = true) }.takeIf { it >= 0 }
             ?: if (profile == SymbianDeviceProfile.E71) {
-                markerFile(context, profile).delete()
+                markerFile(appCtx, profile).delete()
                 throw IllegalStateException("${profile.shortName} Symbian ROM is not installed.")
             } else {
                 0
             }
-        Emulator.setCurrentDevice(idx, false)
+
+        if (preIdx == null || preIdx != idx) {
+            // Live fallback if devices.yml differed from loaded order: persist permanently AND
+            // trigger sys->set_device(idx) + retrieve_servers() via temporary = true.
+            Emulator.setCurrentDevice(idx, false)
+            Emulator.setCurrentDevice(idx, true)
+        }
         Emulator.loadConfig()
         return idx
     }
