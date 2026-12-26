@@ -47,14 +47,24 @@ class SymbianToolService : Service() {
 
         const val KEY_OK = "ok"
         const val KEY_ERROR = "error"
+        const val KEY_RETRYABLE = "retryable"
         const val KEY_FIRMWARE_CODE = "firmware_code"
         const val KEY_UID = "uid"
         const val KEY_APP_NAME = "app_name"
         const val KEY_ICON_PATH = "icon_path"
+
+        private const val FALLBACK_EXIT_DELAY_MS = 5_000L
+        private const val UNBIND_EXIT_DELAY_MS = 50L
     }
 
     private val busy = AtomicBoolean(false)
+    private val finishedWork = AtomicBoolean(false)
+    private val unbindExitTriggered = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val exitRunnable = Runnable {
+        runCatching { stopSelf() }
+        Process.killProcess(Process.myPid())
+    }
 
     private val incomingMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -74,11 +84,20 @@ class SymbianToolService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = incomingMessenger.binder
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (finishedWork.get() && unbindExitTriggered.compareAndSet(false, true)) {
+            mainHandler.removeCallbacks(exitRunnable)
+            mainHandler.postDelayed(exitRunnable, UNBIND_EXIT_DELAY_MS)
+        }
+        return false
+    }
+
     private fun runOnce(replyTo: Messenger?, work: () -> Bundle) {
-        if (!busy.compareAndSet(false, true)) {
+        if (!busy.compareAndSet(false, true) || unbindExitTriggered.get()) {
             sendReply(replyTo, Bundle().apply {
                 putBoolean(KEY_OK, false)
-                putString(KEY_ERROR, "Symbian installer is busy. Please try again.")
+                putBoolean(KEY_RETRYABLE, true)
+                putString(KEY_ERROR, "Symbian installer is restarting. Please try again.")
             })
             return
         }
@@ -92,11 +111,13 @@ class SymbianToolService : Service() {
                     putString(KEY_ERROR, t.message ?: t.javaClass.simpleName)
                 }
             }
+            finishedWork.set(true)
             sendReply(replyTo, reply)
-            mainHandler.postDelayed({
-                stopSelf()
-                Process.killProcess(Process.myPid())
-            }, 150L)
+            // Primary exit happens in onUnbind() after the client has received MSG_REPLY.
+            // Fallback ensures a crashed/unbound client cannot leak :symbian_tool indefinitely.
+            if (!unbindExitTriggered.get()) {
+                mainHandler.postDelayed(exitRunnable, FALLBACK_EXIT_DELAY_MS)
+            }
         }, "KafeME-SymbianTool").apply {
             isDaemon = true
             start()
@@ -118,8 +139,10 @@ class SymbianToolService : Service() {
     private fun handleInstallN95(args: Bundle): Bundle {
         val romPath = args.getString(KEY_ROM_PATH).orEmpty()
         val rpkgPath = args.getString(KEY_RPKG_PATH).orEmpty()
+        val profileId = args.getString(KEY_DEVICE_PROFILE).orEmpty()
+        val profile = SymbianDeviceProfile.entries.firstOrNull { it.id == profileId } ?: SymbianDeviceProfile.N95
         if (romPath.isBlank() || rpkgPath.isBlank()) {
-            error("Missing N95 ROM or RPKG file path.")
+            error("Missing ${profile.shortName} ROM or RPKG file path.")
         }
 
         // Accepts startNative(0) == false on first-time setup (zero devices installed yet).
@@ -129,17 +152,23 @@ class SymbianToolService : Service() {
         if (resultCode != Emulator.INSTALL_DEVICE_ERROR_NONE &&
             resultCode != Emulator.INSTALL_DEVICE_ERROR_ALREADY_EXIST
         ) {
-            error(SymbianDeviceManager.describeInstallDeviceError(resultCode))
+            error(SymbianDeviceManager.describeInstallDeviceError(resultCode, profile))
         }
 
+        runCatching { Emulator.rescanDevices() }
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val fwCode = codes.firstOrNull {
-            it.contains("RM-159", ignoreCase = true) || it.contains("RM-160", ignoreCase = true)
-        } ?: codes.firstOrNull() ?: "RM-159"
+            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
+                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+        } ?: if (profile == SymbianDeviceProfile.N95) {
+            codes.firstOrNull() ?: profile.firmwarePrefix
+        } else {
+            profile.firmwarePrefix
+        }
 
-        val n95Idx = codes.indexOfFirst { it.equals(fwCode, ignoreCase = true) }.takeIf { it >= 0 } ?: 0
-        if (codes.isNotEmpty()) {
-            runCatching { Emulator.setCurrentDevice(n95Idx, false) }
+        if (profile == SymbianDeviceProfile.N95 && codes.isNotEmpty()) {
+            val targetIdx = codes.indexOfFirst { it.equals(fwCode, ignoreCase = true) }.takeIf { it >= 0 } ?: 0
+            runCatching { Emulator.setCurrentDevice(targetIdx, false) }
         }
 
         return Bundle().apply {

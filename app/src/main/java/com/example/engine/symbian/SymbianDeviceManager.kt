@@ -1,5 +1,6 @@
 package com.example.engine.symbian
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
@@ -16,10 +18,13 @@ import com.example.engine.shader.ShaderPreset
 import com.github.eka2l1.emu.Emulator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -66,7 +71,7 @@ enum class SymbianDeviceProfile(
         nameToken = "E71",
         markerFileName = "e71_installed.flag",
         totalBytes = SymbianDeviceManager.TOTAL_E71_BYTES,
-        sizeLabel = "100.5 MB"
+        sizeLabel = "105.4 MB"
     )
 }
 
@@ -112,23 +117,14 @@ object SymbianDeviceManager {
         "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/N95%20(S60v3)/N95.RPKG"
 
     const val E71_DISPLAY_NAME = "Nokia E71 (S60v3 Landscape)"
-    private const val E71_BASE_URL =
-        "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/E71/"
+    const val E71_ROM_BYTES = 18_423_808L
+    const val E71_RPKG_BYTES = 92_050_295L
+    const val TOTAL_E71_BYTES = E71_ROM_BYTES + E71_RPKG_BYTES
 
-    data class FirmwareFileSpec(
-        val fileName: String,
-        val sizeBytes: Long,
-        val isVpl: Boolean = false
-    )
-
-    val E71_FILES = listOf(
-        FirmwareFileSpec("RM346_0558844_210.21.006_001.vpl", 4_652L, isVpl = true),
-        FirmwareFileSpec("rm346_210.21.006_prd.c00", 67_100_767L),
-        FirmwareFileSpec("rm346_210.21.006_prd.v14", 28_475_203L),
-        FirmwareFileSpec("rm346_210.21.006.02U", 8_234_872L),
-        FirmwareFileSpec("RM346_ENO_0741.10_08wk42.a34.fpsx", 1_600_342L)
-    )
-    const val TOTAL_E71_BYTES = 4_652L + 67_100_767L + 28_475_203L + 8_234_872L + 1_600_342L
+    const val E71_ROM_URL =
+        "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/E71/E71.ROM"
+    const val E71_RPKG_URL =
+        "https://raw.githubusercontent.com/KafeME/KafeME-DB/main/Device%20roms/E71/E71.RPKG"
 
     const val EXTERNAL_REJECT_MESSAGE =
         "Due to complexity involved in symbian roms, only roms downloaded from store are accepted"
@@ -312,8 +308,8 @@ object SymbianDeviceManager {
     }
 
     /**
-     * Downloads Nokia E71 (RM-346) VPL + FPSX firmware files from KafeME-DB (reusing complete
-     * cached files on retry) and installs them silently into EKA2L1 via `:symbian_tool`.
+     * Downloads E71.ROM and E71.RPKG from KafeME-DB (reusing complete cached files on retry)
+     * and installs them silently into EKA2L1 via the isolated `:symbian_tool` process.
      */
     suspend fun downloadAndInstallE71(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         val profile = SymbianDeviceProfile.E71
@@ -323,45 +319,68 @@ object SymbianDeviceManager {
         cancelled = false
         val appCtx = context.applicationContext
         val cacheDir = File(getRootDir(appCtx), "firmware_cache/e71").apply { mkdirs() }
-        var vplFile: File? = null
-        var completedBytes = 0L
+        val romFile = File(cacheDir, "E71.ROM")
+        val rpkgFile = File(cacheDir, "E71.RPKG")
+        val romTmp = File(cacheDir, "E71.ROM.part")
+        val rpkgTmp = File(cacheDir, "E71.RPKG.part")
 
         try {
-            E71_FILES.forEachIndexed { idx, spec ->
-                val target = File(cacheDir, spec.fileName)
-                val tmp = File(cacheDir, "${spec.fileName}.part")
-                if (spec.isVpl) vplFile = target
-                if (!target.exists() || target.length() != spec.sizeBytes) {
-                    val baseOffset = completedBytes
+            if (!romFile.exists() || romFile.length() != E71_ROM_BYTES) {
+                _downloadState.value = SymbianRomDownloadState(
+                    isDownloading = true,
+                    deviceProfile = profile,
+                    stageLabel = "Downloading E71 ROM (1/2)…",
+                    activeFileName = "E71.ROM",
+                    downloadedBytes = 0L,
+                    totalBytes = TOTAL_E71_BYTES
+                )
+
+                downloadWithProgress(E71_ROM_URL, romTmp) { fileBytes ->
                     _downloadState.value = SymbianRomDownloadState(
                         isDownloading = true,
                         deviceProfile = profile,
-                        stageLabel = "Downloading E71 firmware (${idx + 1}/${E71_FILES.size})…",
-                        activeFileName = spec.fileName,
-                        downloadedBytes = baseOffset,
+                        stageLabel = "Downloading E71 ROM (1/2)…",
+                        activeFileName = "E71.ROM",
+                        downloadedBytes = fileBytes.coerceAtMost(E71_ROM_BYTES),
                         totalBytes = TOTAL_E71_BYTES
                     )
-                    downloadWithProgress("$E71_BASE_URL${spec.fileName}", tmp) { fileBytes ->
-                        _downloadState.value = SymbianRomDownloadState(
-                            isDownloading = true,
-                            deviceProfile = profile,
-                            stageLabel = "Downloading E71 firmware (${idx + 1}/${E71_FILES.size})…",
-                            activeFileName = spec.fileName,
-                            downloadedBytes = (baseOffset + fileBytes.coerceAtMost(spec.sizeBytes)).coerceAtMost(TOTAL_E71_BYTES),
-                            totalBytes = TOTAL_E71_BYTES
-                        )
-                    }
-                    if (cancelled) error("Download cancelled")
-                    if (target.exists()) target.delete()
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
-                    }
                 }
-                completedBytes += spec.sizeBytes
+                if (cancelled) error("Download cancelled")
+                if (romFile.exists()) romFile.delete()
+                if (!romTmp.renameTo(romFile)) {
+                    romTmp.copyTo(romFile, overwrite = true)
+                    romTmp.delete()
+                }
             }
 
-            val resolvedVpl = vplFile ?: error("E71 VPL manifest missing")
+            if (!rpkgFile.exists() || rpkgFile.length() != E71_RPKG_BYTES) {
+                _downloadState.value = SymbianRomDownloadState(
+                    isDownloading = true,
+                    deviceProfile = profile,
+                    stageLabel = "Downloading E71 System (2/2)…",
+                    activeFileName = "E71.RPKG",
+                    downloadedBytes = E71_ROM_BYTES,
+                    totalBytes = TOTAL_E71_BYTES
+                )
+
+                downloadWithProgress(E71_RPKG_URL, rpkgTmp) { fileBytes ->
+                    _downloadState.value = SymbianRomDownloadState(
+                        isDownloading = true,
+                        deviceProfile = profile,
+                        stageLabel = "Downloading E71 System (2/2)…",
+                        activeFileName = "E71.RPKG",
+                        downloadedBytes = E71_ROM_BYTES + fileBytes.coerceAtMost(E71_RPKG_BYTES),
+                        totalBytes = TOTAL_E71_BYTES
+                    )
+                }
+                if (cancelled) error("Download cancelled")
+                if (rpkgFile.exists()) rpkgFile.delete()
+                if (!rpkgTmp.renameTo(rpkgFile)) {
+                    rpkgTmp.copyTo(rpkgFile, overwrite = true)
+                    rpkgTmp.delete()
+                }
+            }
+
             _downloadState.value = SymbianRomDownloadState(
                 isDownloading = false,
                 isInstalling = true,
@@ -374,29 +393,30 @@ object SymbianDeviceManager {
 
             val reply = runInToolProcess(
                 context = appCtx,
-                what = SymbianToolService.MSG_INSTALL_FIRMWARE,
+                what = SymbianToolService.MSG_INSTALL_N95,
                 args = Bundle().apply {
-                    putString(SymbianToolService.KEY_VPL_PATH, resolvedVpl.absolutePath)
+                    putString(SymbianToolService.KEY_ROM_PATH, romFile.absolutePath)
+                    putString(SymbianToolService.KEY_RPKG_PATH, rpkgFile.absolutePath)
                     putString(SymbianToolService.KEY_DEVICE_PROFILE, profile.id)
                 }
             )
             if (!reply.getBoolean(SymbianToolService.KEY_OK, false)) {
-                error(reply.getString(SymbianToolService.KEY_ERROR) ?: "Failed to install E71 Symbian firmware")
+                error(reply.getString(SymbianToolService.KEY_ERROR) ?: "Failed to install E71 Symbian ROM")
             }
 
             val fwCode = reply.getString(SymbianToolService.KEY_FIRMWARE_CODE).orEmpty().ifBlank { profile.firmwarePrefix }
             markerFile(appCtx, profile).parentFile?.mkdirs()
             markerFile(appCtx, profile).writeText(fwCode)
 
-            // Clean up temporary firmware download cache (~100.5 MB)
+            // Clean up temporary download cache (~105.4 MB)
             cacheDir.deleteRecursively()
 
             _downloadState.value = SymbianRomDownloadState(deviceProfile = profile)
             Result.success(Unit)
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed installing E71 Symbian firmware", t)
+            Log.e(TAG, "Failed installing E71 Symbian ROM", t)
             cacheDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
-            val msg = t.message ?: "Failed to install E71 Symbian firmware"
+            val msg = t.message ?: "Failed to install E71 Symbian ROM"
             _downloadState.value = SymbianRomDownloadState(
                 isDownloading = false,
                 isInstalling = false,
@@ -599,95 +619,173 @@ object SymbianDeviceManager {
         }
     }
 
+    private val toolMutex = Mutex()
+
+    private class ToolProcessDiedException(message: String) : IllegalStateException(message)
+
+    private fun isToolProcessAlive(context: Context): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val target = "${context.packageName}:symbian_tool"
+        return runCatching {
+            am.runningAppProcesses?.any { it.processName == target } == true
+        }.getOrDefault(false)
+    }
+
+    private suspend fun awaitToolProcessExit(context: Context, timeoutMs: Long = 8_000L) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (isToolProcessAlive(context) && System.currentTimeMillis() < deadline) {
+            delay(100L)
+        }
+    }
+
     private suspend fun runInToolProcess(
+        context: Context,
+        what: Int,
+        args: Bundle
+    ): Bundle = toolMutex.withLock {
+        val maxAttempts = 2
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            // Ensure any previous :symbian_tool instance has fully exited before binding.
+            awaitToolProcessExit(context, timeoutMs = 8_000L)
+            try {
+                val reply = runInToolProcessOnce(context, what, args)
+                if (reply.getBoolean(SymbianToolService.KEY_RETRYABLE, false) && attempt < maxAttempts) {
+                    Log.w(TAG, "Symbian tool requested retry (attempt $attempt/$maxAttempts)")
+                    awaitToolProcessExit(context, timeoutMs = 8_000L)
+                    continue
+                }
+                return@withLock reply
+            } catch (t: ToolProcessDiedException) {
+                lastError = t
+                if (attempt < maxAttempts) {
+                    Log.w(TAG, "Symbian tool exited unexpectedly (attempt $attempt/$maxAttempts); retrying cleanly")
+                    awaitToolProcessExit(context, timeoutMs = 8_000L)
+                    delay(350L)
+                    continue
+                }
+                throw t
+            }
+        }
+        throw lastError ?: IllegalStateException("Symbian runtime process exited unexpectedly during setup")
+    }
+
+    private suspend fun runInToolProcessOnce(
         context: Context,
         what: Int,
         args: Bundle
     ): Bundle {
         val processDead = CompletableDeferred<Unit>()
-        val result = suspendCancellableCoroutine<Bundle> { cont ->
-            var bound = false
-            var remoteBinder: IBinder? = null
-            var deathRecipient: IBinder.DeathRecipient? = null
+        val replyThread = HandlerThread("KafeME-SymbianReply").apply { start() }
+        val result = try {
+            suspendCancellableCoroutine<Bundle> { cont ->
+                var bound = false
+                var remoteBinder: IBinder? = null
+                var deathRecipient: IBinder.DeathRecipient? = null
 
-            val conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    val selfConn = this
-                    if (service == null) {
-                        if (cont.isActive) cont.resumeWithException(IllegalStateException("Symbian installer binder unavailable"))
-                        return
-                    }
-                    remoteBinder = service
-                    val dr = IBinder.DeathRecipient {
-                        processDead.complete(Unit)
-                        if (cont.isActive) {
-                            cont.resumeWithException(
-                                IllegalStateException("Symbian runtime process exited unexpectedly during setup")
-                            )
+                val conn = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                        val selfConn = this
+                        if (service == null) {
+                            if (cont.isActive) {
+                                cont.resumeWithException(IllegalStateException("Symbian installer binder unavailable"))
+                            }
+                            return
                         }
-                    }
-                    deathRecipient = dr
-                    try {
-                        service.linkToDeath(dr, 0)
-                    } catch (_: Throwable) {
-                        processDead.complete(Unit)
-                    }
+                        remoteBinder = service
+                        val dr = IBinder.DeathRecipient {
+                            processDead.complete(Unit)
+                            if (cont.isActive) {
+                                cont.resumeWithException(
+                                    ToolProcessDiedException("Symbian runtime process exited unexpectedly during setup")
+                                )
+                            }
+                        }
+                        deathRecipient = dr
+                        try {
+                            service.linkToDeath(dr, 0)
+                        } catch (_: Throwable) {
+                            processDead.complete(Unit)
+                            if (cont.isActive) {
+                                cont.resumeWithException(
+                                    ToolProcessDiedException("Symbian runtime process exited unexpectedly during setup")
+                                )
+                            }
+                            return
+                        }
 
-                    val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
-                        override fun handleMessage(msg: Message) {
-                            val data = Bundle(msg.data)
+                        // Deliver replies on a dedicated background thread so UI load on low-end
+                        // devices cannot delay MSG_REPLY behind binderDied().
+                        val replyMessenger = Messenger(object : Handler(replyThread.looper) {
+                            override fun handleMessage(msg: Message) {
+                                val data = Bundle(msg.data)
+                                val drRef = deathRecipient
+                                val bRef = remoteBinder
+                                if (bRef != null && drRef != null) {
+                                    runCatching { bRef.unlinkToDeath(drRef, 0) }
+                                }
+                                if (cont.isActive) cont.resume(data)
+                                if (bound) {
+                                    bound = false
+                                    runCatching { context.unbindService(selfConn) }
+                                }
+                            }
+                        })
+
+                        try {
+                            val req = Message.obtain(null, what).apply {
+                                this.data = Bundle(args)
+                                this.replyTo = replyMessenger
+                            }
+                            Messenger(service).send(req)
+                        } catch (t: Throwable) {
                             if (bound) {
                                 bound = false
                                 runCatching { context.unbindService(selfConn) }
                             }
-                            if (cont.isActive) cont.resume(data)
+                            if (cont.isActive) cont.resumeWithException(ToolProcessDiedException(t.message ?: "Symbian installer IPC failed"))
                         }
-                    })
+                    }
 
-                    try {
-                        val req = Message.obtain(null, what).apply {
-                            this.data = args
-                            this.replyTo = replyMessenger
+                    override fun onServiceDisconnected(name: ComponentName?) {
+                        processDead.complete(Unit)
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                ToolProcessDiedException("Symbian runtime process exited unexpectedly during setup")
+                            )
                         }
-                        Messenger(service).send(req)
-                    } catch (t: Throwable) {
-                        if (bound) {
-                            bound = false
-                            runCatching { context.unbindService(selfConn) }
-                        }
-                        if (cont.isActive) cont.resumeWithException(t)
                     }
                 }
 
-                override fun onServiceDisconnected(name: ComponentName?) {
+                cont.invokeOnCancellation {
+                    if (bound) {
+                        bound = false
+                        runCatching { context.unbindService(conn) }
+                    }
+                    val b = remoteBinder
+                    val dr = deathRecipient
+                    if (b != null && dr != null) {
+                        runCatching { b.unlinkToDeath(dr, 0) }
+                    }
+                }
+
+                val intent = Intent(context, SymbianToolService::class.java)
+                val flags = Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
+                bound = context.bindService(intent, conn, flags)
+                if (!bound) {
                     processDead.complete(Unit)
+                    if (cont.isActive) {
+                        cont.resumeWithException(IllegalStateException("Failed to start Symbian installer service"))
+                    }
                 }
             }
-
-            cont.invokeOnCancellation {
-                if (bound) {
-                    bound = false
-                    runCatching { context.unbindService(conn) }
-                }
-                val b = remoteBinder
-                val dr = deathRecipient
-                if (b != null && dr != null) {
-                    runCatching { b.unlinkToDeath(dr, 0) }
-                }
-            }
-
-            val intent = Intent(context, SymbianToolService::class.java)
-            bound = context.bindService(intent, conn, Context.BIND_AUTO_CREATE)
-            if (!bound) {
-                processDead.complete(Unit)
-                if (cont.isActive) {
-                    cont.resumeWithException(IllegalStateException("Failed to start Symbian installer service"))
-                }
-            }
+        } finally {
+            replyThread.quitSafely()
         }
-        // Wait briefly for the disposable :symbian_tool process to exit so the next
-        // operation always starts with a fresh EKA2L1 runtime.
-        withTimeoutOrNull(2_000L) { processDead.await() }
+        // Wait for the disposable :symbian_tool process to exit so the next operation always
+        // starts with a fresh EKA2L1 runtime.
+        withTimeoutOrNull(8_000L) { processDead.await() }
+        awaitToolProcessExit(context, timeoutMs = 4_000L)
         return result
     }
 

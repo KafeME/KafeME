@@ -986,26 +986,51 @@ private fun ActiveDownloadRowCard(
                 ActiveDownloadStatus.DOWNLOADING -> {
                     if (item.kind == ActiveDownloadKind.APP_UPDATE) {
                         IconButton(onClick = onPause, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.Pause, contentDescription = "Pause", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.Pause,
+                                contentDescription = "Pause",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                     if (item.kind != ActiveDownloadKind.GAME) {
                         IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Cancel",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
                 ActiveDownloadStatus.PAUSED -> {
                     IconButton(onClick = onResume, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = "Resume",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Cancel",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
                 ActiveDownloadStatus.ERROR -> {
                     IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
                 ActiveDownloadStatus.INSTALLING -> Unit
