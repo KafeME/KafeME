@@ -377,6 +377,94 @@ object SymbianDeviceManager {
         return out
     }
 
+    /**
+     * Parses `Emulator.getPackages()` which returns triples: `[uid, extIndex, packageName]`.
+     */
+    internal fun parsePackages(raw: Array<String>): Map<Long, String> {
+        val out = LinkedHashMap<Long, String>()
+        var i = 0
+        while (i + 2 < raw.size) {
+            val uid = raw[i].toLongOrNull()
+            if (uid != null) out[uid] = raw[i + 2]
+            i += 3
+        }
+        return out
+    }
+
+    private val GENERIC_MATCH_TOKENS = setOf(
+        "the", "and", "for", "hd", "3d", "2d", "n95", "n81", "n82", "n73", "e71",
+        "s60", "s60v3", "symbian", "nokia", "game", "games", "mobile", "edition",
+        "full", "signed", "ssigned", "ngage", "sis", "sisx", "ver", "version", "v1"
+    )
+
+    private fun normalizeLabel(value: String): String =
+        value.lowercase()
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+
+    private fun significantTokens(value: String): Set<String> =
+        normalizeLabel(value)
+            .split(' ')
+            .filter { it.length >= 3 && it !in GENERIC_MATCH_TOKENS }
+            .toSet()
+
+    /**
+     * Matches a Symbian game's registered app UID from `applist_server` using:
+     * 1) exact UID match with newly installed package UIDs,
+     * 2) normalized exact/substring match against package names & fallback title,
+     * 3) best significant-token overlap score (ignoring generic words like "HD", "N95").
+     */
+    internal fun matchAppUid(
+        apps: Map<Long, String>,
+        fallbackTitle: String,
+        preferredPackageUids: Set<Long> = emptySet(),
+        preferredNames: Collection<String> = emptyList()
+    ): Map.Entry<Long, String>? {
+        if (apps.isEmpty()) return null
+
+        // 1. Exact UID hit from newly installed packages
+        for (pkgUid in preferredPackageUids) {
+            apps.entries.firstOrNull { it.key == pkgUid }?.let { return it }
+        }
+
+        val candidates = (preferredNames + fallbackTitle)
+            .map { normalizeLabel(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        // 2. Exact normalized name match
+        for (cand in candidates) {
+            apps.entries.firstOrNull { normalizeLabel(it.value) == cand }?.let { return it }
+        }
+
+        // 3. Compact alphanumeric substring match (handles "AssassinsCreed" vs "Assassin's creed HD")
+        val compactCandidates = candidates.map { it.replace(" ", "") }.filter { it.length >= 4 }
+        for (cand in compactCandidates) {
+            apps.entries.firstOrNull { entry ->
+                val compactApp = normalizeLabel(entry.value).replace(" ", "")
+                compactApp.length >= 4 && (compactApp.contains(cand) || cand.contains(compactApp))
+            }?.let { return it }
+        }
+
+        // 4. Token overlap scoring against all candidate labels
+        val candTokens = candidates.flatMap { significantTokens(it) }.toSet()
+        if (candTokens.isNotEmpty()) {
+            var bestEntry: Map.Entry<Long, String>? = null
+            var bestScore = 0
+            for (entry in apps.entries) {
+                val appTokens = significantTokens(entry.value)
+                val overlap = appTokens.intersect(candTokens).size
+                if (overlap > bestScore) {
+                    bestScore = overlap
+                    bestEntry = entry
+                }
+            }
+            if (bestEntry != null && bestScore > 0) return bestEntry
+        }
+
+        return null
+    }
+
     private fun downloadWithProgress(
         urlString: String,
         target: File,

@@ -163,6 +163,42 @@ data class EmulatorSettings(
 
     val effectiveProgressiveBlur: Boolean
         get() = isLiquidGlass || progressiveBlur
+    fun toJson(): String = org.json.JSONObject().apply {
+        put("liveAmbientTheme", liveAmbientTheme)
+        put("ambientIntensity", ambientIntensity.toDouble())
+        put("ambientSmoothing", ambientSmoothing.toDouble())
+        put("ambientBlur", ambientBlur.toDouble())
+        put("controlPreset", controlPreset.name)
+        put("controlBackgroundColorArgb", controlBackgroundColorArgb)
+        put("controlOpacity", controlOpacity.toDouble())
+        put("hapticFeedback", hapticFeedback)
+        put("gameHaptics", gameHaptics)
+        put("progressiveBlur", progressiveBlur)
+        put("showJoystickKeyHints", showJoystickKeyHints)
+        put("joystickStyle", joystickStyle.name)
+        put("themeMode", themeMode.name)
+        put("appStyle", appStyle.name)
+        put("colorStyle", colorStyle.name)
+        put("dynamicColor", dynamicColor)
+        put("appAccentColorArgb", appAccentColorArgb)
+        put("pureBlackBackground", pureBlackBackground)
+        put("p_jx", portraitLayout.joystickX.toDouble())
+        put("p_jy", portraitLayout.joystickY.toDouble())
+        put("p_js", portraitLayout.joystickScale.toDouble())
+        put("p_ax", portraitLayout.actionX.toDouble())
+        put("p_ay", portraitLayout.actionY.toDouble())
+        put("p_as", portraitLayout.actionScale.toDouble())
+        put("p_ab", portraitLayout.actionButtons.serialize())
+        put("l_jx", landscapeLayout.joystickX.toDouble())
+        put("l_jy", landscapeLayout.joystickY.toDouble())
+        put("l_js", landscapeLayout.joystickScale.toDouble())
+        put("l_ax", landscapeLayout.actionX.toDouble())
+        put("l_ay", landscapeLayout.actionY.toDouble())
+        put("l_as", landscapeLayout.actionScale.toDouble())
+        put("l_sw", landscapeLayout.swapSides)
+        put("l_ab", landscapeLayout.actionButtons.serialize())
+    }.toString()
+
     companion object {
         const val DEFAULT_AMBIENT_INTENSITY: Float = 0.40f
         const val DEFAULT_AMBIENT_SMOOTHING: Float = 0.20f
@@ -171,5 +207,57 @@ data class EmulatorSettings(
         const val DEFAULT_CONTROL_BG_COLOR_ARGB: Int = 0xFF000000.toInt()
         const val DEFAULT_APP_ACCENT_COLOR_ARGB: Int = 0xFF6370D8.toInt()
         const val NO_ACCENT_COLOR_ARGB: Int = 0
+
+        fun fromJson(raw: String?): EmulatorSettings {
+            if (raw.isNullOrBlank()) return EmulatorSettings()
+            return runCatching {
+                val j = org.json.JSONObject(raw)
+                val d = EmulatorSettings()
+                EmulatorSettings(
+                    liveAmbientTheme = j.optBoolean("liveAmbientTheme", d.liveAmbientTheme),
+                    ambientIntensity = j.optDouble("ambientIntensity", d.ambientIntensity.toDouble()).toFloat(),
+                    ambientSmoothing = j.optDouble("ambientSmoothing", d.ambientSmoothing.toDouble()).toFloat(),
+                    ambientBlur = j.optDouble("ambientBlur", d.ambientBlur.toDouble()).toFloat(),
+                    controlPreset = runCatching { ControlPalettePreset.valueOf(j.optString("controlPreset")) }
+                        .getOrDefault(d.controlPreset),
+                    controlBackgroundColorArgb = j.optInt("controlBackgroundColorArgb", d.controlBackgroundColorArgb),
+                    controlOpacity = j.optDouble("controlOpacity", d.controlOpacity.toDouble()).toFloat(),
+                    hapticFeedback = j.optBoolean("hapticFeedback", d.hapticFeedback),
+                    gameHaptics = j.optBoolean("gameHaptics", d.gameHaptics),
+                    progressiveBlur = j.optBoolean("progressiveBlur", d.progressiveBlur),
+                    showJoystickKeyHints = j.optBoolean("showJoystickKeyHints", d.showJoystickKeyHints),
+                    joystickStyle = runCatching { JoystickStyle.valueOf(j.optString("joystickStyle")) }
+                        .getOrDefault(d.joystickStyle),
+                    themeMode = runCatching { AppThemeMode.valueOf(j.optString("themeMode")) }
+                        .getOrDefault(d.themeMode),
+                    appStyle = runCatching { AppStyle.valueOf(j.optString("appStyle")) }
+                        .getOrDefault(d.appStyle),
+                    colorStyle = runCatching { AppColorStyle.valueOf(j.optString("colorStyle")) }
+                        .getOrDefault(d.colorStyle),
+                    dynamicColor = j.optBoolean("dynamicColor", d.dynamicColor),
+                    appAccentColorArgb = j.optInt("appAccentColorArgb", d.appAccentColorArgb),
+                    pureBlackBackground = j.optBoolean("pureBlackBackground", d.pureBlackBackground),
+                    portraitLayout = PortraitControlLayout(
+                        joystickX = j.optDouble("p_jx", d.portraitLayout.joystickX.toDouble()).toFloat(),
+                        joystickY = j.optDouble("p_jy", d.portraitLayout.joystickY.toDouble()).toFloat(),
+                        joystickScale = j.optDouble("p_js", d.portraitLayout.joystickScale.toDouble()).toFloat(),
+                        actionX = j.optDouble("p_ax", d.portraitLayout.actionX.toDouble()).toFloat(),
+                        actionY = j.optDouble("p_ay", d.portraitLayout.actionY.toDouble()).toFloat(),
+                        actionScale = j.optDouble("p_as", d.portraitLayout.actionScale.toDouble()).toFloat(),
+                        actionButtons = DiamondButtonMapping.deserialize(j.optString("p_ab"))
+                    ),
+                    landscapeLayout = LandscapeControlLayout(
+                        joystickX = j.optDouble("l_jx", d.landscapeLayout.joystickX.toDouble()).toFloat(),
+                        joystickY = j.optDouble("l_jy", d.landscapeLayout.joystickY.toDouble()).toFloat(),
+                        joystickScale = j.optDouble("l_js", d.landscapeLayout.joystickScale.toDouble()).toFloat(),
+                        actionX = j.optDouble("l_ax", d.landscapeLayout.actionX.toDouble()).toFloat(),
+                        actionY = j.optDouble("l_ay", d.landscapeLayout.actionY.toDouble()).toFloat(),
+                        actionScale = j.optDouble("l_as", d.landscapeLayout.actionScale.toDouble()).toFloat(),
+                        swapSides = j.optBoolean("l_sw", d.landscapeLayout.swapSides),
+                        actionButtons = DiamondButtonMapping.deserialize(j.optString("l_ab"))
+                    )
+                )
+            }.getOrDefault(EmulatorSettings())
+        }
     }
 }

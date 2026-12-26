@@ -155,8 +155,12 @@ class SymbianToolService : Service() {
         // Runs in a fresh process AFTER N95 is on disk so stage_two() + os_thread start cleanly.
         SymbianDeviceManager.ensureDeviceSelected(applicationContext)
 
-        val beforeApps = SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
-        val beforeUids = beforeApps.keys.toSet()
+        // IMPORTANT: Do NOT call Emulator.getAppsSafe() before installing!
+        // Upstream applist_server::get_registerations() sets AL_INITED on first call and caches
+        // only pre-install apps; subsequent calls after installApp() return the stale list.
+        val beforePkgUids = runCatching {
+            SymbianDeviceManager.parsePackages(Emulator.getPackages() ?: emptyArray()).keys.toSet()
+        }.getOrDefault(emptySet())
 
         val lowerName = packageFile.name.lowercase()
         val isNGage = lowerName.endsWith(".n-gage") || lowerName.endsWith(".ngage")
@@ -174,14 +178,26 @@ class SymbianToolService : Service() {
             error("Symbian install failed: $detail")
         }
 
+        val afterPackages = runCatching {
+            SymbianDeviceManager.parsePackages(Emulator.getPackages() ?: emptyArray())
+        }.getOrDefault(emptyMap())
+        val newPackages = afterPackages.filterKeys { it !in beforePkgUids }
+
+        // First call to getAppsSafe() triggers a fresh applist_server::rescan_registries()
+        // across Z:/E:/C:, now including the newly installed Symbian game.
         val afterApps = SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
-        val newlyAdded = afterApps.entries.firstOrNull { (uid, _) -> uid !in beforeUids }
-        val matched = newlyAdded ?: afterApps.entries.firstOrNull { (_, name) ->
-            name.equals(fallbackTitle, ignoreCase = true) ||
-                name.contains(fallbackTitle.take(10), ignoreCase = true)
-        }
+        val matched = SymbianDeviceManager.matchAppUid(
+            apps = afterApps,
+            fallbackTitle = fallbackTitle,
+            preferredPackageUids = newPackages.keys,
+            preferredNames = newPackages.values
+        )
         val uid = matched?.key ?: 0L
-        val appName = matched?.value ?: fallbackTitle
+        val appName = matched?.value ?: newPackages.values.firstOrNull() ?: fallbackTitle
+        Log.i(
+            TAG,
+            "Symbian install complete: apps=${afterApps.size} newPkgs=${newPackages.keys} resolvedUid=$uid name=$appName"
+        )
 
         val iconPath = if (uid != 0L) {
             runCatching {

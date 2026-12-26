@@ -825,7 +825,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             viewModelScope.launch {
                 repository.markGamePlayed(game.id)
             }
-            val intent = com.example.ui.screens.SymbianEmulatorActivity.createIntent(app, game).apply {
+            val intent = com.example.ui.screens.SymbianEmulatorActivity.createIntent(app, game, settings.value).apply {
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             app.startActivity(intent)
