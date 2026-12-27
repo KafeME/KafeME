@@ -39,6 +39,12 @@ interface GameDao {
     @Query("UPDATE j2me_games SET soundBank = NULL WHERE soundBank = :soundBank")
     suspend fun clearSoundBankReferences(soundBank: String)
 
+    @Query("UPDATE j2me_games SET shaderPreset = :shaderPreset WHERE id = :id")
+    suspend fun updateShaderPreset(id: Long, shaderPreset: String?)
+
+    @Query("UPDATE j2me_games SET shaderPreset = :shaderPreset WHERE symbianUid = :uid AND platform = 'SYMBIAN'")
+    suspend fun updateSymbianShaderPresetByUid(uid: Long, shaderPreset: String?)
+
     @Query("DELETE FROM j2me_games WHERE sourceType = :sourceType")
     suspend fun deleteBySourceType(sourceType: String)
 }

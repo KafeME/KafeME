@@ -26,6 +26,7 @@ import javax.microedition.util.ContextHolder;
 import ru.playsoftware.j2meloader.R;
 import ru.woesss.j2me.mmapi.Plugin;
 import ru.woesss.j2me.mmapi.synth.eas.LibEAS;
+import ru.woesss.j2me.mmapi.synth.tsf.LibTSF;
 
 public class SynthPluginFactory {
 	private static final String TAG = SynthPluginFactory.class.getSimpleName();
@@ -34,23 +35,42 @@ public class SynthPluginFactory {
 	public static void loadPlugins(List<Plugin> plugins) {
 		String soundBank = MicroLoader.getSoundBank();
 		if (soundBank == null) {
-			if (easSoundBankLoaded) {
-				try {
-					new LibEAS().loadSoundBank(null);
-				} catch (Throwable e) {
-					Log.w(TAG, "clear EAS sound bank failed", e);
-				}
-				easSoundBankLoaded = false;
-			}
+			clearEasIfLoaded();
 			plugins.add(new MIDIDevicePlugin());
 			return;
 		}
-		try {
-			plugins.add(new SynthPlugin(new LibEAS(soundBank)));
-			easSoundBankLoaded = true;
-		} catch (Throwable e) {
-			easSoundBankLoaded = false;
-			Log.w(TAG, "create EAS plugin failed", e);
+		String lower = soundBank.toLowerCase();
+		if (lower.endsWith(".sf2")) {
+			clearEasIfLoaded();
+			try {
+				plugins.add(new SynthPlugin(new LibTSF(soundBank)));
+			} catch (Throwable e) {
+				Log.w(TAG, "create TSF plugin failed", e);
+			}
+			if (plugins.isEmpty()) {
+				try {
+					plugins.add(new SynthPlugin(new LibEAS(soundBank)));
+					easSoundBankLoaded = true;
+				} catch (Throwable e) {
+					easSoundBankLoaded = false;
+					Log.w(TAG, "fallback EAS plugin failed", e);
+				}
+			}
+		} else {
+			try {
+				plugins.add(new SynthPlugin(new LibEAS(soundBank)));
+				easSoundBankLoaded = true;
+			} catch (Throwable e) {
+				easSoundBankLoaded = false;
+				Log.w(TAG, "create EAS plugin failed", e);
+			}
+			if (plugins.isEmpty()) {
+				try {
+					plugins.add(new SynthPlugin(new LibTSF(soundBank)));
+				} catch (Throwable e) {
+					Log.w(TAG, "fallback TSF plugin failed", e);
+				}
+			}
 		}
 		if (plugins.isEmpty()) {
 			if (ContextHolder.getActivity() != null) {
@@ -58,5 +78,17 @@ public class SynthPluginFactory {
 			}
 			plugins.add(new MIDIDevicePlugin());
 		}
+	}
+
+	private static void clearEasIfLoaded() {
+		if (!easSoundBankLoaded) {
+			return;
+		}
+		try {
+			new LibEAS().loadSoundBank(null);
+		} catch (Throwable e) {
+			Log.w(TAG, "clear EAS sound bank failed", e);
+		}
+		easSoundBankLoaded = false;
 	}
 }

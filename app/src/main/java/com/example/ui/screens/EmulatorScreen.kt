@@ -357,6 +357,18 @@ fun EmulatorScreen(
             onDismiss = { showKeyboard = false }
         )
 
+        val activeEffectiveShader = remember(session.game.shaderPreset, settings.shaderPreset) {
+            session.game.shaderPreset
+                ?.let { runCatching { com.example.engine.shader.ShaderPreset.valueOf(it) }.getOrNull() }
+                ?: settings.shaderPreset
+        }
+        val quickMenuSettings = remember(settings, activeEffectiveShader) {
+            settings.copy(
+                shaderPreset = activeEffectiveShader,
+                crtScanlines = activeEffectiveShader == com.example.engine.shader.ShaderPreset.CRT_SCANLINES
+            )
+        }
+
         if (liquid) {
             LiquidGlassMorphingQuickMenuOverlay(
                 visible = showQuickMenu,
@@ -369,7 +381,7 @@ fun EmulatorScreen(
                 resolutionLabel = session.game.resolution.label,
                 inputProfile = session.inputProfile,
                 lastAutoSaveMs = session.lastAutoSaveMs,
-                settings = settings,
+                settings = quickMenuSettings,
                 onToggleLiveAmbient = onToggleLiveAmbient,
                 onToggleCrtScanlines = onToggleCrtScanlines,
                 onSelectShaderPreset = onSelectShaderPreset,
@@ -395,7 +407,7 @@ fun EmulatorScreen(
                 resolutionLabel = session.game.resolution.label,
                 inputProfile = session.inputProfile,
                 lastAutoSaveMs = session.lastAutoSaveMs,
-                settings = settings,
+                settings = quickMenuSettings,
                 onToggleLiveAmbient = onToggleLiveAmbient,
                 onToggleCrtScanlines = onToggleCrtScanlines,
                 onSelectShaderPreset = onSelectShaderPreset,
@@ -427,12 +439,15 @@ private fun PixelPerfectLcdViewport(
     onShaderError: ((String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val effectivePreset = session.game.shaderPreset
+        ?.let { runCatching { com.example.engine.shader.ShaderPreset.valueOf(it) }.getOrNull() }
+        ?: settings.shaderPreset
     J2meGlViewport(
         frameBitmap = session.frameBitmap,
         frameTick = session.frameTick,
         srcWidth = session.game.resolution.width,
         srcHeight = session.game.resolution.height,
-        shaderPreset = settings.shaderPreset,
+        shaderPreset = effectivePreset,
         shaderIntensity = settings.shaderIntensity,
         customShaderSource = settings.customShaderSource,
         integerPixelScaling = settings.integerPixelScaling,

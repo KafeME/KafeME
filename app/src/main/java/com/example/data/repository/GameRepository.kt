@@ -249,18 +249,24 @@ class GameRepository(
     }
 
     suspend fun deleteGame(game: J2meGame) = withContext(Dispatchers.IO) {
-        game.jarLocalPath?.let { File(it).delete() }
-        game.iconLocalPath?.let { File(it).delete() }
+        deleteGameFilesOnDisk(game)
         gameDao.deleteById(game.id)
     }
 
     suspend fun deleteGames(games: List<J2meGame>) = withContext(Dispatchers.IO) {
         if (games.isEmpty()) return@withContext
-        games.forEach { game ->
-            game.jarLocalPath?.let { File(it).delete() }
-            game.iconLocalPath?.let { File(it).delete() }
-        }
+        games.forEach(::deleteGameFilesOnDisk)
         gameDao.deleteByIds(games.map { it.id })
+    }
+
+    private fun deleteGameFilesOnDisk(game: J2meGame) {
+        game.jarLocalPath?.let { File(it).delete() }
+        game.iconLocalPath?.let { File(it).delete() }
+        game.symbianPackagePath?.let { File(it).delete() }
+        val convertedDir = File(context.filesDir, "j2me/converted/game_${game.id}")
+        if (convertedDir.exists()) {
+            convertedDir.deleteRecursively()
+        }
     }
 
     suspend fun updateGameDetails(
@@ -293,6 +299,10 @@ class GameRepository(
             soundBank = resolvedSoundBank
         )
         true
+    }
+
+    suspend fun updateGameShaderPreset(gameId: Long, shaderPreset: String?) = withContext(Dispatchers.IO) {
+        gameDao.updateShaderPreset(gameId, shaderPreset)
     }
 
     private fun soundBanksDir(): File = File(context.filesDir, "j2me/soundbanks").apply { mkdirs() }
@@ -344,30 +354,30 @@ class GameRepository(
 
             val riffTag = String(header, 0, 4, Charsets.US_ASCII)
             val formTag = String(header, 8, 4, Charsets.US_ASCII)
-            if (riffTag != "RIFF" || formTag != "DLS ") {
-                tmpFile.delete()
-                val msg = if (riffTag == "RIFF" && formTag == "sfbk") {
-                    "SoundFont (.sf2) isn't supported by Sonivox. Please choose a .dls sound bank."
-                } else {
-                    "Unsupported file. Please choose a valid DLS (.dls) sound bank."
+            val targetExt = when {
+                riffTag == "RIFF" && formTag == "DLS " -> ".dls"
+                riffTag == "RIFF" && formTag == "sfbk" -> ".sf2"
+                else -> {
+                    tmpFile.delete()
+                    return@withContext SoundBankImportResult.Invalid(
+                        "Unsupported file. Please choose a valid .dls or .sf2 sound bank."
+                    )
                 }
-                return@withContext SoundBankImportResult.Invalid(msg)
             }
 
-            val fileNameWithExt = if (baseSanitized.lowercase().endsWith(".dls")) {
+            val fileNameWithExt = if (baseSanitized.lowercase().endsWith(targetExt)) {
                 baseSanitized
             } else {
                 val stem = baseSanitized.substringBeforeLast('.').ifBlank { "custom_soundbank" }
-                "$stem.dls"
+                "$stem$targetExt"
             }
 
             var target = File(dir, fileNameWithExt)
             if (target.exists()) {
                 val stem = fileNameWithExt.substringBeforeLast('.')
-                val ext = ".dls"
                 var index = 2
                 while (target.exists()) {
-                    target = File(dir, "${stem}_$index$ext")
+                    target = File(dir, "${stem}_$index$targetExt")
                     index++
                 }
             }

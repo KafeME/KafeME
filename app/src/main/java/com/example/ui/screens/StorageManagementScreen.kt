@@ -1,12 +1,20 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.StatFs
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,15 +39,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,17 +80,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.J2meGame
+import com.example.engine.symbian.SymbianDeviceManager
+import com.example.engine.symbian.SymbianDeviceProfile
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.theme.AdaptiveAppCard
 import com.example.ui.theme.AdaptiveCircleIconButton
@@ -77,6 +108,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
+private val CacheClearRose = Color(0xFFF27C84)
 
 private data class StorageCategory(
     val id: String,
@@ -89,43 +122,62 @@ private data class StorageSnapshot(
     val categories: List<StorageCategory>,
     val totalUsedBytes: Long,
     val deviceFreeBytes: Long,
-    val j2meRomBytes: Long,
-    val symbianRomBytes: Long,
+    val gameRomBytes: Long,
+    val deviceRomBytes: Long,
     val soundBankBytes: Long,
     val networkCacheBytes: Long,
     val updateCacheBytes: Long,
     val tempBytes: Long
 )
 
-private enum class StoredFolderKind(val title: String, val warning: String?) {
-    J2ME_ROMS("J2ME ROMs", "Deleting a ROM file removes the local copy used to launch that title."),
-    SYMBIAN_FIRMWARE_CACHE("Symbian device ROMs", "Clears cached Symbian firmware downloads. Installed N95/E71 system drives remain intact."),
-    SOUND_BANKS("Sound banks", "Deleting a sound bank resets any game using it back to the Default MIDI bank.")
+private enum class StoredFolderKind(
+    val title: String,
+    val singularUnit: String,
+    val pluralUnit: String
+) {
+    GAME_ROMS("Game ROMs", "game", "games"),
+    DEVICE_ROMS("Device ROMs", "ROM", "ROMs"),
+    SOUND_BANKS("Sound banks", "file", "files")
 }
 
-private data class ClearCacheTarget(
+private enum class FolderSortMode(val label: String) {
+    NAME_ASC("Name (A–Z)"),
+    SIZE_DESC("Size (largest first)"),
+    SIZE_ASC("Size (smallest first)")
+}
+
+private data class StorageListEntry(
     val id: String,
-    val label: String,
-    val bytes: Long
+    val title: String,
+    val subtitle: String,
+    val detailLine: String,
+    val sizeBytes: Long,
+    val iconPath: String? = null,
+    val fallbackIcon: ImageVector,
+    val game: J2meGame? = null,
+    val deviceProfile: SymbianDeviceProfile? = null,
+    val file: File? = null
 )
 
+private sealed class DeleteConfirmAction {
+    data class SingleItem(val entry: StorageListEntry) : DeleteConfirmAction()
+    data class DeleteAll(val kind: StoredFolderKind, val items: List<StorageListEntry>) : DeleteConfirmAction()
+}
+
 /**
- * Storage Management screen modeled after Pics 4, 5 & 6:
- * - Hero card with total KafeME usage, device free space, and tall vertical stacked pill bar
- *   animating smoothly from bottom to top.
- * - "Saved ROMs" section (NO toggles) with clickable folder rows.
- * - "Cache & temporary files" section with one-tap clear actions.
+ * Storage Management screen matching reference Pics 4, 5 & 6 plus the new full-page
+ * ROM/audio browser (Pic 1) and direct-clear Cache cards (Pic 2).
  */
 @Composable
 fun StorageManagementScreen(
+    games: List<J2meGame>,
     progressiveBlurEnabled: Boolean,
+    onDeleteGames: (List<J2meGame>) -> Unit,
     onDeleteSoundBank: suspend (String) -> Boolean,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDark = LocalIsDarkTheme.current
@@ -137,17 +189,24 @@ fun StorageManagementScreen(
     var barKey by remember { mutableIntStateOf(0) }
     val fillProgress = remember { Animatable(0f) }
 
-    var inspectFolder by remember { mutableStateOf<StoredFolderKind?>(null) }
-    var folderFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-    var clearTarget by remember { mutableStateOf<ClearCacheTarget?>(null) }
+    var activeFolder by remember { mutableStateOf<StoredFolderKind?>(null) }
+    var folderEntries by remember { mutableStateOf<List<StorageListEntry>>(emptyList()) }
 
-    LaunchedEffect(refreshNonce) {
-        val measured = withContext(Dispatchers.IO) { measureKafeMeStorage(context) }
+    BackHandler {
+        if (activeFolder != null) {
+            activeFolder = null
+        } else {
+            onBack()
+        }
+    }
+
+    LaunchedEffect(refreshNonce, games) {
+        val measured = withContext(Dispatchers.IO) { measureKafeMeStorage(context, games) }
         snapshot = measured
         barKey++
     }
 
-    // Smooth bottom-to-top fill animation matching Pics 4 → 5
+    // Smooth bottom-to-top fill animation
     LaunchedEffect(barKey) {
         if (snapshot == null) return@LaunchedEffect
         fillProgress.snapTo(0f)
@@ -157,31 +216,86 @@ fun StorageManagementScreen(
         )
     }
 
-    LaunchedEffect(inspectFolder, refreshNonce) {
-        val kind = inspectFolder ?: run {
-            folderFiles = emptyList()
+    LaunchedEffect(activeFolder, refreshNonce, games) {
+        val kind = activeFolder ?: run {
+            folderEntries = emptyList()
             return@LaunchedEffect
         }
-        folderFiles = withContext(Dispatchers.IO) {
-            when (kind) {
-                StoredFolderKind.J2ME_ROMS -> {
-                    File(context.filesDir, "jars")
-                        .listFiles { f -> f.isFile }
-                        ?.sortedByDescending { it.length() }
-                        .orEmpty()
-                }
-                StoredFolderKind.SYMBIAN_FIRMWARE_CACHE -> {
-                    collectFilesRecursive(File(context.filesDir, "eka2l1/firmware_cache"))
-                        .sortedByDescending { it.length() }
-                }
-                StoredFolderKind.SOUND_BANKS -> {
-                    File(context.filesDir, "j2me/soundbanks")
-                        .listFiles { f -> f.isFile && !f.name.startsWith(".") }
-                        ?.sortedBy { it.name.lowercase(Locale.US) }
-                        .orEmpty()
-                }
-            }
+        folderEntries = withContext(Dispatchers.IO) {
+            loadFolderEntries(context, kind, games)
         }
+    }
+
+    if (activeFolder != null) {
+        val kind = activeFolder!!
+        StorageFolderFullPage(
+            kind = kind,
+            entries = folderEntries,
+            progressiveBlurEnabled = progressiveBlurEnabled,
+            onDeleteSingle = { entry ->
+                scope.launch {
+                    when {
+                        entry.game != null -> {
+                            onDeleteGames(listOf(entry.game))
+                            refreshNonce++
+                            onShowMessage("Deleted ${entry.title}")
+                        }
+                        entry.deviceProfile != null -> {
+                            withContext(Dispatchers.IO) {
+                                deleteDeviceRomFiles(context, entry.deviceProfile)
+                            }
+                            refreshNonce++
+                            onShowMessage("Deleted ${entry.title}")
+                        }
+                        entry.file != null -> {
+                            val ok = if (kind == StoredFolderKind.SOUND_BANKS) {
+                                onDeleteSoundBank(entry.file.name)
+                            } else {
+                                withContext(Dispatchers.IO) { entry.file.delete() }
+                            }
+                            if (ok) {
+                                refreshNonce++
+                                onShowMessage("Deleted ${entry.title}")
+                            }
+                        }
+                    }
+                }
+            },
+            onDeleteAll = { items ->
+                scope.launch {
+                    when (kind) {
+                        StoredFolderKind.GAME_ROMS -> {
+                            val toDelete = items.mapNotNull { it.game }
+                            if (toDelete.isNotEmpty()) {
+                                onDeleteGames(toDelete)
+                                refreshNonce++
+                                onShowMessage("Deleted ${toDelete.size} ${if (toDelete.size == 1) "game" else "games"}")
+                            }
+                        }
+                        StoredFolderKind.DEVICE_ROMS -> {
+                            withContext(Dispatchers.IO) {
+                                items.mapNotNull { it.deviceProfile }.forEach { profile ->
+                                    deleteDeviceRomFiles(context, profile)
+                                }
+                            }
+                            refreshNonce++
+                            onShowMessage("Deleted all device ROMs")
+                        }
+                        StoredFolderKind.SOUND_BANKS -> {
+                            var deletedCount = 0
+                            items.mapNotNull { it.file }.forEach { f ->
+                                if (onDeleteSoundBank(f.name)) deletedCount++
+                            }
+                            refreshNonce++
+                            onShowMessage("Deleted $deletedCount sound ${if (deletedCount == 1) "bank" else "banks"}")
+                        }
+                    }
+                }
+            },
+            onClose = { activeFolder = null },
+            modifier = modifier
+        )
+        return
     }
 
     ProgressiveBlurScrollContainer(
@@ -242,7 +356,7 @@ fun StorageManagementScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Hero summary card with vertical bottom-to-top animated bar (Pics 4 & 5)
+                // Hero summary card with vertical bottom-to-top animated bar
                 item(key = "storage_summary_card") {
                     val data = snapshot
                     AdaptiveAppCard(
@@ -255,7 +369,6 @@ fun StorageManagementScreen(
                                 .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            // Top inner tinted total banner
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.10f),
@@ -285,7 +398,6 @@ fun StorageManagementScreen(
                                 }
                             }
 
-                            // Vertical pill bar + legend rows
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -301,7 +413,7 @@ fun StorageManagementScreen(
                                     trackColor = trackColor,
                                     modifier = Modifier
                                         .width(56.dp)
-                                        .height(320.dp)
+                                        .height(300.dp)
                                 )
 
                                 Column(
@@ -353,7 +465,7 @@ fun StorageManagementScreen(
                     }
                 }
 
-                // "Saved ROMs" section (NO toggles, per user request)
+                // "Saved ROMs" section (NO toggles)
                 item(key = "saved_roms_header") {
                     StorageSectionHeader(
                         icon = Icons.Outlined.Inventory2,
@@ -365,216 +477,690 @@ fun StorageManagementScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         StorageActionRow(
                             icon = Icons.Outlined.Folder,
-                            title = "J2ME ROMs",
-                            subtitle = formatStorageBytes(snapshot?.j2meRomBytes ?: 0L),
-                            onClick = { inspectFolder = StoredFolderKind.J2ME_ROMS },
-                            testTag = "storage_row_j2me_roms"
+                            title = "Game ROMs",
+                            subtitle = formatStorageBytes(snapshot?.gameRomBytes ?: 0L),
+                            onClick = { activeFolder = StoredFolderKind.GAME_ROMS },
+                            testTag = "storage_row_game_roms"
                         )
                         StorageActionRow(
                             icon = Icons.Outlined.Folder,
-                            title = "Symbian ROMs",
-                            subtitle = formatStorageBytes(snapshot?.symbianRomBytes ?: 0L),
-                            onClick = { inspectFolder = StoredFolderKind.SYMBIAN_FIRMWARE_CACHE },
-                            testTag = "storage_row_symbian_roms"
+                            title = "Device ROMs",
+                            subtitle = formatStorageBytes(snapshot?.deviceRomBytes ?: 0L),
+                            onClick = { activeFolder = StoredFolderKind.DEVICE_ROMS },
+                            testTag = "storage_row_device_roms"
                         )
                         StorageActionRow(
                             icon = Icons.Outlined.Folder,
                             title = "Sound banks",
                             subtitle = formatStorageBytes(snapshot?.soundBankBytes ?: 0L),
-                            onClick = { inspectFolder = StoredFolderKind.SOUND_BANKS },
+                            onClick = { activeFolder = StoredFolderKind.SOUND_BANKS },
                             testTag = "storage_row_sound_banks"
                         )
                     }
                 }
 
-                // Cache & temporary files section
+                // "Caches" section matching Pic 2 — direct Clear buttons, NO confirmation dialog
                 item(key = "cache_section_header") {
                     StorageSectionHeader(
-                        icon = Icons.Outlined.CleaningServices,
-                        title = "Cache & temporary files"
+                        icon = Icons.Outlined.Sync,
+                        title = "Caches"
                     )
                 }
 
                 item(key = "cache_section_rows") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val clearAction: (String, String) -> Unit = { id, label ->
+                            scope.launch {
+                                val freed = withContext(Dispatchers.IO) { clearCacheCategory(context, id) }
+                                refreshNonce++
+                                onShowMessage(
+                                    if (freed > 0L) "Cleared $label (${formatStorageBytes(freed)})"
+                                    else "$label is already empty"
+                                )
+                            }
+                        }
+
+                        StorageCacheCard(
+                            icon = Icons.Outlined.CloudQueue,
+                            iconTint = Color(0xFFF97316),
                             title = "Network cache",
-                            subtitle = formatStorageBytes(snapshot?.networkCacheBytes ?: 0L),
-                            onClick = {
-                                val bytes = snapshot?.networkCacheBytes ?: 0L
-                                if (bytes > 0L) {
-                                    clearTarget = ClearCacheTarget("network", "Network cache", bytes)
-                                } else {
-                                    onShowMessage("Network cache is already empty")
-                                }
-                            },
-                            testTag = "storage_row_network_cache"
+                            description = "Store and HTTP responses cached to speed up loading",
+                            bytes = snapshot?.networkCacheBytes ?: 0L,
+                            onClear = { clearAction("network", "Network cache") },
+                            testTag = "cache_clear_network"
                         )
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
+                        StorageCacheCard(
+                            icon = Icons.Outlined.SystemUpdateAlt,
+                            iconTint = Color(0xFFEF4444),
                             title = "Update downloads",
-                            subtitle = formatStorageBytes(snapshot?.updateCacheBytes ?: 0L),
-                            onClick = {
-                                val bytes = snapshot?.updateCacheBytes ?: 0L
-                                if (bytes > 0L) {
-                                    clearTarget = ClearCacheTarget("updates", "Update downloads", bytes)
-                                } else {
-                                    onShowMessage("No cached update downloads")
-                                }
-                            },
-                            testTag = "storage_row_update_cache"
+                            description = "Downloaded app update APK packages waiting to install",
+                            bytes = snapshot?.updateCacheBytes ?: 0L,
+                            onClear = { clearAction("updates", "Update downloads") },
+                            testTag = "cache_clear_updates"
                         )
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
+                        StorageCacheCard(
+                            icon = Icons.Outlined.HourglassEmpty,
+                            iconTint = Color(0xFF93A3B8),
                             title = "Temporary files",
-                            subtitle = formatStorageBytes(snapshot?.tempBytes ?: 0L),
-                            onClick = {
-                                val bytes = snapshot?.tempBytes ?: 0L
-                                if (bytes > 0L) {
-                                    clearTarget = ClearCacheTarget("temp", "Temporary files", bytes)
-                                } else {
-                                    onShowMessage("No temporary files to clear")
-                                }
-                            },
-                            testTag = "storage_row_temp_files"
+                            description = "Audio playback cache and incomplete firmware files",
+                            bytes = snapshot?.tempBytes ?: 0L,
+                            onClear = { clearAction("temp", "Temporary files") },
+                            testTag = "cache_clear_temp"
                         )
                     }
                 }
             }
         }
     }
+}
 
-    // Stored folder viewer dialog
-    inspectFolder?.let { kind ->
-        AlertDialog(
-            onDismissRequest = { inspectFolder = null },
-            shape = RoundedCornerShape(26.dp),
-            title = { Text(kind.title) },
-            text = {
+/**
+ * Full-page viewer for Game ROMs, Device ROMs, and Sound banks matching reference Pic 1:
+ * - Header with title + count/size subtitle + Sort, Delete All (red-tinted), and Search orbs
+ * - Item cards with leading icon, metadata lines, and trailing Delete icon button (no 3 dots)
+ * - Confirmation dialog on EVERY delete action (individual and Delete all)
+ * - Floating bottom Close pill
+ */
+@Composable
+private fun StorageFolderFullPage(
+    kind: StoredFolderKind,
+    entries: List<StorageListEntry>,
+    progressiveBlurEnabled: Boolean,
+    onDeleteSingle: (StorageListEntry) -> Unit,
+    onDeleteAll: (List<StorageListEntry>) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalIsDarkTheme.current
+    val listState = rememberLazyListState()
+    var sortMode by remember { mutableStateOf(FolderSortMode.NAME_ASC) }
+    var sortExpanded by remember { mutableStateOf(false) }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var confirmAction by remember { mutableStateOf<DeleteConfirmAction?>(null) }
+
+    val sortedAndFiltered = remember(entries, sortMode, searchQuery) {
+        val base = if (searchQuery.isBlank()) entries else {
+            val q = searchQuery.trim()
+            entries.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.subtitle.contains(q, ignoreCase = true)
+            }
+        }
+        when (sortMode) {
+            FolderSortMode.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            FolderSortMode.SIZE_DESC -> base.sortedWith(
+                compareByDescending<StorageListEntry> { it.sizeBytes }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            )
+            FolderSortMode.SIZE_ASC -> base.sortedWith(
+                compareBy<StorageListEntry> { it.sizeBytes }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            )
+        }
+    }
+
+    val totalBytes = remember(entries) { entries.sumOf { it.sizeBytes } }
+    val countLabel = if (entries.size == 1) "1 ${kind.singularUnit}" else "${entries.size} ${kind.pluralUnit}"
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("screen_storage_folder_${kind.name.lowercase()}")
+    ) {
+        ProgressiveBlurScrollContainer(
+            listState = listState,
+            progressiveBlurEnabled = progressiveBlurEnabled,
+            modifier = Modifier.fillMaxSize(),
+            header = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    kind.warning?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (folderFiles.isEmpty()) {
-                        Text(
-                            text = "No files stored in this folder.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height((folderFiles.size * 58).coerceAtMost(280).dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(folderFiles, key = { it.absolutePath }) { file ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = kind.title,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.3).sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$countLabel · ${formatStorageBytes(totalBytes)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Sort button with menu matching Pic 1
+                        Box {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.12f),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { sortExpanded = true }
+                                    .testTag("btn_folder_sort")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                        contentDescription = "Sort",
+                                        tint = if (isDark) Color(0xFFD6D1EE) else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = sortExpanded,
+                                onDismissRequest = { sortExpanded = false },
+                                shape = RoundedCornerShape(22.dp),
+                                containerColor = if (isDark) Color(0xFF1A1922) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.25f else 0.45f)
+                                )
+                            ) {
+                                FolderSortMode.entries.forEach { mode ->
+                                    val selected = sortMode == mode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = mode.label,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else null,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = file.name,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = formatStorageBytes(file.length()),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                                else Color.Transparent
+                                            ),
+                                        onClick = {
+                                            sortMode = mode
+                                            sortExpanded = false
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    val deleted = if (kind == StoredFolderKind.SOUND_BANKS) {
-                                                        onDeleteSoundBank(file.name)
-                                                    } else {
-                                                        withContext(Dispatchers.IO) { file.delete() }
-                                                    }
-                                                    if (deleted) {
-                                                        refreshNonce++
-                                                        onShowMessage("Deleted ${file.name}")
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Delete",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { inspectFolder = null }) {
-                    Text("Done")
-                }
-            }
-        )
-    }
 
-    // Confirm cache clear dialog
-    clearTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { clearTarget = null },
-            shape = RoundedCornerShape(26.dp),
-            title = { Text("Clear ${target.label}?") },
-            text = {
-                Text(
-                    "This will free ${formatStorageBytes(target.bytes)} of storage. Your installed games and saves will not be affected."
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { clearTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val toClear = target
-                        clearTarget = null
-                        scope.launch {
-                            val freed = withContext(Dispatchers.IO) {
-                                clearCacheCategory(context, toClear.id)
+                        // Delete all button (red-tinted orb matching Pic 1)
+                        val canDeleteAll = entries.isNotEmpty()
+                        Surface(
+                            shape = CircleShape,
+                            color = if (canDeleteAll) {
+                                Color(0xFFEF4444).copy(alpha = if (isDark) 0.16f else 0.12f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = canDeleteAll) {
+                                    confirmAction = DeleteConfirmAction.DeleteAll(kind, entries)
+                                }
+                                .testTag("btn_folder_delete_all")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Delete all",
+                                    tint = if (canDeleteAll) CacheClearRose else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(21.dp)
+                                )
                             }
-                            refreshNonce++
-                            onShowMessage("Cleared ${formatStorageBytes(freed)}")
+                        }
+
+                        // Search toggle button
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.85f else 1f),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    searchExpanded = !searchExpanded
+                                    if (!searchExpanded) searchQuery = ""
+                                }
+                                .testTag("btn_folder_search")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
-                ) {
-                    Text("Clear")
+
+                    AnimatedVisibility(
+                        visible = searchExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search ${kind.title.lowercase(Locale.US)}…") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                            },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                                    }
+                                }
+                            } else null,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
-        )
+        ) { topContentPadding ->
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = topContentPadding + 8.dp,
+                    bottom = 112.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (sortedAndFiltered.isEmpty()) {
+                    item(key = "empty_folder") {
+                        AdaptiveAppCard(
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 30.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = if (searchQuery.isNotBlank()) "No matching items" else "Nothing stored here",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(sortedAndFiltered, key = { it.id }) { entry ->
+                        StorageFolderEntryCard(
+                            entry = entry,
+                            isDark = isDark,
+                            onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Floating bottom Close pill matching Pic 1
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+                        1f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f)
+                    )
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isDark) Color(0xFF0E0E14).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.94f),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
+                ),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .height(54.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+                    .testTag("btn_folder_close")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Close",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+
+    // Mandatory confirmation dialog for every delete action in Game ROMs / Device ROMs / Sound banks
+    confirmAction?.let { action ->
+        when (action) {
+            is DeleteConfirmAction.SingleItem -> {
+                val entry = action.entry
+                AlertDialog(
+                    onDismissRequest = { confirmAction = null },
+                    shape = RoundedCornerShape(26.dp),
+                    title = { Text("Delete ${entry.title}?") },
+                    text = {
+                        Text(
+                            when {
+                                entry.game != null ->
+                                    "This will uninstall ${entry.title} and free ${formatStorageBytes(entry.sizeBytes)}."
+                                entry.deviceProfile != null ->
+                                    "This will remove the ${entry.title} firmware ROM (${formatStorageBytes(entry.sizeBytes)}). You can re-download it from the Store anytime."
+                                else ->
+                                    "This will delete ${entry.title} (${formatStorageBytes(entry.sizeBytes)}). Games using it will fall back to the Default MIDI bank."
+                            }
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmAction = null }) { Text("Cancel") }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmAction = null
+                                onDeleteSingle(entry)
+                            }
+                        ) {
+                            Text("Delete", color = CacheClearRose)
+                        }
+                    }
+                )
+            }
+            is DeleteConfirmAction.DeleteAll -> {
+                AlertDialog(
+                    onDismissRequest = { confirmAction = null },
+                    shape = RoundedCornerShape(26.dp),
+                    title = { Text("Delete all ${action.kind.title}?") },
+                    text = {
+                        val total = formatStorageBytes(action.items.sumOf { it.sizeBytes })
+                        Text(
+                            "This will permanently delete all ${action.items.size} items ($total). This action cannot be undone."
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmAction = null }) { Text("Cancel") }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmAction = null
+                                onDeleteAll(action.items)
+                            }
+                        ) {
+                            Text("Delete all", color = CacheClearRose)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageFolderEntryCard(
+    entry: StorageListEntry,
+    isDark: Boolean,
+    onDeleteClick: () -> Unit
+) {
+    val iconBitmap = remember(entry.iconPath) {
+        entry.iconPath?.let { path ->
+            val f = File(path)
+            if (f.exists()) runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() else null
+        }
+    }
+
+    AdaptiveAppCard(
+        shape = RoundedCornerShape(22.dp),
+        containerColor = if (isDark) Color(0xFF111017) else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.11f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (iconBitmap != null) {
+                    Image(
+                        bitmap = iconBitmap,
+                        contentDescription = entry.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = entry.fallbackIcon,
+                        contentDescription = null,
+                        tint = if (isDark) Color(0xFFD6D1EE) else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.detailLine,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("btn_delete_${entry.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete ${entry.title}",
+                    tint = CacheClearRose,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Cache card matching attached reference Pic 2:
+ * Icon + title + description + centered outlined pill `Clear (size)` button (no confirmation).
+ */
+@Composable
+private fun StorageCacheCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    description: String,
+    bytes: Long,
+    onClear: () -> Unit,
+    testTag: String
+) {
+    val isDark = LocalIsDarkTheme.current
+    val enabled = bytes > 0L
+    val borderColor = if (enabled) {
+        CacheClearRose.copy(alpha = if (isDark) 0.50f else 0.65f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+    }
+    val containerColor = if (enabled) {
+        CacheClearRose.copy(alpha = if (isDark) 0.12f else 0.10f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.55f else 0.70f)
+    }
+    val textColor = if (enabled) {
+        CacheClearRose
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+    }
+
+    AdaptiveAppCard(
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = containerColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled, onClick = onClear)
+                        .testTag(testTag)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = textColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Clear (${formatStorageBytes(bytes)})",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = textColor
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -601,7 +1187,7 @@ private fun VerticalStorageBar(
 
         val capsulePath = Path().apply {
             addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
+                RoundRect(
                     left = 0f,
                     top = 0f,
                     right = size.width,
@@ -612,8 +1198,6 @@ private fun VerticalStorageBar(
         }
 
         val animatedTotalHeight = size.height * fillFraction.coerceIn(0f, 1f)
-        // Reverse order so the legend's top category ("J2ME ROMs", blue) forms the tallest
-        // top band while smaller categories stack neatly at the bottom (matching Pics 4 & 5)
         val orderedBottomToTop = nonZero.asReversed()
 
         clipPath(capsulePath) {
@@ -727,9 +1311,8 @@ private fun StorageActionRow(
 }
 
 private fun placeholderCategories(): List<StorageCategory> = listOf(
-    StorageCategory("j2me_roms", "J2ME ROMs", Color(0xFF3B82F6), 0L),
-    StorageCategory("symbian_games", "Symbian packages", Color(0xFF9333EA), 0L),
-    StorageCategory("symbian_roms", "Symbian device ROMs", Color(0xFF4ADE80), 0L),
+    StorageCategory("game_roms", "Game ROMs", Color(0xFF3B82F6), 0L),
+    StorageCategory("device_roms", "Device ROMs", Color(0xFF4ADE80), 0L),
     StorageCategory("sound_banks", "Sound banks", Color(0xFFFACC15), 0L),
     StorageCategory("game_data", "App data & saves", Color(0xFF6366F1), 0L),
     StorageCategory("network_cache", "Network cache", Color(0xFFF97316), 0L),
@@ -737,19 +1320,24 @@ private fun placeholderCategories(): List<StorageCategory> = listOf(
     StorageCategory("temp", "Temporary files", Color(0xFF64748B), 0L)
 )
 
-private fun measureKafeMeStorage(context: Context): StorageSnapshot {
+private fun measureKafeMeStorage(context: Context, games: List<J2meGame>): StorageSnapshot {
     val files = context.filesDir
     val cache = context.cacheDir
 
     val j2meJars = directorySize(File(files, "jars"))
     val j2meConverted = directorySize(File(files, "j2me/converted"))
-    val j2meTotal = j2meJars + j2meConverted
-
     val symbianStaging = directorySize(File(files, "symbian_staging"))
+    val symbianPackagesOnDisk = games
+        .filter { it.isSymbian }
+        .mapNotNull { it.symbianPackagePath?.let(::File) }
+        .filter { it.exists() && !it.absolutePath.startsWith(File(files, "symbian_staging").absolutePath) }
+        .sumOf { it.length() }
+    val gameRomsTotal = j2meJars + j2meConverted + symbianStaging + symbianPackagesOnDisk
+
     val symbianDrives = directorySize(File(files, "eka2l1/drives"))
     val symbianRomsDir = directorySize(File(files, "eka2l1/roms"))
     val symbianFwCache = directorySize(File(files, "eka2l1/firmware_cache"))
-    val symbianRomTotal = symbianDrives + symbianRomsDir + symbianFwCache
+    val deviceRomsTotal = symbianDrives + symbianRomsDir + symbianFwCache
 
     val soundBanks = directorySize(File(files, "j2me/soundbanks"))
 
@@ -778,9 +1366,8 @@ private fun measureKafeMeStorage(context: Context): StorageSnapshot {
     val totalNetwork = networkCache + codeCache
 
     val categories = listOf(
-        StorageCategory("j2me_roms", "J2ME ROMs", Color(0xFF3B82F6), j2meTotal),
-        StorageCategory("symbian_games", "Symbian packages", Color(0xFF9333EA), symbianStaging),
-        StorageCategory("symbian_roms", "Symbian device ROMs", Color(0xFF4ADE80), symbianRomTotal),
+        StorageCategory("game_roms", "Game ROMs", Color(0xFF3B82F6), gameRomsTotal),
+        StorageCategory("device_roms", "Device ROMs", Color(0xFF4ADE80), deviceRomsTotal),
         StorageCategory("sound_banks", "Sound banks", Color(0xFFFACC15), soundBanks),
         StorageCategory("game_data", "App data & saves", Color(0xFF6366F1), appData),
         StorageCategory("network_cache", "Network cache", Color(0xFFF97316), totalNetwork),
@@ -794,13 +1381,124 @@ private fun measureKafeMeStorage(context: Context): StorageSnapshot {
         categories = categories,
         totalUsedBytes = totalUsed,
         deviceFreeBytes = freeBytes,
-        j2meRomBytes = j2meJars,
-        symbianRomBytes = symbianRomTotal,
+        gameRomBytes = gameRomsTotal,
+        deviceRomBytes = deviceRomsTotal,
         soundBankBytes = soundBanks,
         networkCacheBytes = totalNetwork,
         updateCacheBytes = updateCache,
         tempBytes = tempFiles
     )
+}
+
+private fun loadFolderEntries(
+    context: Context,
+    kind: StoredFolderKind,
+    games: List<J2meGame>
+): List<StorageListEntry> = when (kind) {
+    StoredFolderKind.GAME_ROMS -> {
+        val convertedRoot = File(context.filesDir, "j2me/converted")
+        games.map { game ->
+            val size = if (game.isSymbian) {
+                game.symbianPackagePath?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
+            } else {
+                val jarBytes = game.jarLocalPath?.let { File(it).takeIf(File::exists)?.length() } ?: 0L
+                val convBytes = directorySize(File(convertedRoot, "game_${game.id}"))
+                jarBytes + convBytes
+            }
+            val platformLabel = if (game.isSymbian) "Symbian S60v3" else "J2ME"
+            StorageListEntry(
+                id = "game_${game.id}",
+                title = game.title,
+                subtitle = "$platformLabel • ${game.vendor.ifBlank { "Unknown" }}",
+                detailLine = "${game.resolution.label} • ${formatStorageBytes(size)}",
+                sizeBytes = size,
+                iconPath = game.iconLocalPath,
+                fallbackIcon = Icons.Rounded.SportsEsports,
+                game = game
+            )
+        }
+    }
+    StoredFolderKind.DEVICE_ROMS -> {
+        val root = SymbianDeviceManager.getRootDir(context)
+        SymbianDeviceProfile.entries.mapNotNull { profile ->
+            val size = measureDeviceRomSize(root, profile)
+            val installed = SymbianDeviceManager.isDeviceInstalled(context, profile) || size > 0L
+            if (!installed) return@mapNotNull null
+            // Explicit user-requested icons: landscape phone icon for N95, portrait phone icon for E71
+            val deviceIcon = if (profile == SymbianDeviceProfile.N95) {
+                Icons.Rounded.StayCurrentLandscape
+            } else {
+                Icons.Rounded.StayCurrentPortrait
+            }
+            StorageListEntry(
+                id = "device_${profile.id}",
+                title = profile.shortName,
+                subtitle = "${profile.firmwarePrefix} • Symbian S60v3 firmware ROM",
+                detailLine = formatStorageBytes(if (size > 0L) size else profile.totalBytes),
+                sizeBytes = size,
+                fallbackIcon = deviceIcon,
+                deviceProfile = profile
+            )
+        }
+    }
+    StoredFolderKind.SOUND_BANKS -> {
+        File(context.filesDir, "j2me/soundbanks")
+            .listFiles { f -> f.isFile && !f.name.startsWith(".") }
+            ?.map { f ->
+                val fmt = if (f.name.endsWith(".sf2", ignoreCase = true)) "SoundFont (SF2)" else "DLS sound bank"
+                StorageListEntry(
+                    id = "sb_${f.name}",
+                    title = f.name,
+                    subtitle = fmt,
+                    detailLine = formatStorageBytes(f.length()),
+                    sizeBytes = f.length(),
+                    fallbackIcon = Icons.Rounded.AudioFile,
+                    file = f
+                )
+            }
+            .orEmpty()
+    }
+}
+
+private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Long {
+    var total = 0L
+    val cacheDir = if (profile == SymbianDeviceProfile.E71) {
+        File(root, "firmware_cache/e71")
+    } else {
+        File(root, "firmware_cache")
+    }
+    if (profile == SymbianDeviceProfile.E71) {
+        total += directorySize(cacheDir)
+    } else {
+        cacheDir.listFiles()?.filter { it.isFile }?.forEach { total += it.length() }
+    }
+    val matchesProfile: (File) -> Boolean = { f ->
+        val n = f.name.lowercase(Locale.US)
+        n.contains(profile.firmwarePrefix.lowercase(Locale.US)) ||
+            n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
+            n.contains(profile.nameToken.lowercase(Locale.US))
+    }
+    File(root, "roms").listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
+    File(root, "drives/z").listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
+    return total
+}
+
+private fun deleteDeviceRomFiles(context: Context, profile: SymbianDeviceProfile) {
+    val root = SymbianDeviceManager.getRootDir(context)
+    File(root, profile.markerFileName).delete()
+    if (profile == SymbianDeviceProfile.E71) {
+        File(root, "firmware_cache/e71").deleteRecursively()
+    } else {
+        File(root, "firmware_cache").listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+    }
+    val matchesProfile: (File) -> Boolean = { f ->
+        val n = f.name.lowercase(Locale.US)
+        n.contains(profile.firmwarePrefix.lowercase(Locale.US)) ||
+            n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
+            n.contains(profile.nameToken.lowercase(Locale.US))
+    }
+    File(root, "roms").listFiles()?.filter(matchesProfile)?.forEach { it.deleteRecursively() }
+    File(root, "drives/z").listFiles()?.filter(matchesProfile)?.forEach { it.deleteRecursively() }
 }
 
 private fun clearCacheCategory(context: Context, id: String): Long {

@@ -66,7 +66,8 @@ data class J2meGame(
     val symbianUid: Long = 0L,
     val symbianPackagePath: String? = null,
     val linkedJ2meId: String? = null,
-    val soundBank: String? = null
+    val soundBank: String? = null,
+    val shaderPreset: String? = null
 ) {
     val resolution: ResolutionProfile
         get() = ResolutionProfile.fromStorageKey(resolutionKey)

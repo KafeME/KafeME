@@ -343,8 +343,8 @@ private fun KafeMEApp(
                     onRawKeyDown = viewModel::onRawKeyDown,
                     onRawKeyUp = viewModel::onRawKeyUp,
                     onToggleLiveAmbient = viewModel::setLiveAmbientTheme,
-                    onToggleCrtScanlines = viewModel::setCrtScanlines,
-                    onSelectShaderPreset = viewModel::setShaderPreset,
+                    onToggleCrtScanlines = viewModel::setActiveGameCrtScanlines,
+                    onSelectShaderPreset = viewModel::setActiveGameShaderPreset,
                     onShaderError = viewModel::reportShaderError,
                     onToggleAudio = viewModel::setEnableRetroAudio,
                     onToggleAutoSave = viewModel::setAutoSaveEnabled,
@@ -385,7 +385,9 @@ private fun KafeMEApp(
                 )
             } else if (settingsPage == SettingsSubPage.STORAGE_MANAGEMENT) {
                 StorageManagementScreen(
+                    games = games,
                     progressiveBlurEnabled = settings.effectiveProgressiveBlur,
+                    onDeleteGames = viewModel::deleteGames,
                     onDeleteSoundBank = viewModel::deleteSoundBank,
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }

@@ -547,8 +547,8 @@ fun EditGameScreen(
                                             if (useCustomFilePicker && onOpenCustomFilePicker != null) {
                                                 onOpenCustomFilePicker(
                                                     FilePickerRequest(
-                                                        extensions = listOf("dls"),
-                                                        subtitle = ".dls",
+                                                        extensions = listOf("dls", "sf2"),
+                                                        subtitle = ".dls · .sf2",
                                                         onUseSystemPicker = {
                                                             soundBankPickerLauncher.launch(arrayOf("*/*"))
                                                         },
@@ -619,9 +619,10 @@ fun EditGameScreen(
                                     )
 
                                     soundBanks.forEach { bank ->
+                                        val formatLabel = if (bank.fileName.endsWith(".sf2", ignoreCase = true)) "SF2" else "DLS"
                                         SoundBankOptionRow(
                                             title = bank.fileName,
-                                            subtitle = "DLS • ${formatSoundBankSize(bank.sizeBytes)}",
+                                            subtitle = "$formatLabel • ${formatSoundBankSize(bank.sizeBytes)}",
                                             selected = selectedSoundBank == bank.fileName,
                                             onClick = {
                                                 soundBankError = null

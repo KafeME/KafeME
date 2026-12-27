@@ -1619,6 +1619,34 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
             )
         }
     }
+
+    fun setActiveGameShaderPreset(preset: ShaderPreset) {
+        val currentSession = _activeSession.value ?: return
+        if (preset == ShaderPreset.CUSTOM_GLSL && settings.value.customShaderSource.isBlank()) {
+            return
+        }
+        val gameId = currentSession.game.id
+        _activeSession.update { sess ->
+            sess?.copy(game = sess.game.copy(shaderPreset = preset.name))
+        }
+        viewModelScope.launch {
+            repository.updateGameShaderPreset(gameId, preset.name)
+        }
+    }
+
+    fun setActiveGameCrtScanlines(enabled: Boolean) {
+        val currentSession = _activeSession.value ?: return
+        val currentEffective = currentSession.game.shaderPreset
+            ?.let { runCatching { ShaderPreset.valueOf(it) }.getOrNull() }
+            ?: settings.value.shaderPreset
+        val nextPreset = when {
+            enabled -> ShaderPreset.CRT_SCANLINES
+            currentEffective == ShaderPreset.CRT_SCANLINES -> ShaderPreset.PIXEL_PERFECT
+            else -> currentEffective
+        }
+        setActiveGameShaderPreset(nextPreset)
+    }
+
     fun setShaderIntensity(intensity: Float) = updateSettings {
         it.copy(shaderIntensity = intensity.coerceIn(0f, 1.0f))
     }

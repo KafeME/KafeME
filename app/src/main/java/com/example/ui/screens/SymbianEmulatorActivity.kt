@@ -124,10 +124,12 @@ import kotlin.math.sin
 class SymbianEmulatorActivity : ComponentActivity() {
 
     companion object {
+        private const val EXTRA_GAME_ID = "symbian_game_id"
         private const val EXTRA_UID = "symbian_uid"
         private const val EXTRA_TITLE = "symbian_title"
         private const val EXTRA_ICON = "symbian_icon"
         private const val EXTRA_LANDSCAPE = "symbian_landscape"
+        private const val EXTRA_GAME_SHADER = "symbian_game_shader"
         private const val EXTRA_SETTINGS_JSON = "symbian_settings_json"
 
         // Upstream EKA2L1 key_state enum: pressed = 0, released = 1
@@ -139,15 +141,19 @@ class SymbianEmulatorActivity : ComponentActivity() {
             game: J2meGame,
             settings: EmulatorSettings = EmulatorSettings()
         ): Intent = Intent(context, SymbianEmulatorActivity::class.java).apply {
+            putExtra(EXTRA_GAME_ID, game.id)
             putExtra(EXTRA_UID, game.symbianUid)
             putExtra(EXTRA_TITLE, game.title)
             putExtra(EXTRA_ICON, game.iconLocalPath)
             putExtra(EXTRA_LANDSCAPE, game.resolution.isLandscape)
+            putExtra(EXTRA_GAME_SHADER, game.shaderPreset)
             putExtra(EXTRA_SETTINGS_JSON, settings.toJson())
         }
     }
 
     private val launched = AtomicBoolean(false)
+    @Volatile
+    private var activeGameId: Long = 0L
     @Volatile
     private var pendingSurface: Triple<android.view.Surface, Int, Int>? = null
     @Volatile
@@ -174,13 +180,16 @@ class SymbianEmulatorActivity : ComponentActivity() {
         window.statusBarColor = AndroidColor.BLACK
         window.navigationBarColor = AndroidColor.BLACK
 
+        activeGameId = intent.getLongExtra(EXTRA_GAME_ID, 0L)
         val uid = intent.getLongExtra(EXTRA_UID, 0L)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Symbian Game"
         val iconPath = intent.getStringExtra(EXTRA_ICON)
         val isLandscape = intent.getBooleanExtra(EXTRA_LANDSCAPE, false)
         isLandscapeMode = isLandscape
         val settings = EmulatorSettings.fromJson(intent.getStringExtra(EXTRA_SETTINGS_JSON))
-        activeShaderPreset = settings.shaderPreset
+        val savedShader = intent.getStringExtra(EXTRA_GAME_SHADER)
+            ?.let { runCatching { ShaderPreset.valueOf(it) }.getOrNull() }
+        activeShaderPreset = savedShader ?: settings.shaderPreset
         integerScalingEnabled = settings.integerPixelScaling
 
         requestedOrientation = if (isLandscape) {
@@ -375,7 +384,18 @@ class SymbianEmulatorActivity : ComponentActivity() {
     private fun applyLiveShaderPreset(preset: ShaderPreset) {
         activeShaderPreset = preset
         val uidSnapshot = activeUid
+        val gameIdSnapshot = activeGameId
         Thread({
+            runCatching {
+                val dao = com.example.data.local.KafeDatabase.getInstance(applicationContext).gameDao()
+                kotlinx.coroutines.runBlocking {
+                    if (gameIdSnapshot > 0L) {
+                        dao.updateShaderPreset(gameIdSnapshot, preset.name)
+                    } else if (uidSnapshot != 0L) {
+                        dao.updateSymbianShaderPresetByUid(uidSnapshot, preset.name)
+                    }
+                }
+            }
             SymbianDeviceManager.applyGlobalDisplayConfig(this, preset, integerScalingEnabled)
             if (uidSnapshot != 0L) {
                 SymbianDeviceManager.applyAppShaderConfig(this, uidSnapshot, preset)

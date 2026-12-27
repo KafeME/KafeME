@@ -57,8 +57,8 @@
     <string name="edit_game_soundbank_title">Audio (Sound bank)</string>
     <string name="edit_game_soundbank_default">Default</string>
     <string name="edit_game_soundbank_default_desc">Built-in Sonivox MIDI bank</string>
-    <string name="edit_game_soundbank_import">Import .dls</string>
-    <string name="edit_game_soundbank_hint">Supports DLS (.dls) sound banks for J2ME MIDI audio, like J2ME-Loader.</string>
+    <string name="edit_game_soundbank_import">Import bank</string>
+    <string name="edit_game_soundbank_hint">Supports DLS (.dls) and SoundFont (.sf2) sound banks for J2ME MIDI audio, like J2ME-Loader.</string>
     <string name="cd_edit_game">Edit selected game</string>
     <string name="cd_delete_selected">Delete selected games</string>
     <string name="cd_clear_selection">Clear selection</string>
