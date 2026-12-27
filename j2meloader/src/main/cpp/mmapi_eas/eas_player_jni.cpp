@@ -16,6 +16,7 @@ extern "C" {
 JNIEXPORT void JNICALL Java_ru_woesss_j2me_mmapi_synth_eas_LibEAS_loadSoundBank
 (JNIEnv *env, jobject /*thiz*/, jstring sound_bank) {
     if (sound_bank == nullptr) {
+        mmapi::eas::Player::initSoundBank(nullptr);
         return;
     }
 

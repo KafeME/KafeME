@@ -665,6 +665,7 @@ fun AppUpdateFullScreen(
         listState = listState,
         progressiveBlurEnabled = progressiveBlurEnabled,
         bottomBlurEnabled = release != null,
+        bottomBlurTopInset = 18.dp,
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)

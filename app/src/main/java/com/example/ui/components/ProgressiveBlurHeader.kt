@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -57,6 +58,7 @@ fun ProgressiveBlurScrollContainer(
     progressiveBlurEnabled: Boolean,
     modifier: Modifier = Modifier,
     bottomBlurEnabled: Boolean = false,
+    bottomBlurTopInset: Dp = 0.dp,
     header: @Composable () -> Unit,
     bottomOverlay: (@Composable () -> Unit)? = null,
     content: @Composable (topContentPadding: Dp) -> Unit
@@ -271,17 +273,16 @@ fun ProgressiveBlurScrollContainer(
 
         // Layer 2B: Optional bottom progressive blur (used ONLY on AppUpdateFullScreen behind/below the Download button)
         if (bottomBlurEnabled && bottomOverlay != null) {
+            val clampedBottomHeightDp = (bottomHeightDp - bottomBlurTopInset).coerceAtLeast(0.dp)
             if (progressiveBlurEnabled) {
-                if (bottomBlurAlpha > 0.01f) {
-                    val featherTail = 42.dp
-                    val blurZoneHeight = bottomHeightDp + featherTail
+                if (bottomBlurAlpha > 0.01f && clampedBottomHeightDp > 0.dp) {
                     val surfaceBg = MaterialTheme.colorScheme.background
 
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(blurZoneHeight)
+                            .height(clampedBottomHeightDp)
                             .clipToBounds()
                             .graphicsLayer { alpha = bottomBlurAlpha }
                     ) {
@@ -289,6 +290,7 @@ fun ProgressiveBlurScrollContainer(
                             ProgressiveBlurBand(
                                 contentLayer = contentLayer,
                                 blurRadius = 7.dp,
+                                alignBottom = true,
                                 maskStops = arrayOf(
                                     0.00f to Color.Transparent,
                                     0.12f to Color.Black.copy(alpha = 0.35f),
@@ -299,6 +301,7 @@ fun ProgressiveBlurScrollContainer(
                             ProgressiveBlurBand(
                                 contentLayer = contentLayer,
                                 blurRadius = 15.dp,
+                                alignBottom = true,
                                 maskStops = arrayOf(
                                     0.10f to Color.Transparent,
                                     0.26f to Color.Black.copy(alpha = 0.30f),
@@ -309,6 +312,7 @@ fun ProgressiveBlurScrollContainer(
                             ProgressiveBlurBand(
                                 contentLayer = contentLayer,
                                 blurRadius = 26.dp,
+                                alignBottom = true,
                                 maskStops = arrayOf(
                                     0.24f to Color.Transparent,
                                     0.44f to Color.Black.copy(alpha = 0.28f),
@@ -356,7 +360,7 @@ fun ProgressiveBlurScrollContainer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(bottomHeightDp)
+                        .height(clampedBottomHeightDp)
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     if (solidBottomDividerAlpha > 0.01f) {
@@ -404,7 +408,8 @@ fun ProgressiveBlurScrollContainer(
 private fun ProgressiveBlurBand(
     contentLayer: GraphicsLayer,
     blurRadius: Dp,
-    maskStops: Array<Pair<Float, Color>>
+    maskStops: Array<Pair<Float, Color>>,
+    alignBottom: Boolean = false
 ) {
     Box(
         modifier = Modifier
@@ -429,7 +434,14 @@ private fun ProgressiveBlurBand(
                 )
                 .drawWithContent {
                     if (contentLayer.size.width > 0 && contentLayer.size.height > 0) {
-                        drawLayer(contentLayer)
+                        if (alignBottom) {
+                            val offsetY = size.height - contentLayer.size.height.toFloat()
+                            translate(left = 0f, top = offsetY) {
+                                drawLayer(contentLayer)
+                            }
+                        } else {
+                            drawLayer(contentLayer)
+                        }
                     }
                 }
         )

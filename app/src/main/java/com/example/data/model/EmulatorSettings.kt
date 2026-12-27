@@ -153,6 +153,7 @@ data class EmulatorSettings(
     val appAccentColorArgb: Int = NO_ACCENT_COLOR_ARGB,
     val pureBlackBackground: Boolean = false,
     val showNsfwListings: Boolean = false,
+    val customFilePicker: Boolean = true,
     val portraitLayout: PortraitControlLayout = PortraitControlLayout(),
     val landscapeLayout: LandscapeControlLayout = LandscapeControlLayout()
 ) {
@@ -187,6 +188,7 @@ data class EmulatorSettings(
         put("appAccentColorArgb", appAccentColorArgb)
         put("pureBlackBackground", pureBlackBackground)
         put("showNsfwListings", showNsfwListings)
+        put("customFilePicker", customFilePicker)
         put("p_jx", portraitLayout.joystickX.toDouble())
         put("p_jy", portraitLayout.joystickY.toDouble())
         put("p_js", portraitLayout.joystickScale.toDouble())
@@ -247,6 +249,7 @@ data class EmulatorSettings(
                     appAccentColorArgb = j.optInt("appAccentColorArgb", d.appAccentColorArgb),
                     pureBlackBackground = j.optBoolean("pureBlackBackground", d.pureBlackBackground),
                     showNsfwListings = j.optBoolean("showNsfwListings", d.showNsfwListings),
+                    customFilePicker = j.optBoolean("customFilePicker", d.customFilePicker),
                     portraitLayout = PortraitControlLayout(
                         joystickX = j.optDouble("p_jx", d.portraitLayout.joystickX.toDouble()).toFloat(),
                         joystickY = j.optDouble("p_jy", d.portraitLayout.joystickY.toDouble()).toFloat(),

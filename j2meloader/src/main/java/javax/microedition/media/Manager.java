@@ -229,6 +229,11 @@ public class Manager {
 		ToneManager.getInstance().playTone(note, duration, volume);
 	}
 
+	public static synchronized void reloadPlugins() {
+		PLUGINS.clear();
+		SynthPluginFactory.loadPlugins(PLUGINS);
+	}
+
 	static {
 		SynthPluginFactory.loadPlugins(PLUGINS);
 	}

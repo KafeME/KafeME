@@ -5,6 +5,7 @@
 #ifndef MMAPI_EAS_PLAYER_H
 #define MMAPI_EAS_PLAYER_H
 
+#include <string>
 #include "libsonivox/eas.h"
 #include "eas_file.h"
 #include "mmapi/PlayerListener.h"
@@ -15,6 +16,7 @@ namespace mmapi {
     namespace eas {
         class Player : public BasePlayer {
             static EAS_DLSLIB_HANDLE soundBank;
+            static std::string soundBankPath;
 
             const S_EAS_LIB_CONFIG *easConfig = EAS_Config();
             EAS_DATA_HANDLE easHandle;

@@ -160,6 +160,7 @@ fun SettingsSubPageScreen(
         SettingsSubPage.APPEARANCE -> "Appearance"
         SettingsSubPage.CONTENT_PREFERENCES -> "Content Preferences"
         SettingsSubPage.CONTROLS_THEME -> "Controls theme"
+        SettingsSubPage.STORAGE_MANAGEMENT -> "Storage management"
         SettingsSubPage.SHADERS -> "Shaders engine"
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
         SettingsSubPage.ABOUT_KAFEME -> "KafeME"
@@ -1188,6 +1189,7 @@ fun SettingsSubPageScreen(
                         }
                     }
 
+                    SettingsSubPage.STORAGE_MANAGEMENT -> Unit
                     SettingsSubPage.UPDATE_INFO -> Unit
                 }
             }

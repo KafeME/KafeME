@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.J2meGame
 
-@Database(entities = [J2meGame::class], version = 2, exportSchema = false)
+@Database(entities = [J2meGame::class], version = 3, exportSchema = false)
 abstract class KafeDatabase : RoomDatabase() {
     abstract fun gameDao(): GameDao
 
@@ -22,6 +22,12 @@ abstract class KafeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE j2me_games ADD COLUMN soundBank TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: KafeDatabase? = null
 
@@ -31,7 +37,7 @@ abstract class KafeDatabase : RoomDatabase() {
                     context.applicationContext,
                     KafeDatabase::class.java,
                     "kafeme_j2me_vault.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

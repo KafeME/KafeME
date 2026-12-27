@@ -173,6 +173,7 @@ class J2meLoaderRuntime(
                     return@Thread
                 }
                 loader.applyConfiguration()
+                javax.microedition.media.Manager.reloadPlugins()
 
                 val midlets = loader.loadMIDletList()
                 val mainClass = midlets.keys.firstOrNull()
@@ -350,6 +351,7 @@ class J2meLoaderRuntime(
         model.fontAA = true
         model.m3gForceDisableLighting = false
         model.disablePause = false
+        model.soundBank = game.soundBank?.takeIf { it.isNotBlank() }
 
         // Sync J2ME-Loader's KeyMapper layout with detected handset profile
         when (detected.vendor) {

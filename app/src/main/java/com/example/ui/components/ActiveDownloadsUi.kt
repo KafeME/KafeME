@@ -517,7 +517,7 @@ fun FloatingActiveDownloadsPill(
                     Modifier.navigationBarsPadding()
                 }
             )
-            .padding(bottom = 84.dp, start = 20.dp, end = 20.dp)
+            .padding(bottom = if (liquid) 84.dp else 94.dp, start = 20.dp, end = 20.dp)
             .widthIn(max = 368.dp)
             .fillMaxWidth()
     ) {

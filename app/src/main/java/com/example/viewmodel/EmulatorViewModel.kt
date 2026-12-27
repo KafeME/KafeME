@@ -75,6 +75,7 @@ enum class SettingsSubPage {
     APPEARANCE,
     CONTENT_PREFERENCES,
     CONTROLS_THEME,
+    STORAGE_MANAGEMENT,
     SHADERS,
     ENGINE_PERFORMANCE,
     ABOUT_KAFEME,
@@ -826,13 +827,27 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateGameDetails(game: J2meGame, newTitle: String, newIconUri: Uri?) {
+    fun updateGameDetails(
+        game: J2meGame,
+        newTitle: String,
+        newIconUri: Uri?,
+        newSoundBank: String? = game.soundBank
+    ) {
         viewModelScope.launch {
             val trimmed = newTitle.trim().ifEmpty { game.title }
-            repository.updateGameDetails(game, trimmed, newIconUri)
+            repository.updateGameDetails(game, trimmed, newIconUri, newSoundBank)
             _statusBanner.value = "Updated $trimmed"
         }
     }
+
+    suspend fun listSoundBanks(): List<com.example.data.repository.SoundBankInfo> =
+        repository.listSoundBanks()
+
+    suspend fun importSoundBank(uri: Uri): com.example.data.repository.SoundBankImportResult =
+        repository.importSoundBank(uri)
+
+    suspend fun deleteSoundBank(fileName: String): Boolean =
+        repository.deleteSoundBank(fileName)
 
     fun launchGame(game: J2meGame) {
         stopActiveSessionSync()
@@ -1581,6 +1596,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setHapticFeedback(enabled: Boolean) = updateSettings { it.copy(hapticFeedback = enabled) }
     fun setGameHaptics(enabled: Boolean) = updateSettings { it.copy(gameHaptics = enabled) }
     fun setShowNsfwListings(enabled: Boolean) = updateSettings { it.copy(showNsfwListings = enabled) }
+    fun setCustomFilePicker(enabled: Boolean) = updateSettings { it.copy(customFilePicker = enabled) }
     fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
     fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
     fun setJoystickStyle(style: JoystickStyle) = updateSettings { it.copy(joystickStyle = style) }
@@ -1609,14 +1625,18 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun importCustomShaderUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val displayName = runCatching {
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (col >= 0) cursor.getString(col) else null
-                    } else null
-                }
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "custom_shader.fsh"
+            val displayName = (if (uri.scheme == "content") {
+                runCatching {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (col >= 0) cursor.getString(col) else null
+                        } else null
+                    }
+                }.getOrNull()
+            } else {
+                uri.lastPathSegment?.substringAfterLast('/')
+            })?.takeIf { it.isNotBlank() } ?: "custom_shader.fsh"
 
             val rawText = runCatching {
                 resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }

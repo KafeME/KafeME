@@ -26,6 +26,16 @@ sealed class ExternalImportResult {
     data class SymbianRejected(val fileName: String, val reason: String) : ExternalImportResult()
 }
 
+data class SoundBankInfo(
+    val fileName: String,
+    val sizeBytes: Long
+)
+
+sealed class SoundBankImportResult {
+    data class Imported(val info: SoundBankInfo) : SoundBankImportResult()
+    data class Invalid(val message: String) : SoundBankImportResult()
+}
+
 class GameRepository(
     private val context: Context,
     private val gameDao: GameDao
@@ -256,7 +266,8 @@ class GameRepository(
     suspend fun updateGameDetails(
         game: J2meGame,
         newTitle: String,
-        newIconUri: Uri?
+        newIconUri: Uri?,
+        newSoundBank: String? = game.soundBank
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanTitle = newTitle.trim().ifEmpty { game.title }
         val resolvedIconPath = if (newIconUri != null) {
@@ -266,12 +277,124 @@ class GameRepository(
         } else {
             game.iconLocalPath
         }
+        val resolvedSoundBank = if (game.isSymbian) {
+            null
+        } else {
+            newSoundBank
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { File(it).name }
+                ?.takeIf { File(soundBanksDir(), it).exists() }
+        }
         gameDao.updateTitleAndIcon(
             id = game.id,
             title = cleanTitle,
-            iconLocalPath = resolvedIconPath
+            iconLocalPath = resolvedIconPath,
+            soundBank = resolvedSoundBank
         )
         true
+    }
+
+    private fun soundBanksDir(): File = File(context.filesDir, "j2me/soundbanks").apply { mkdirs() }
+
+    suspend fun listSoundBanks(): List<SoundBankInfo> = withContext(Dispatchers.IO) {
+        soundBanksDir()
+            .listFiles { file -> file.isFile && !file.name.startsWith(".") }
+            ?.map { SoundBankInfo(fileName = it.name, sizeBytes = it.length()) }
+            ?.sortedBy { it.fileName.lowercase() }
+            .orEmpty()
+    }
+
+    suspend fun importSoundBank(uri: Uri): SoundBankImportResult = withContext(Dispatchers.IO) {
+        val dir = soundBanksDir()
+        val displayName = resolveDisplayName(uri).orEmpty().trim()
+        val baseSanitized = displayName
+            .ifEmpty { "custom_soundbank.dls" }
+            .replace(Regex("[^A-Za-z0-9._() -]"), "_")
+            .trim('.', ' ')
+            .ifEmpty { "custom_soundbank.dls" }
+
+        val tmpFile = File(dir, ".import_${UUID.randomUUID()}.tmp")
+        try {
+            val header = ByteArray(12)
+            var headerRead = 0
+            val copied = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { src ->
+                    tmpFile.outputStream().use { dst ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = src.read(buffer)
+                            if (n <= 0) break
+                            if (headerRead < 12) {
+                                val take = minOf(12 - headerRead, n)
+                                System.arraycopy(buffer, 0, header, headerRead, take)
+                                headerRead += take
+                            }
+                            dst.write(buffer, 0, n)
+                        }
+                    }
+                    true
+                } ?: false
+            }.getOrDefault(false)
+
+            if (!copied || headerRead < 12) {
+                tmpFile.delete()
+                return@withContext SoundBankImportResult.Invalid("Could not read the selected file.")
+            }
+
+            val riffTag = String(header, 0, 4, Charsets.US_ASCII)
+            val formTag = String(header, 8, 4, Charsets.US_ASCII)
+            if (riffTag != "RIFF" || formTag != "DLS ") {
+                tmpFile.delete()
+                val msg = if (riffTag == "RIFF" && formTag == "sfbk") {
+                    "SoundFont (.sf2) isn't supported by Sonivox. Please choose a .dls sound bank."
+                } else {
+                    "Unsupported file. Please choose a valid DLS (.dls) sound bank."
+                }
+                return@withContext SoundBankImportResult.Invalid(msg)
+            }
+
+            val fileNameWithExt = if (baseSanitized.lowercase().endsWith(".dls")) {
+                baseSanitized
+            } else {
+                val stem = baseSanitized.substringBeforeLast('.').ifBlank { "custom_soundbank" }
+                "$stem.dls"
+            }
+
+            var target = File(dir, fileNameWithExt)
+            if (target.exists()) {
+                val stem = fileNameWithExt.substringBeforeLast('.')
+                val ext = ".dls"
+                var index = 2
+                while (target.exists()) {
+                    target = File(dir, "${stem}_$index$ext")
+                    index++
+                }
+            }
+
+            if (!tmpFile.renameTo(target)) {
+                tmpFile.copyTo(target, overwrite = true)
+                tmpFile.delete()
+            }
+
+            SoundBankImportResult.Imported(
+                SoundBankInfo(fileName = target.name, sizeBytes = target.length())
+            )
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            SoundBankImportResult.Invalid(t.message ?: "Failed to import sound bank.")
+        }
+    }
+
+    suspend fun deleteSoundBank(fileName: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanName = File(fileName).name
+        if (cleanName.isBlank()) return@withContext false
+        val target = File(soundBanksDir(), cleanName)
+        val deleted = if (target.exists()) target.delete() else true
+        if (deleted) {
+            gameDao.clearSoundBankReferences(cleanName)
+        }
+        deleted
     }
 
     private fun saveCustomIconFromUri(uri: Uri): String? {
@@ -313,13 +436,17 @@ class GameRepository(
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return cursor.getString(idx)
-                }
+        if (uri.scheme == "content") {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) return cursor.getString(idx)
+                        }
+                    }
             }
+        }
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 

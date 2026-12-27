@@ -32,7 +32,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -52,7 +54,10 @@ import com.example.ui.components.ResolutionRejectedDialog
 import com.example.ui.components.UpdateAvailableBottomPopup
 import com.example.ui.screens.AppUpdateFullScreen
 import com.example.ui.screens.CustomizeControlsScreen
+import com.example.ui.screens.CustomFilePickerScreen
 import com.example.ui.screens.EditGameScreen
+import com.example.ui.screens.FilePickerRequest
+import com.example.ui.screens.StorageManagementScreen
 import com.example.ui.screens.EmulatorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
@@ -279,6 +284,9 @@ private fun KafeMEApp(
         }
     }
 
+    var activeFilePickerRequest by remember { mutableStateOf<FilePickerRequest?>(null) }
+    val scope = rememberCoroutineScope()
+
     KafeMETheme(
         themeMode = settings.themeMode,
         colorStyle = settings.colorStyle,
@@ -295,11 +303,14 @@ private fun KafeMEApp(
             val customizerMode = customizerOrientation
             val gameToEdit = editingGame
             val settingsPage = activeSettingsSubPage
+            val filePickerReq = activeFilePickerRequest
             val showUpdatePopupNow = updateUiState.showUpdatePopup &&
                 session == null &&
                 customizerMode == null &&
                 gameToEdit == null &&
-                settingsPage != SettingsSubPage.UPDATE_INFO
+                filePickerReq == null &&
+                settingsPage != SettingsSubPage.UPDATE_INFO &&
+                settingsPage != SettingsSubPage.STORAGE_MANAGEMENT
             val updateBackdropBlur by animateDpAsState(
                 targetValue = if (showUpdatePopupNow) 12.dp else 0.dp,
                 animationSpec = tween(durationMillis = 220),
@@ -361,11 +372,25 @@ private fun KafeMEApp(
                 EditGameScreen(
                     game = gameToEdit,
                     progressiveBlurEnabled = settings.effectiveProgressiveBlur,
-                    onSave = { newTitle, newIconUri ->
-                        viewModel.updateGameDetails(gameToEdit, newTitle, newIconUri)
+                    useCustomFilePicker = settings.customFilePicker,
+                    onOpenCustomFilePicker = { activeFilePickerRequest = it },
+                    onLoadSoundBanks = viewModel::listSoundBanks,
+                    onImportSoundBank = viewModel::importSoundBank,
+                    onDeleteSoundBank = viewModel::deleteSoundBank,
+                    onSave = { newTitle, newIconUri, newSoundBank ->
+                        viewModel.updateGameDetails(gameToEdit, newTitle, newIconUri, newSoundBank)
                         viewModel.closeEditGame()
                     },
                     onBack = viewModel::closeEditGame
+                )
+            } else if (settingsPage == SettingsSubPage.STORAGE_MANAGEMENT) {
+                StorageManagementScreen(
+                    progressiveBlurEnabled = settings.effectiveProgressiveBlur,
+                    onDeleteSoundBank = viewModel::deleteSoundBank,
+                    onShowMessage = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
+                    onBack = viewModel::closeSettingsSubPage
                 )
             } else if (settingsPage == SettingsSubPage.UPDATE_INFO) {
                 AppUpdateFullScreen(
@@ -400,13 +425,25 @@ private fun KafeMEApp(
                     onSelectShaderPreset = viewModel::setShaderPreset,
                     onShaderIntensityChange = viewModel::setShaderIntensity,
                     onImportCustomShaderClick = {
-                        shaderPickerLauncher.launch(
-                            arrayOf(
-                                "text/plain",
-                                "application/octet-stream",
-                                "*/*"
+                        val openSystem = {
+                            shaderPickerLauncher.launch(
+                                arrayOf(
+                                    "text/plain",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
                             )
-                        )
+                        }
+                        if (settings.customFilePicker) {
+                            activeFilePickerRequest = FilePickerRequest(
+                                extensions = listOf("glsl", "fsh", "frag", "txt"),
+                                subtitle = ".glsl · .fsh · .frag",
+                                onUseSystemPicker = openSystem,
+                                onFilePicked = viewModel::importCustomShaderUri
+                            )
+                        } else {
+                            openSystem()
+                        }
                     },
                     onClearCustomShader = viewModel::clearCustomShader,
                     onSelectTargetFps = viewModel::setTargetFps,
@@ -442,14 +479,26 @@ private fun KafeMEApp(
                             onDeleteGames = viewModel::deleteGames,
                             onOpenEditGame = viewModel::openEditGame,
                             onAddGameClick = {
-                                jarPickerLauncher.launch(
-                                    arrayOf(
-                                        "application/java-archive",
-                                        "application/x-java-archive",
-                                        "application/octet-stream",
-                                        "*/*"
+                                val openSystem = {
+                                    jarPickerLauncher.launch(
+                                        arrayOf(
+                                            "application/java-archive",
+                                            "application/x-java-archive",
+                                            "application/octet-stream",
+                                            "*/*"
+                                        )
                                     )
-                                )
+                                }
+                                if (settings.customFilePicker) {
+                                    activeFilePickerRequest = FilePickerRequest(
+                                        extensions = listOf("jar", "jad", "sis", "sisx"),
+                                        subtitle = ".jar · .jad · .sis · .sisx",
+                                        onUseSystemPicker = openSystem,
+                                        onFilePicked = viewModel::importJarUri
+                                    )
+                                } else {
+                                    openSystem()
+                                }
                             },
                             onOpenStore = { viewModel.selectTab(MainTab.STORE) },
                             isImportingJar = isImportingJar
@@ -500,7 +549,8 @@ private fun KafeMEApp(
                             onToggleGameHaptics = viewModel::setGameHaptics,
                             onToggleIntegerScaling = viewModel::setIntegerPixelScaling,
                             onToggleCrtScanlines = viewModel::setCrtScanlines,
-                            onToggleAutoSave = viewModel::setAutoSaveEnabled
+                            onToggleAutoSave = viewModel::setAutoSaveEnabled,
+                            onToggleCustomFilePicker = viewModel::setCustomFilePicker
                         )
                     }
                 }
@@ -575,7 +625,21 @@ private fun KafeMEApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (activeDownloads.isNotEmpty() && session == null && customizerMode == null && settingsPage != SettingsSubPage.UPDATE_INFO) 150.dp else 92.dp, start = 16.dp, end = 16.dp)
+                    .padding(
+                        bottom = if (activeDownloads.isNotEmpty() &&
+                            session == null &&
+                            customizerMode == null &&
+                            filePickerReq == null &&
+                            settingsPage != SettingsSubPage.UPDATE_INFO &&
+                            settingsPage != SettingsSubPage.STORAGE_MANAGEMENT
+                        ) {
+                            if (com.example.ui.theme.isLiquidGlassStyle()) 150.dp else 160.dp
+                        } else {
+                            92.dp
+                        },
+                        start = 16.dp,
+                        end = 16.dp
+                    )
             )
 
             // Floating swipeable downloads pill positioned right above the bottom navbar
@@ -583,7 +647,9 @@ private fun KafeMEApp(
                 session == null &&
                 customizerMode == null &&
                 gameToEdit == null &&
+                filePickerReq == null &&
                 settingsPage != SettingsSubPage.UPDATE_INFO &&
+                settingsPage != SettingsSubPage.STORAGE_MANAGEMENT &&
                 !showActiveDownloadsSheet
             com.example.ui.components.FloatingActiveDownloadsPill(
                 items = if (showDownloadsPill) activeDownloads else emptyList(),
@@ -602,6 +668,14 @@ private fun KafeMEApp(
                 onInstallItem = viewModel::installActiveDownload,
                 progressiveBlurEnabled = settings.effectiveProgressiveBlur
             )
+
+            filePickerReq?.let { request ->
+                CustomFilePickerScreen(
+                    request = request,
+                    progressiveBlurEnabled = settings.effectiveProgressiveBlur,
+                    onClose = { activeFilePickerRequest = null }
+                )
+            }
 
             rejectionDialog?.let { rejected ->
                 ResolutionRejectedDialog(

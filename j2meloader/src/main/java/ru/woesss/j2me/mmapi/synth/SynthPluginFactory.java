@@ -29,16 +29,27 @@ import ru.woesss.j2me.mmapi.synth.eas.LibEAS;
 
 public class SynthPluginFactory {
 	private static final String TAG = SynthPluginFactory.class.getSimpleName();
+	private static volatile boolean easSoundBankLoaded = false;
 
 	public static void loadPlugins(List<Plugin> plugins) {
 		String soundBank = MicroLoader.getSoundBank();
 		if (soundBank == null) {
+			if (easSoundBankLoaded) {
+				try {
+					new LibEAS().loadSoundBank(null);
+				} catch (Throwable e) {
+					Log.w(TAG, "clear EAS sound bank failed", e);
+				}
+				easSoundBankLoaded = false;
+			}
 			plugins.add(new MIDIDevicePlugin());
 			return;
 		}
 		try {
 			plugins.add(new SynthPlugin(new LibEAS(soundBank)));
+			easSoundBankLoaded = true;
 		} catch (Throwable e) {
+			easSoundBankLoaded = false;
 			Log.w(TAG, "create EAS plugin failed", e);
 		}
 		if (plugins.isEmpty()) {

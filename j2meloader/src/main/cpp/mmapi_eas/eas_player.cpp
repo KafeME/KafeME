@@ -13,6 +13,7 @@
 namespace mmapi {
     namespace eas {
         EAS_DLSLIB_HANDLE Player::soundBank{nullptr};
+        std::string Player::soundBankPath{};
 
         Player::Player(EAS_DATA_HANDLE easHandle, BaseFile *file, EAS_HANDLE stream, const int64_t duration)
                 : BasePlayer(duration), easHandle(easHandle), file(file), media(stream) {
@@ -110,6 +111,16 @@ namespace mmapi {
         }
 
         int32_t Player::initSoundBank(const char *sound_bank) {
+            if (sound_bank == nullptr || sound_bank[0] == '\0') {
+                Player::soundBank = nullptr;
+                Player::soundBankPath.clear();
+                return EAS_SUCCESS;
+            }
+            if (Player::soundBank != nullptr && Player::soundBankPath == sound_bank) {
+                return EAS_SUCCESS;
+            }
+            Player::soundBank = nullptr;
+            Player::soundBankPath.clear();
             EAS_DATA_HANDLE easHandle;
             EAS_RESULT result = EAS_Init(&easHandle);
             if (result != EAS_SUCCESS) {
@@ -120,6 +131,7 @@ namespace mmapi {
             result = EAS_LoadDLSCollection(easHandle, nullptr, &file.easFile);
             if (result == EAS_SUCCESS) {
                 EAS_GetGlobalDLSLib(easHandle, &Player::soundBank);
+                Player::soundBankPath = sound_bank;
             }
             EAS_Shutdown(easHandle);
             return result;

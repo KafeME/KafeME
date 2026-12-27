@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.DashboardCustomize
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Tune
@@ -48,12 +50,14 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Vibration
@@ -146,6 +150,7 @@ fun SettingsScreen(
     onToggleIntegerScaling: (Boolean) -> Unit,
     onToggleCrtScanlines: (Boolean) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
+    onToggleCustomFilePicker: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -281,6 +286,36 @@ fun SettingsScreen(
                     checked = settings.hapticFeedback,
                     onToggle = onToggleHaptics,
                     testTag = "switch_haptics"
+                )
+            )
+        ),
+        SettingsSectionModel(
+            title = "Files",
+            icon = Icons.Outlined.Folder,
+            rows = listOf(
+                SettingsRowModel(
+                    id = "custom_file_picker",
+                    title = "Custom file picker",
+                    subtitle = "Uses KafeME's built-in file picker instead of the system one",
+                    icon = Icons.Outlined.Folder,
+                    appleIcon = Icons.Rounded.Folder,
+                    appleTintTop = Color(0xFF7B77F5),
+                    appleTintBottom = Color(0xFF544FD6),
+                    isSwitch = true,
+                    checked = settings.customFilePicker,
+                    onToggle = onToggleCustomFilePicker,
+                    testTag = "switch_custom_file_picker"
+                ),
+                SettingsRowModel(
+                    id = "storage_management",
+                    title = "Storage management",
+                    subtitle = "Shows disk usage and clears cached files",
+                    icon = Icons.Outlined.Storage,
+                    appleIcon = Icons.Rounded.Storage,
+                    appleTintTop = Color(0xFF8E8CF7),
+                    appleTintBottom = Color(0xFF5C58D9),
+                    onClick = { onOpenSubPage(SettingsSubPage.STORAGE_MANAGEMENT) },
+                    testTag = "settings_row_storage_management"
                 )
             )
         ),

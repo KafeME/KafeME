@@ -35,11 +35,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,9 +54,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.J2meGame
+import com.example.data.repository.SoundBankImportResult
+import com.example.data.repository.SoundBankInfo
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.theme.AdaptiveAppButton
 import com.example.ui.theme.AdaptiveAppCard
@@ -79,6 +88,8 @@ import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.SwiftUiCheckmarkButton
 import com.example.ui.theme.isLiquidGlassStyle
 import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen Material 3 Expressive Edit Game page (replacing the Home screen AlertDialog pop-up).
@@ -89,22 +100,67 @@ import java.io.File
 fun EditGameScreen(
     game: J2meGame,
     progressiveBlurEnabled: Boolean,
-    onSave: (String, Uri?) -> Unit,
+    useCustomFilePicker: Boolean = true,
+    onOpenCustomFilePicker: ((FilePickerRequest) -> Unit)? = null,
+    onLoadSoundBanks: suspend () -> List<SoundBankInfo>,
+    onImportSoundBank: suspend (Uri) -> SoundBankImportResult,
+    onDeleteSoundBank: suspend (String) -> Boolean,
+    onSave: (String, Uri?, String?) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var gameName by remember(game.id) { mutableStateOf(game.title) }
     var pickedIconUri by remember(game.id) { mutableStateOf<Uri?>(null) }
+    var selectedSoundBank by remember(game.id) { mutableStateOf(game.soundBank) }
+    var soundBanks by remember(game.id) { mutableStateOf<List<SoundBankInfo>>(emptyList()) }
+    var importingSoundBank by remember(game.id) { mutableStateOf(false) }
+    var soundBankError by remember(game.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(game.id, game.isSymbian) {
+        if (!game.isSymbian) {
+            val loaded = onLoadSoundBanks()
+            soundBanks = loaded
+            if (selectedSoundBank != null && loaded.none { it.fileName == selectedSoundBank }) {
+                selectedSoundBank = null
+            }
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             pickedIconUri = uri
+        }
+    }
+
+    val handleSoundBankUri: (Uri) -> Unit = { uri ->
+        soundBankError = null
+        importingSoundBank = true
+        scope.launch {
+            when (val result = onImportSoundBank(uri)) {
+                is SoundBankImportResult.Imported -> {
+                    soundBanks = onLoadSoundBanks()
+                    selectedSoundBank = result.info.fileName
+                }
+                is SoundBankImportResult.Invalid -> {
+                    soundBankError = result.message
+                }
+            }
+            importingSoundBank = false
+        }
+    }
+
+    val soundBankPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handleSoundBankUri(uri)
         }
     }
 
@@ -188,7 +244,7 @@ fun EditGameScreen(
                     )
 
                     SwiftUiCheckmarkButton(
-                        onClick = { onSave(gameName.trim(), pickedIconUri) },
+                        onClick = { onSave(gameName.trim(), pickedIconUri, selectedSoundBank) },
                         contentDescription = stringResource(R.string.action_save),
                         enabled = canSave,
                         size = 48.dp,
@@ -230,7 +286,7 @@ fun EditGameScreen(
                     )
 
                     AdaptiveAppButton(
-                        onClick = { onSave(gameName.trim(), pickedIconUri) },
+                        onClick = { onSave(gameName.trim(), pickedIconUri, selectedSoundBank) },
                         enabled = canSave,
                         variant = GlassButtonVariant.PRIMARY_TINTED,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -437,12 +493,165 @@ fun EditGameScreen(
                     }
                 }
 
+                // Audio (Sound bank) Card — J2ME only
+                if (!game.isSymbian) {
+                    item(key = "edit_soundbank_card") {
+                        AdaptiveAppCard(
+                            shape = RoundedCornerShape(26.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_game_soundbank_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LibraryMusic,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.edit_game_soundbank_title),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = selectedSoundBank ?: stringResource(R.string.edit_game_soundbank_default),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    AdaptiveAppButton(
+                                        onClick = {
+                                            soundBankError = null
+                                            if (useCustomFilePicker && onOpenCustomFilePicker != null) {
+                                                onOpenCustomFilePicker(
+                                                    FilePickerRequest(
+                                                        extensions = listOf("dls"),
+                                                        subtitle = ".dls",
+                                                        onUseSystemPicker = {
+                                                            soundBankPickerLauncher.launch(arrayOf("*/*"))
+                                                        },
+                                                        onFilePicked = handleSoundBankUri
+                                                    )
+                                                )
+                                            } else {
+                                                soundBankPickerLauncher.launch(arrayOf("*/*"))
+                                            }
+                                        },
+                                        enabled = !importingSoundBank,
+                                        variant = GlassButtonVariant.TONAL_GLASS,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.testTag("btn_edit_import_soundbank")
+                                    ) {
+                                        if (importingSoundBank) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.UploadFile,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.edit_game_soundbank_import),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = stringResource(R.string.edit_game_soundbank_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                soundBankError?.let { err ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SoundBankOptionRow(
+                                        title = stringResource(R.string.edit_game_soundbank_default),
+                                        subtitle = stringResource(R.string.edit_game_soundbank_default_desc),
+                                        selected = selectedSoundBank == null,
+                                        onClick = {
+                                            soundBankError = null
+                                            selectedSoundBank = null
+                                        },
+                                        onDelete = null,
+                                        testTag = "soundbank_option_default"
+                                    )
+
+                                    soundBanks.forEach { bank ->
+                                        SoundBankOptionRow(
+                                            title = bank.fileName,
+                                            subtitle = "DLS • ${formatSoundBankSize(bank.sizeBytes)}",
+                                            selected = selectedSoundBank == bank.fileName,
+                                            onClick = {
+                                                soundBankError = null
+                                                selectedSoundBank = bank.fileName
+                                            },
+                                            onDelete = {
+                                                scope.launch {
+                                                    if (onDeleteSoundBank(bank.fileName)) {
+                                                        if (selectedSoundBank == bank.fileName) {
+                                                            selectedSoundBank = null
+                                                        }
+                                                        soundBanks = onLoadSoundBanks()
+                                                    }
+                                                }
+                                            },
+                                            testTag = "soundbank_option_${bank.fileName}"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Bottom Save CTA for KafeME mode (Liquid Glass uses the single top-right SwiftUI checkmark orb)
                 if (!liquid) {
                     item(key = "edit_save_footer") {
                         Spacer(modifier = Modifier.height(4.dp))
                         AdaptiveAppButton(
-                            onClick = { onSave(gameName.trim(), pickedIconUri) },
+                            onClick = { onSave(gameName.trim(), pickedIconUri, selectedSoundBank) },
                             enabled = canSave,
                             variant = GlassButtonVariant.PRIMARY_TINTED,
                             modifier = Modifier
@@ -484,4 +693,102 @@ private fun GameMetaPill(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
+}
+
+@Composable
+private fun SoundBankOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)?,
+    testTag: String
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    AdaptiveAppCard(
+        shape = RoundedCornerShape(18.dp),
+        containerColor = containerColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = if (onDelete != null) 6.dp else 14.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = stringResource(R.string.cd_selected_game),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            if (onDelete != null) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete sound bank",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatSoundBankSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
 }

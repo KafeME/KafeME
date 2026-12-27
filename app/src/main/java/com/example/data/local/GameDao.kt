@@ -33,8 +33,11 @@ interface GameDao {
     @Query("DELETE FROM j2me_games WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 
-    @Query("UPDATE j2me_games SET title = :title, iconLocalPath = :iconLocalPath WHERE id = :id")
-    suspend fun updateTitleAndIcon(id: Long, title: String, iconLocalPath: String?)
+    @Query("UPDATE j2me_games SET title = :title, iconLocalPath = :iconLocalPath, soundBank = :soundBank WHERE id = :id")
+    suspend fun updateTitleAndIcon(id: Long, title: String, iconLocalPath: String?, soundBank: String?)
+
+    @Query("UPDATE j2me_games SET soundBank = NULL WHERE soundBank = :soundBank")
+    suspend fun clearSoundBankReferences(soundBank: String)
 
     @Query("DELETE FROM j2me_games WHERE sourceType = :sourceType")
     suspend fun deleteBySourceType(sourceType: String)
