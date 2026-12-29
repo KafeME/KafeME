@@ -21,7 +21,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -213,6 +218,7 @@ fun SettingsSubPageScreen(
         }
     }
 
+    val isWideSubPage = com.example.ui.theme.isHorizontalOrTabletLayout()
     ProgressiveBlurScrollContainer(
         listState = listState,
         progressiveBlurEnabled = settings.effectiveProgressiveBlur,
@@ -228,6 +234,7 @@ fun SettingsSubPageScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     AdaptiveCircleIconButton(
@@ -267,6 +274,7 @@ fun SettingsSubPageScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -309,9 +317,14 @@ fun SettingsSubPageScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .widthIn(
-                        max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) {
-                            if (page == SettingsSubPage.ABOUT_KAFEME) 680.dp else 880.dp
+                        max = if (isWideSubPage) {
+                            when (page) {
+                                SettingsSubPage.ABOUT_KAFEME,
+                                SettingsSubPage.CONTENT_PREFERENCES -> 720.dp
+                                else -> 980.dp
+                            }
                         } else {
                             600.dp
                         }
@@ -327,7 +340,7 @@ fun SettingsSubPageScreen(
             ) {
                 when (page) {
                     SettingsSubPage.APPEARANCE -> {
-                        item(key = "appearance_app_style_card") {
+                        val appStyleCard: @Composable () -> Unit = {
                             SubPageSectionCard {
                                 Text(
                                     text = "App Style",
@@ -364,7 +377,7 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        item(key = "appearance_section_header") {
+                        val themeSectionHeader: @Composable () -> Unit = {
                             if (liquid) {
                                 Text(
                                     text = "THEME",
@@ -375,11 +388,11 @@ fun SettingsSubPageScreen(
                                         letterSpacing = 0.45.sp
                                     ),
                                     color = iosSectionHeaderColor,
-                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                    modifier = Modifier.padding(start = 16.dp, top = if (isWideSubPage) 0.dp else 8.dp)
                                 )
                             } else {
                                 Row(
-                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                    modifier = Modifier.padding(start = 10.dp, top = if (isWideSubPage) 0.dp else 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -401,7 +414,7 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        item(key = "appearance_theme_and_style") {
+                        val themeAndStyleCard: @Composable () -> Unit = {
                             SubPageSectionCard {
                                 Text(
                                     text = "Theme mode",
@@ -461,66 +474,102 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        if (settings.colorStyle == AppColorStyle.MONOCHROME) {
-                            item(key = "appearance_monochrome_accent_and_black") {
-                                val showPureBlack = !settings.isLiquidGlass
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    AdaptiveAppCard(
-                                        shape = if (showPureBlack) {
-                                            RoundedCornerShape(
-                                                topStart = 24.dp,
-                                                topEnd = 24.dp,
-                                                bottomStart = 6.dp,
-                                                bottomEnd = 6.dp
-                                            )
-                                        } else {
-                                            RoundedCornerShape(24.dp)
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
-                                            ExpressiveColorPaletteGrid(
-                                                title = "Accent colour",
-                                                dialogTitle = "Accent colour",
-                                                presets = AppAccentPresets,
-                                                selectedArgb = settings.appAccentColorArgb,
-                                                defaultArgb = EmulatorSettings.NO_ACCENT_COLOR_ARGB,
-                                                initialPickerArgb = 0xFF000000.toInt(),
-                                                defaultContentDescription = "Default monochrome accent",
-                                                testTagPrefix = "accent_preset",
-                                                onSelectColorArgb = onSelectAppAccentColor,
-                                                onSelectDefault = onResetAppAccentColor
+                        val accentOrBlackCard: (@Composable () -> Unit)? = when {
+                            settings.colorStyle == AppColorStyle.MONOCHROME -> {
+                                {
+                                    val showPureBlack = !settings.isLiquidGlass
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        AdaptiveAppCard(
+                                            shape = if (showPureBlack) {
+                                                RoundedCornerShape(
+                                                    topStart = 24.dp,
+                                                    topEnd = 24.dp,
+                                                    bottomStart = 6.dp,
+                                                    bottomEnd = 6.dp
+                                                )
+                                            } else {
+                                                RoundedCornerShape(24.dp)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
+                                                ExpressiveColorPaletteGrid(
+                                                    title = "Accent colour",
+                                                    dialogTitle = "Accent colour",
+                                                    presets = AppAccentPresets,
+                                                    selectedArgb = settings.appAccentColorArgb,
+                                                    defaultArgb = EmulatorSettings.NO_ACCENT_COLOR_ARGB,
+                                                    initialPickerArgb = 0xFF000000.toInt(),
+                                                    defaultContentDescription = "Default monochrome accent",
+                                                    testTagPrefix = "accent_preset",
+                                                    onSelectColorArgb = onSelectAppAccentColor,
+                                                    onSelectDefault = onResetAppAccentColor
+                                                )
+                                            }
+                                        }
+
+                                        if (showPureBlack) {
+                                            PureBlackSwitchCard(
+                                                checked = settings.pureBlackBackground,
+                                                onCheckedChange = onTogglePureBlackBackground,
+                                                shape = RoundedCornerShape(
+                                                    topStart = 6.dp,
+                                                    topEnd = 6.dp,
+                                                    bottomStart = 24.dp,
+                                                    bottomEnd = 24.dp
+                                                )
                                             )
                                         }
                                     }
+                                }
+                            }
+                            !settings.isLiquidGlass -> {
+                                {
+                                    PureBlackSwitchCard(
+                                        checked = settings.pureBlackBackground,
+                                        onCheckedChange = onTogglePureBlackBackground,
+                                        shape = RoundedCornerShape(24.dp)
+                                    )
+                                }
+                            }
+                            else -> null
+                        }
 
-                                    if (showPureBlack) {
-                                        PureBlackSwitchCard(
-                                            checked = settings.pureBlackBackground,
-                                            onCheckedChange = onTogglePureBlackBackground,
-                                            shape = RoundedCornerShape(
-                                                topStart = 6.dp,
-                                                topEnd = 6.dp,
-                                                bottomStart = 24.dp,
-                                                bottomEnd = 24.dp
-                                            )
-                                        )
+                        if (isWideSubPage) {
+                            item(key = "appearance_wide_columns") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        appStyleCard()
+                                        accentOrBlackCard?.invoke()
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        themeSectionHeader()
+                                        themeAndStyleCard()
                                     }
                                 }
                             }
-                        } else if (!settings.isLiquidGlass) {
-                            item(key = "appearance_pure_black_only") {
-                                PureBlackSwitchCard(
-                                    checked = settings.pureBlackBackground,
-                                    onCheckedChange = onTogglePureBlackBackground,
-                                    shape = RoundedCornerShape(24.dp)
-                                )
+                        } else {
+                            item(key = "appearance_app_style_card") { appStyleCard() }
+                            item(key = "appearance_section_header") { themeSectionHeader() }
+                            item(key = "appearance_theme_and_style") { themeAndStyleCard() }
+                            if (accentOrBlackCard != null) {
+                                item(key = "appearance_accent_or_black") { accentOrBlackCard() }
                             }
                         }
                     }
 
                     SettingsSubPage.CONTROLS_THEME -> {
-                        item(key = "controls_style_and_background") {
+                        val controlsStyleCard: @Composable () -> Unit = {
                             SubPageSectionCard {
                                 Text(
                                     text = "Controls style",
@@ -591,89 +640,123 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        if (settings.liveAmbientTheme) {
-                            item(key = "ambient_sliders") {
-                                SubPageSectionCard {
-                                    AmbientSliderRow(
-                                        title = "Light strength",
-                                        description = "How strong the light is behind the controls",
-                                        valueLabel = "${(settings.ambientIntensity * 100f).roundToInt()}%",
-                                        value = settings.ambientIntensity.coerceIn(0f, 1.0f),
-                                        valueRange = 0f..1.0f,
-                                        onValueChange = onAmbientIntensityChange,
-                                        testTag = "slider_ambient_intensity"
-                                    )
+                        val ambientSlidersCard: @Composable () -> Unit = {
+                            SubPageSectionCard {
+                                AmbientSliderRow(
+                                    title = "Light strength",
+                                    description = "How strong the light is behind the controls",
+                                    valueLabel = "${(settings.ambientIntensity * 100f).roundToInt()}%",
+                                    value = settings.ambientIntensity.coerceIn(0f, 1.0f),
+                                    valueRange = 0f..1.0f,
+                                    onValueChange = onAmbientIntensityChange,
+                                    testTag = "slider_ambient_intensity"
+                                )
 
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                                    )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                )
 
-                                    AmbientSliderRow(
-                                        title = "Light smoothing",
-                                        description = "How long the light takes to follow the game. With 0 it follows the game closely",
-                                        valueLabel = formatAmbientSmoothing(settings.ambientSmoothing),
-                                        value = settings.ambientSmoothing.coerceIn(0f, 2.0f),
-                                        valueRange = 0f..2.0f,
-                                        onValueChange = { raw ->
-                                            // Snap near 0 to exact 0.0s so users can easily choose zero-lag tracking
-                                            val snapped = if (raw < 0.04f) 0f else (raw * 20f).roundToInt() / 20f
-                                            onAmbientSmoothingChange(snapped)
-                                        },
-                                        testTag = "slider_ambient_smoothing"
-                                    )
+                                AmbientSliderRow(
+                                    title = "Light smoothing",
+                                    description = "How long the light takes to follow the game. With 0 it follows the game closely",
+                                    valueLabel = formatAmbientSmoothing(settings.ambientSmoothing),
+                                    value = settings.ambientSmoothing.coerceIn(0f, 2.0f),
+                                    valueRange = 0f..2.0f,
+                                    onValueChange = { raw ->
+                                        // Snap near 0 to exact 0.0s so users can easily choose zero-lag tracking
+                                        val snapped = if (raw < 0.04f) 0f else (raw * 20f).roundToInt() / 20f
+                                        onAmbientSmoothingChange(snapped)
+                                    },
+                                    testTag = "slider_ambient_smoothing"
+                                )
 
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                                    )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                )
 
-                                    AmbientSliderRow(
-                                        title = "Light blur",
-                                        description = "How much the light next to the game is blurred. With 0 it keeps the shapes of the game",
-                                        valueLabel = "${(settings.ambientBlur * 100f).roundToInt()}%",
-                                        value = settings.ambientBlur.coerceIn(0f, 1.0f),
-                                        valueRange = 0f..1.0f,
-                                        onValueChange = onAmbientBlurChange,
-                                        testTag = "slider_ambient_blur"
-                                    )
-                                }
+                                AmbientSliderRow(
+                                    title = "Light blur",
+                                    description = "How much the light next to the game is blurred. With 0 it keeps the shapes of the game",
+                                    valueLabel = "${(settings.ambientBlur * 100f).roundToInt()}%",
+                                    value = settings.ambientBlur.coerceIn(0f, 1.0f),
+                                    valueRange = 0f..1.0f,
+                                    onValueChange = onAmbientBlurChange,
+                                    testTag = "slider_ambient_blur"
+                                )
                             }
+                        }
 
-                            item(key = "ambient_reset_default") {
-                                AdaptiveAppButton(
-                                    onClick = onResetAmbientSettings,
-                                    variant = GlassButtonVariant.TONAL_GLASS,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp)
-                                        .testTag("btn_reset_ambient_settings")
+                        val ambientResetButton: @Composable () -> Unit = {
+                            AdaptiveAppButton(
+                                onClick = onResetAmbientSettings,
+                                variant = GlassButtonVariant.TONAL_GLASS,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("btn_reset_ambient_settings")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Reset to default",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                        }
+
+                        val bgPaletteCard: @Composable () -> Unit = {
+                            SubPageSectionCard {
+                                ControlBackgroundColorPaletteContent(
+                                    settings = settings,
+                                    onSelectColorArgb = onSelectControlBackgroundColor,
+                                    showHeaderTitle = false
+                                )
+                            }
+                        }
+
+                        if (isWideSubPage) {
+                            item(key = "controls_theme_wide_columns") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Reset to default",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        controlsStyleCard()
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        if (settings.liveAmbientTheme) {
+                                            ambientSlidersCard()
+                                            ambientResetButton()
+                                        } else {
+                                            bgPaletteCard()
+                                        }
+                                    }
                                 }
                             }
                         } else {
-                            item(key = "controls_bg_palette") {
-                                SubPageSectionCard {
-                                    ControlBackgroundColorPaletteContent(
-                                        settings = settings,
-                                        onSelectColorArgb = onSelectControlBackgroundColor,
-                                        showHeaderTitle = false
-                                    )
-                                }
+                            item(key = "controls_style_and_background") { controlsStyleCard() }
+                            if (settings.liveAmbientTheme) {
+                                item(key = "ambient_sliders") { ambientSlidersCard() }
+                                item(key = "ambient_reset_default") { ambientResetButton() }
+                            } else {
+                                item(key = "controls_bg_palette") { bgPaletteCard() }
                             }
                         }
                     }
 
                     SettingsSubPage.SHADERS -> {
-                        item(key = "shader_intensity_card") {
+                        val intensityCard: @Composable () -> Unit = {
                             SubPageSectionCard {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -715,225 +798,7 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        item(key = "shaders_presets_header") {
-                            if (liquid) {
-                                Text(
-                                    text = "OPENGL ES 2.0/3.0 SHADERS",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 13.sp,
-                                        lineHeight = 16.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        letterSpacing = 0.45.sp
-                                    ),
-                                    color = iosSectionHeaderColor,
-                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Tune,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = "OpenGL ES 2.0/3.0 Shaders",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 15.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-
-                        item(key = "shaders_presets_list") {
-                            val builtInPresets = remember {
-                                ShaderPreset.entries.filter { it != ShaderPreset.CUSTOM_GLSL }
-                            }
-                            if (liquid) {
-                                // Native SwiftUI iOS 26/27 inset-grouped picker list:
-                                // Single unified rounded card, crisp inset hairline dividers,
-                                // and unboxed spring-animated Apple Blue checkmark on selection.
-                                val dividerColor = if (isDark) Color(0xFF38383A) else Color(0xFFC2C2CC)
-                                val dividerThickness = if (isDark) 0.65.dp else 0.9.dp
-                                AdaptiveAppCard(
-                                    shape = RoundedCornerShape(26.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        builtInPresets.forEachIndexed { idx, preset ->
-                                            val selected = settings.shaderPreset == preset
-                                            val interactionSource = remember { MutableInteractionSource() }
-                                            val pressed by interactionSource.collectIsPressedAsState()
-                                            val checkScale by animateFloatAsState(
-                                                targetValue = if (selected) 1f else 0.55f,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.58f,
-                                                    stiffness = 560f
-                                                ),
-                                                label = "swiftui_shader_check_scale_${preset.name}"
-                                            )
-                                            val checkAlpha by animateFloatAsState(
-                                                targetValue = if (selected) 1f else 0f,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.85f,
-                                                    stiffness = 520f
-                                                ),
-                                                label = "swiftui_shader_check_alpha_${preset.name}"
-                                            )
-                                            val pressHighlight = if (pressed) {
-                                                if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
-                                            } else {
-                                                Color.Transparent
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(pressHighlight)
-                                                    .clickable(
-                                                        interactionSource = interactionSource,
-                                                        indication = ripple(bounded = true),
-                                                        role = Role.RadioButton,
-                                                        onClick = { onSelectShaderPreset(preset) }
-                                                    )
-                                                    .testTag("shader_preset_${preset.name.lowercase()}")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = preset.label,
-                                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                                fontSize = 16.sp,
-                                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                                            ),
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        Text(
-                                                            text = preset.subtitle,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                    Box(
-                                                        modifier = Modifier.size(24.dp),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        if (checkAlpha > 0.01f) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = if (selected) "Selected" else null,
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier
-                                                                    .size(22.dp)
-                                                                    .graphicsLayer {
-                                                                        scaleX = checkScale
-                                                                        scaleY = checkScale
-                                                                        alpha = checkAlpha
-                                                                    }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (idx < builtInPresets.lastIndex) {
-                                                HorizontalDivider(
-                                                    modifier = Modifier.padding(start = 18.dp, end = 16.dp),
-                                                    thickness = dividerThickness,
-                                                    color = dividerColor
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    builtInPresets.forEachIndexed { idx, preset ->
-                                        val selected = settings.shaderPreset == preset
-                                        val shape = segmentedItemShape(idx, builtInPresets.size)
-                                        AdaptiveAppCard(
-                                            onClick = { onSelectShaderPreset(preset) },
-                                            shape = shape,
-                                            isTinted = selected,
-                                            containerColor = if (selected) {
-                                                MaterialTheme.colorScheme.secondaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("shader_preset_${preset.name.lowercase()}")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = preset.label,
-                                                        style = MaterialTheme.typography.titleMedium.copy(
-                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                                        ),
-                                                        color = if (selected) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurface
-                                                        }
-                                                    )
-                                                    Text(
-                                                        text = preset.subtitle,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = if (selected) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        }
-                                                    )
-                                                }
-                                                if (selected) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(26.dp)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = "Selected",
-                                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item(key = "shaders_custom_glsl_card") {
+                        val customGlslCard: @Composable () -> Unit = {
                             val hasCustom = settings.customShaderSource.isNotBlank()
                             val customSelected = settings.shaderPreset == ShaderPreset.CUSTOM_GLSL && hasCustom
                             SubPageSectionCard {
@@ -1127,10 +992,343 @@ fun SettingsSubPageScreen(
                                 }
                             }
                         }
+
+                        if (isWideSubPage) {
+                            item(key = "shaders_top_row") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        intensityCard()
+                                    }
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        customGlslCard()
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "shader_intensity_card") { intensityCard() }
+                        }
+
+                        item(key = "shaders_presets_header") {
+                            if (liquid) {
+                                Text(
+                                    text = "OPENGL ES 2.0/3.0 SHADERS",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        letterSpacing = 0.45.sp
+                                    ),
+                                    color = iosSectionHeaderColor,
+                                    modifier = Modifier.padding(start = 16.dp, top = 8.dp)
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "OpenGL ES 2.0/3.0 Shaders",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        item(key = "shaders_presets_list") {
+                            val builtInPresets = remember {
+                                ShaderPreset.entries.filter { it != ShaderPreset.CUSTOM_GLSL }
+                            }
+                            if (isWideSubPage) {
+                                val rows = remember(builtInPresets) { builtInPresets.chunked(2) }
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    rows.forEach { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            row.forEach { preset ->
+                                                val selected = settings.shaderPreset == preset
+                                                AdaptiveAppCard(
+                                                    onClick = { onSelectShaderPreset(preset) },
+                                                    shape = RoundedCornerShape(22.dp),
+                                                    isTinted = !liquid && selected,
+                                                    containerColor = when {
+                                                        liquid && isDark -> Color(0xFF1C1C1E)
+                                                        liquid -> Color.White
+                                                        selected -> MaterialTheme.colorScheme.secondaryContainer
+                                                        else -> MaterialTheme.colorScheme.surfaceContainer
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("shader_preset_${preset.name.lowercase()}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = preset.label,
+                                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                                    fontSize = 15.sp,
+                                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                                ),
+                                                                color = if (!liquid && selected) {
+                                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurface
+                                                                },
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = preset.subtitle,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = if (!liquid && selected) {
+                                                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (selected) {
+                                                            if (liquid) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Check,
+                                                                    contentDescription = "Selected",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                            } else {
+                                                                Surface(
+                                                                    shape = CircleShape,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(24.dp)
+                                                                ) {
+                                                                    Box(contentAlignment = Alignment.Center) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Check,
+                                                                            contentDescription = "Selected",
+                                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                                            modifier = Modifier.size(15.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (row.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (liquid) {
+                                val dividerColor = if (isDark) Color(0xFF38383A) else Color(0xFFC2C2CC)
+                                val dividerThickness = if (isDark) 0.65.dp else 0.9.dp
+                                AdaptiveAppCard(
+                                    shape = RoundedCornerShape(26.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        builtInPresets.forEachIndexed { idx, preset ->
+                                            val selected = settings.shaderPreset == preset
+                                            val interactionSource = remember { MutableInteractionSource() }
+                                            val pressed by interactionSource.collectIsPressedAsState()
+                                            val checkScale by animateFloatAsState(
+                                                targetValue = if (selected) 1f else 0.55f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.58f,
+                                                    stiffness = 560f
+                                                ),
+                                                label = "swiftui_shader_check_scale_${preset.name}"
+                                            )
+                                            val checkAlpha by animateFloatAsState(
+                                                targetValue = if (selected) 1f else 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.85f,
+                                                    stiffness = 520f
+                                                ),
+                                                label = "swiftui_shader_check_alpha_${preset.name}"
+                                            )
+                                            val pressHighlight = if (pressed) {
+                                                if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f)
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(pressHighlight)
+                                                    .clickable(
+                                                        interactionSource = interactionSource,
+                                                        indication = ripple(bounded = true),
+                                                        role = Role.RadioButton,
+                                                        onClick = { onSelectShaderPreset(preset) }
+                                                    )
+                                                    .testTag("shader_preset_${preset.name.lowercase()}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = preset.label,
+                                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                                fontSize = 16.sp,
+                                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = preset.subtitle,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier.size(24.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (checkAlpha > 0.01f) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = if (selected) "Selected" else null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier
+                                                                    .size(22.dp)
+                                                                    .graphicsLayer {
+                                                                        scaleX = checkScale
+                                                                        scaleY = checkScale
+                                                                        alpha = checkAlpha
+                                                                    }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (idx < builtInPresets.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(start = 18.dp, end = 16.dp),
+                                                    thickness = dividerThickness,
+                                                    color = dividerColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    builtInPresets.forEachIndexed { idx, preset ->
+                                        val selected = settings.shaderPreset == preset
+                                        val shape = segmentedItemShape(idx, builtInPresets.size)
+                                        AdaptiveAppCard(
+                                            onClick = { onSelectShaderPreset(preset) },
+                                            shape = shape,
+                                            isTinted = selected,
+                                            containerColor = if (selected) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("shader_preset_${preset.name.lowercase()}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = preset.label,
+                                                        style = MaterialTheme.typography.titleMedium.copy(
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        }
+                                                    )
+                                                    Text(
+                                                        text = preset.subtitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (selected) {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        }
+                                                    )
+                                                }
+                                                if (selected) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = "Selected",
+                                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!isWideSubPage) {
+                            item(key = "shaders_custom_glsl_card") { customGlslCard() }
+                        }
                     }
 
                     SettingsSubPage.ENGINE_PERFORMANCE -> {
-                        item(key = "engine_target_fps") {
+                        val targetFpsCard: @Composable () -> Unit = {
                             SubPageSectionCard {
                                 Text(
                                     text = "Target Frame Rate",
@@ -1163,7 +1361,7 @@ fun SettingsSubPageScreen(
                             }
                         }
 
-                        item(key = "engine_fps_telemetry") {
+                        val fpsTelemetryCard: @Composable () -> Unit = {
                             SubPageSwitchCard(
                                 title = "Show Live FPS Telemetry",
                                 subtitle = "Display live frame rate & resolution pill during gameplay",
@@ -1173,7 +1371,7 @@ fun SettingsSubPageScreen(
                             )
                         }
 
-                        item(key = "engine_retro_audio") {
+                        val retroAudioCard: @Composable () -> Unit = {
                             SubPageSwitchCard(
                                 title = "MIDP Tone Audio Synthesizer",
                                 subtitle = "Low-latency retro chiptune sound effects",
@@ -1181,6 +1379,31 @@ fun SettingsSubPageScreen(
                                 onCheckedChange = onToggleRetroAudio,
                                 testTag = "switch_retro_audio"
                             )
+                        }
+
+                        if (isWideSubPage) {
+                            item(key = "engine_wide_columns") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        targetFpsCard()
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        fpsTelemetryCard()
+                                        retroAudioCard()
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "engine_target_fps") { targetFpsCard() }
+                            item(key = "engine_fps_telemetry") { fpsTelemetryCard() }
+                            item(key = "engine_retro_audio") { retroAudioCard() }
                         }
                     }
 

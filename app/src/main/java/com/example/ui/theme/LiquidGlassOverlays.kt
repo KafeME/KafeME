@@ -482,6 +482,7 @@ fun AdaptiveDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset.Zero,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val liquid = isLiquidGlassStyle()
@@ -489,6 +490,7 @@ fun AdaptiveDropdownMenu(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
+            offset = offset,
             shape = RoundedCornerShape(20.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = modifier,

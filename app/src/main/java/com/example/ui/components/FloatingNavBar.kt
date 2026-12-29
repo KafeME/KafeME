@@ -1342,6 +1342,7 @@ private fun SwiftUiVerticalLiquidGlassTabBar(
         label = "swiftui_vtab_droplet_clarity"
     )
 
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val railWidth = 60.dp
     val dockPad = 4.dp
     val slotHeight = 52.dp
@@ -1350,7 +1351,8 @@ private fun SwiftUiVerticalLiquidGlassTabBar(
     val slotHeightPx = with(density) { slotHeight.toPx() }
     val dockPadPx = with(density) { dockPad.toPx() }
     val searchOrbSize = 60.dp
-    val expandedSearchHeight = 56.dp
+    val expandedSearchHeight = if (imeVisible) 46.dp else 56.dp
+    val verticalOuterPad = if (imeVisible) 6.dp else 14.dp
     val gapHeight = 10.dp
 
     BoxWithConstraints(
@@ -1361,7 +1363,7 @@ private fun SwiftUiVerticalLiquidGlassTabBar(
                     .union(WindowInsets.ime)
                     .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = verticalOuterPad),
         contentAlignment = Alignment.BottomEnd
     ) {
         val availableWidth = maxWidth

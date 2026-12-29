@@ -507,8 +507,11 @@ fun FloatingActiveDownloadsPill(
 ) {
     val liquid = isLiquidGlassStyle()
     val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val visible = items.isNotEmpty()
     val targetBottomPad = when {
+        isWide && liquid && isSearchBarExpanded && imeVisible -> 60.dp
         isWide && liquid && isSearchBarExpanded -> 80.dp
         isWide -> 14.dp
         liquid -> 84.dp

@@ -27,7 +27,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -277,6 +282,11 @@ fun CustomFilePickerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(
+                            androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                                androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -646,27 +656,34 @@ fun CustomFilePickerScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = topContentPadding + 6.dp,
-                        bottom = 112.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    if (!isLoading && filteredEntries.isEmpty()) {
-                        item(key = "empty_state") {
-                            AdaptiveAppCard(
-                                shape = RoundedCornerShape(22.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 920.dp else 640.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topContentPadding + 6.dp,
+                            bottom = 112.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isLoading && filteredEntries.isEmpty()) {
+                            item(key = "empty_state") {
+                                AdaptiveAppCard(
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 28.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -712,6 +729,7 @@ fun CustomFilePickerScreen(
                     }
                 }
             }
+        }
         }
 
         // Bottom soft fade + floating frosted Close pill (matching Pic 1)

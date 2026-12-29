@@ -80,8 +80,9 @@ fun LiquidGlassMorphingSortMenuOverlay(
     val iconAlpha = (1f - maxOf(clampedH, clampedW) * 3.1f).coerceIn(0f, 1f)
     val scrimAlpha = (if (isDark) 0.24f else 0.12f) * clampedH
 
+    val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
     val itemCount = GameSortOrder.entries.size
-    val itemRowHeight = 46.dp
+    val itemRowHeight = if (isWide) 42.dp else 46.dp
     val itemSpacing = 2.dp
     val verticalPadding = 6.dp
     val targetH = itemRowHeight * itemCount + itemSpacing * (itemCount - 1) + verticalPadding * 2
@@ -111,9 +112,12 @@ fun LiquidGlassMorphingSortMenuOverlay(
             52.dp
         }
 
-        val targetW = (containerW - 32.dp).coerceIn(224.dp, 252.dp)
-        val targetRight = anchorRight.coerceIn(targetW + 12.dp, containerW - 12.dp)
-        val targetTop = (anchorTop + 4.dp).coerceIn(12.dp, (containerH - targetH - 24.dp).coerceAtLeast(12.dp))
+        val endClearance = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 12.dp
+        val maxMenuWidth = (containerW - endClearance - 16.dp).coerceAtLeast(224.dp)
+        val targetW = maxMenuWidth.coerceIn(224.dp, if (isWide) 272.dp else 252.dp)
+        val maxRight = (containerW - endClearance).coerceAtLeast(targetW + 12.dp)
+        val targetRight = anchorRight.coerceIn(targetW + 12.dp, maxRight)
+        val targetTop = (anchorTop + 4.dp).coerceIn(12.dp, (containerH - targetH - 16.dp).coerceAtLeast(12.dp))
 
         val liveW = (anchorW + (targetW - anchorW) * wProg)
             .coerceIn(anchorW * 0.90f, (containerW - 16.dp).coerceAtLeast(anchorW))

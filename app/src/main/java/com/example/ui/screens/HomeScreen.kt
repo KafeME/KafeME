@@ -135,6 +135,16 @@ import com.example.ui.theme.liquidGlassSurface
 import com.example.viewmodel.GameSortOrder
 import java.io.File
 
+data class LiquidGlassSortMenuOverlayHost(
+    val visible: Boolean,
+    val morphState: com.example.ui.components.LiquidGlassMenuMorphState,
+    val anchorRectInRoot: Rect?,
+    val rootBoundsInRoot: Rect?,
+    val sortOrder: GameSortOrder,
+    val onSelectSortOrder: (GameSortOrder) -> Unit,
+    val onDismiss: () -> Unit
+)
+
 @Composable
 fun HomeScreen(
     games: List<J2meGame>,
@@ -151,6 +161,7 @@ fun HomeScreen(
     onAddGameClick: () -> Unit,
     onOpenStore: () -> Unit = {},
     isImportingJar: Boolean = false,
+    onSortOverlayHostChange: ((LiquidGlassSortMenuOverlayHost?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -173,6 +184,42 @@ fun HomeScreen(
     )
     val sortMorphBlur = if (liquid) (6f * sortMorphState.heightProgress.coerceIn(0f, 1f)).dp else 0.dp
     val sortBackdropBlur = maxOf(deleteBackdropBlur, sortMorphBlur)
+
+    androidx.compose.runtime.LaunchedEffect(
+        liquid,
+        sortMenuExpanded,
+        sortMorphState.isMounted,
+        sortAnchorRect,
+        homeRootBounds,
+        sortOrder,
+        onSortOverlayHostChange
+    ) {
+        if (onSortOverlayHostChange != null) {
+            if (liquid && sortMorphState.isMounted) {
+                onSortOverlayHostChange(
+                    LiquidGlassSortMenuOverlayHost(
+                        visible = sortMenuExpanded,
+                        morphState = sortMorphState,
+                        anchorRectInRoot = sortAnchorRect,
+                        rootBoundsInRoot = homeRootBounds,
+                        sortOrder = sortOrder,
+                        onSelectSortOrder = { order ->
+                            onSortOrderChange(order)
+                            sortMenuExpanded = false
+                        },
+                        onDismiss = { sortMenuExpanded = false }
+                    )
+                )
+            } else {
+                onSortOverlayHostChange(null)
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(onSortOverlayHostChange) {
+        onDispose {
+            onSortOverlayHostChange?.invoke(null)
+        }
+    }
 
     val validSelectedIds = remember(selectedIds, games) {
         val existingIds = games.map { it.id }.toSet()
@@ -425,7 +472,12 @@ fun HomeScreen(
                             if (!liquid) {
                                 AdaptiveDropdownMenu(
                                     expanded = sortMenuExpanded,
-                                    onDismissRequest = { sortMenuExpanded = false }
+                                    onDismissRequest = { sortMenuExpanded = false },
+                                    offset = if (isWide) {
+                                        androidx.compose.ui.unit.DpOffset((-72).dp, 4.dp)
+                                    } else {
+                                        androidx.compose.ui.unit.DpOffset.Zero
+                                    }
                                 ) {
                                     GameSortOrder.entries.forEach { order ->
                                         AdaptiveDropdownMenuItem(
@@ -492,7 +544,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .padding(
                             start = 20.dp,
-                            end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 20.dp,
+                            end = 20.dp,
                             bottom = 12.dp
                         ),
                     contentAlignment = if (isWide) Alignment.CenterEnd else Alignment.Center
@@ -606,7 +658,7 @@ fun HomeScreen(
                         .navigationBarsPadding()
                         .padding(
                             start = 24.dp,
-                            end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 24.dp,
+                            end = 24.dp,
                             top = topContentPadding + 16.dp,
                             bottom = if (isWide) 84.dp else 148.dp
                         )
@@ -745,9 +797,9 @@ fun HomeScreen(
                         ),
                     contentPadding = PaddingValues(
                         start = 16.dp,
-                        end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 16.dp,
+                        end = 16.dp,
                         top = topContentPadding + 4.dp,
-                        bottom = if (isWide) 104.dp else 164.dp
+                        bottom = if (isWide) 116.dp else 164.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(
                         if (columns > 1) 10.dp else if (liquid) 0.dp else 3.dp
@@ -967,8 +1019,8 @@ fun HomeScreen(
             }
         }
 
-        // Shared-geometry Liquid Glass fluid morph Sort menu overlay
-        if (liquid) {
+        // Shared-geometry Liquid Glass fluid morph Sort menu overlay (fallback when not hoisted)
+        if (liquid && onSortOverlayHostChange == null) {
             LiquidGlassMorphingSortMenuOverlay(
                 visible = sortMenuExpanded,
                 morphState = sortMorphState,

@@ -24,7 +24,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -213,6 +218,11 @@ fun EditGameScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(
+                            androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                                androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     AdaptiveCircleIconButton(
@@ -258,6 +268,11 @@ fun EditGameScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(
+                            androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                                androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -312,6 +327,11 @@ fun EditGameScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                            androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                        )
+                    )
                     .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 840.dp else 600.dp)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(

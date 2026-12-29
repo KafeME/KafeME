@@ -35,7 +35,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -708,6 +713,11 @@ fun AppUpdateFullScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                            androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                        )
+                    )
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -777,6 +787,11 @@ fun AppUpdateFullScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                                androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                            )
+                        )
                         .padding(horizontal = 22.dp, vertical = 18.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -804,7 +819,12 @@ fun AppUpdateFullScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 720.dp else 580.dp),
+                    .windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.displayCutout.only(
+                            androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
+                        )
+                    )
+                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 800.dp else 580.dp),
                 contentPadding = PaddingValues(
                     start = 18.dp,
                     end = 18.dp,

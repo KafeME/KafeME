@@ -29,7 +29,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -318,6 +323,7 @@ fun StorageManagementScreen(
         return
     }
 
+    val isWideStorage = com.example.ui.theme.isHorizontalOrTabletLayout()
     ProgressiveBlurScrollContainer(
         listState = listState,
         progressiveBlurEnabled = progressiveBlurEnabled,
@@ -330,6 +336,7 @@ fun StorageManagementScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -358,6 +365,108 @@ fun StorageManagementScreen(
             }
         }
     ) { topContentPadding ->
+        val savedRomsContent: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StorageSectionHeader(
+                    icon = Icons.Outlined.Inventory2,
+                    title = "Saved ROMs"
+                )
+                StorageActionRow(
+                    icon = Icons.Outlined.Folder,
+                    title = "Game ROMs",
+                    subtitle = formatStorageBytes(snapshot?.gameRomBytes ?: 0L),
+                    onClick = { activeFolder = StoredFolderKind.GAME_ROMS },
+                    testTag = "storage_row_game_roms"
+                )
+                StorageActionRow(
+                    icon = Icons.Outlined.Folder,
+                    title = "Device ROMs",
+                    subtitle = formatStorageBytes(snapshot?.deviceRomBytes ?: 0L),
+                    onClick = { activeFolder = StoredFolderKind.DEVICE_ROMS },
+                    testTag = "storage_row_device_roms"
+                )
+                StorageActionRow(
+                    icon = Icons.Outlined.Folder,
+                    title = "Sound banks",
+                    subtitle = formatStorageBytes(snapshot?.soundBankBytes ?: 0L),
+                    onClick = { activeFolder = StoredFolderKind.SOUND_BANKS },
+                    testTag = "storage_row_sound_banks"
+                )
+            }
+        }
+
+        val cachesContent: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                StorageSectionHeader(
+                    icon = Icons.Outlined.Sync,
+                    title = "Caches"
+                )
+                val clearAction: (String, String) -> Unit = { id, label ->
+                    scope.launch {
+                        val freed = withContext(Dispatchers.IO) { clearCacheCategory(context, id, games) }
+                        refreshNonce++
+                        onShowMessage(
+                            if (freed > 0L) "Cleared $label (${formatStorageBytes(freed)})"
+                            else "$label is already empty"
+                        )
+                    }
+                }
+
+                StorageCacheCard(
+                    icon = Icons.Outlined.CloudQueue,
+                    iconTint = Color(0xFFF97316),
+                    title = "Network cache",
+                    description = "Store and HTTP responses cached to speed up loading",
+                    bytes = snapshot?.networkCacheBytes ?: 0L,
+                    onClear = { clearAction("network", "Network cache") },
+                    testTag = "cache_clear_network"
+                )
+                StorageCacheCard(
+                    icon = Icons.Outlined.SystemUpdateAlt,
+                    iconTint = Color(0xFFEF4444),
+                    title = "Update downloads",
+                    description = "Downloaded app update APK packages waiting to install",
+                    bytes = snapshot?.updateCacheBytes ?: 0L,
+                    onClear = { clearAction("updates", "Update downloads") },
+                    testTag = "cache_clear_updates"
+                )
+                StorageCacheCard(
+                    icon = Icons.Outlined.HourglassEmpty,
+                    iconTint = Color(0xFF93A3B8),
+                    title = "Temporary files",
+                    description = "Audio playback cache and incomplete firmware files",
+                    bytes = snapshot?.tempBytes ?: 0L,
+                    onClear = { clearAction("temp", "Temporary files") },
+                    testTag = "cache_clear_temp"
+                )
+                val totalCacheBytes = (snapshot?.networkCacheBytes ?: 0L) +
+                    (snapshot?.updateCacheBytes ?: 0L) +
+                    (snapshot?.tempBytes ?: 0L)
+                StorageCacheCard(
+                    icon = Icons.Rounded.DeleteSweep,
+                    iconTint = CacheClearRose,
+                    title = "Clear all caches",
+                    description = "Every cache listed above",
+                    bytes = totalCacheBytes,
+                    onClear = {
+                        scope.launch {
+                            val freed = withContext(Dispatchers.IO) {
+                                clearCacheCategory(context, "network", games) +
+                                    clearCacheCategory(context, "updates", games) +
+                                    clearCacheCategory(context, "temp", games)
+                            }
+                            refreshNonce++
+                            onShowMessage(
+                                if (freed > 0L) "Cleared all caches (${formatStorageBytes(freed)})"
+                                else "Caches are already empty"
+                            )
+                        }
+                    },
+                    testTag = "cache_clear_all"
+                )
+            }
+        }
+
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
@@ -366,7 +475,8 @@ fun StorageManagementScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 880.dp else 620.dp)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .widthIn(max = if (isWideStorage) 980.dp else 620.dp)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
@@ -387,7 +497,7 @@ fun StorageManagementScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isWideStorage) 14.dp else 20.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
@@ -397,7 +507,7 @@ fun StorageManagementScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 18.dp, horizontal = 16.dp),
+                                        .padding(vertical = if (isWideStorage) 14.dp else 18.dp, horizontal = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -433,7 +543,7 @@ fun StorageManagementScreen(
                                     trackColor = trackColor,
                                     modifier = Modifier
                                         .width(56.dp)
-                                        .height(300.dp)
+                                        .height(if (isWideStorage) 210.dp else 300.dp)
                                 )
 
                                 Column(
@@ -485,113 +595,27 @@ fun StorageManagementScreen(
                     }
                 }
 
-                // "Saved ROMs" section (NO toggles)
-                item(key = "saved_roms_header") {
-                    StorageSectionHeader(
-                        icon = Icons.Outlined.Inventory2,
-                        title = "Saved ROMs"
-                    )
-                }
-
-                item(key = "saved_roms_rows") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
-                            title = "Game ROMs",
-                            subtitle = formatStorageBytes(snapshot?.gameRomBytes ?: 0L),
-                            onClick = { activeFolder = StoredFolderKind.GAME_ROMS },
-                            testTag = "storage_row_game_roms"
-                        )
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
-                            title = "Device ROMs",
-                            subtitle = formatStorageBytes(snapshot?.deviceRomBytes ?: 0L),
-                            onClick = { activeFolder = StoredFolderKind.DEVICE_ROMS },
-                            testTag = "storage_row_device_roms"
-                        )
-                        StorageActionRow(
-                            icon = Icons.Outlined.Folder,
-                            title = "Sound banks",
-                            subtitle = formatStorageBytes(snapshot?.soundBankBytes ?: 0L),
-                            onClick = { activeFolder = StoredFolderKind.SOUND_BANKS },
-                            testTag = "storage_row_sound_banks"
-                        )
-                    }
-                }
-
-                // "Caches" section matching Pic 2 — direct Clear buttons, NO confirmation dialog
-                item(key = "cache_section_header") {
-                    StorageSectionHeader(
-                        icon = Icons.Outlined.Sync,
-                        title = "Caches"
-                    )
-                }
-
-                item(key = "cache_section_rows") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val clearAction: (String, String) -> Unit = { id, label ->
-                            scope.launch {
-                                val freed = withContext(Dispatchers.IO) { clearCacheCategory(context, id, games) }
-                                refreshNonce++
-                                onShowMessage(
-                                    if (freed > 0L) "Cleared $label (${formatStorageBytes(freed)})"
-                                    else "$label is already empty"
-                                )
+                if (isWideStorage) {
+                    item(key = "storage_wide_sections") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                savedRomsContent()
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                cachesContent()
                             }
                         }
-
-                        StorageCacheCard(
-                            icon = Icons.Outlined.CloudQueue,
-                            iconTint = Color(0xFFF97316),
-                            title = "Network cache",
-                            description = "Store and HTTP responses cached to speed up loading",
-                            bytes = snapshot?.networkCacheBytes ?: 0L,
-                            onClear = { clearAction("network", "Network cache") },
-                            testTag = "cache_clear_network"
-                        )
-                        StorageCacheCard(
-                            icon = Icons.Outlined.SystemUpdateAlt,
-                            iconTint = Color(0xFFEF4444),
-                            title = "Update downloads",
-                            description = "Downloaded app update APK packages waiting to install",
-                            bytes = snapshot?.updateCacheBytes ?: 0L,
-                            onClear = { clearAction("updates", "Update downloads") },
-                            testTag = "cache_clear_updates"
-                        )
-                        StorageCacheCard(
-                            icon = Icons.Outlined.HourglassEmpty,
-                            iconTint = Color(0xFF93A3B8),
-                            title = "Temporary files",
-                            description = "Audio playback cache and incomplete firmware files",
-                            bytes = snapshot?.tempBytes ?: 0L,
-                            onClear = { clearAction("temp", "Temporary files") },
-                            testTag = "cache_clear_temp"
-                        )
-                        val totalCacheBytes = (snapshot?.networkCacheBytes ?: 0L) +
-                            (snapshot?.updateCacheBytes ?: 0L) +
-                            (snapshot?.tempBytes ?: 0L)
-                        StorageCacheCard(
-                            icon = Icons.Rounded.DeleteSweep,
-                            iconTint = CacheClearRose,
-                            title = "Clear all caches",
-                            description = "Every cache listed above",
-                            bytes = totalCacheBytes,
-                            onClear = {
-                                scope.launch {
-                                    val freed = withContext(Dispatchers.IO) {
-                                        clearCacheCategory(context, "network", games) +
-                                            clearCacheCategory(context, "updates", games) +
-                                            clearCacheCategory(context, "temp", games)
-                                    }
-                                    refreshNonce++
-                                    onShowMessage(
-                                        if (freed > 0L) "Cleared all caches (${formatStorageBytes(freed)})"
-                                        else "Caches are already empty"
-                                    )
-                                }
-                            },
-                            testTag = "cache_clear_all"
-                        )
+                    }
+                } else {
+                    item(key = "saved_roms_section") {
+                        savedRomsContent()
+                    }
+                    item(key = "cache_section") {
+                        cachesContent()
                     }
                 }
             }
@@ -663,6 +687,7 @@ private fun StorageFolderFullPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -839,51 +864,81 @@ private fun StorageFolderFullPage(
                 }
             }
         ) { topContentPadding ->
-            LazyColumn(
-                state = listState,
+            val isWideFolder = com.example.ui.theme.isHorizontalOrTabletLayout()
+            Box(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = topContentPadding + 8.dp,
-                    bottom = 112.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentAlignment = Alignment.TopCenter
             ) {
-                if (sortedAndFiltered.isEmpty()) {
-                    item(key = "empty_folder") {
-                        AdaptiveAppCard(
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 30.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = if (isWideFolder) 980.dp else 640.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topContentPadding + 8.dp,
+                        bottom = 112.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (sortedAndFiltered.isEmpty()) {
+                        item(key = "empty_folder") {
+                            AdaptiveAppCard(
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                                Text(
-                                    text = if (searchQuery.isNotBlank()) "No matching items" else "Nothing stored here",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 30.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) "No matching items" else "Nothing stored here",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
-                    }
-                } else {
-                    items(sortedAndFiltered, key = { it.id }) { entry ->
-                        StorageFolderEntryCard(
-                            entry = entry,
-                            isDark = isDark,
-                            onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
-                        )
+                    } else if (isWideFolder && sortedAndFiltered.size > 1) {
+                        val rows = sortedAndFiltered.chunked(2)
+                        items(rows, key = { row -> "folder_row_${row.first().id}" }) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                row.forEach { entry ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        StorageFolderEntryCard(
+                                            entry = entry,
+                                            isDark = isDark,
+                                            onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
+                                        )
+                                    }
+                                }
+                                if (row.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    } else {
+                        items(sortedAndFiltered, key = { it.id }) { entry ->
+                            StorageFolderEntryCard(
+                                entry = entry,
+                                isDark = isDark,
+                                onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
+                            )
+                        }
                     }
                 }
             }

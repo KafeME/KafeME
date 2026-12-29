@@ -2173,26 +2173,84 @@ html[data-wide-layout="true"] .store-shell,
 html[data-wide-layout="true"] .detail-page-shell,
 html[data-wide-layout="true"] .sticky-topbar-inner,
 html[data-wide-layout="true"] .detail-topbar-inner {
-  padding-right: var(--safe-end);
+  padding-right: 0;
   max-width: 1280px;
+}
+
+html[data-wide-layout="true"] .store-shell {
+  padding-top: calc(var(--safe-top) + 6px);
+}
+
+html[data-wide-layout="true"] .store-header {
+  align-items: center;
+  padding: 4px 20px 8px;
+}
+
+html[data-wide-layout="true"] .header-title {
+  font-size: 30px;
+  line-height: 1.04;
 }
 
 html[data-wide-layout="true"] .sticky-topbar-inner,
 html[data-wide-layout="true"] .detail-topbar-inner {
-  padding-right: calc(20px + var(--safe-end));
+  padding-right: 20px;
 }
 
-html[data-wide-layout="true"] .inline-search-wrap {
+html[data-style="kafeme"][data-wide-layout="true"] .store-top-row {
+  display: grid;
+  grid-template-columns: auto minmax(220px, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 20px 10px;
+}
+
+html[data-style="kafeme"][data-wide-layout="true"] .store-header {
+  display: contents;
+}
+
+html[data-style="kafeme"][data-wide-layout="true"] .header-text-group {
+  grid-column: 1;
+}
+
+html[data-style="kafeme"][data-wide-layout="true"] .inline-search-wrap {
+  grid-column: 2;
+  padding: 0;
   display: flex;
   justify-content: flex-end;
+}
+
+html[data-style="kafeme"][data-wide-layout="true"] .header-actions {
+  grid-column: 3;
+  padding-bottom: 0;
 }
 
 html[data-style="liquid_glass"][data-wide-layout="true"] .inline-search-wrap {
   display: none;
 }
 
-html[data-wide-layout="true"] .inline-search-pill {
-  width: min(380px, 100%);
+html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
+  width: min(460px, 100%);
+  height: 42px;
+}
+
+@media (max-width: 560px) {
+  html[data-style="kafeme"][data-wide-layout="true"] .store-top-row {
+    display: block;
+    padding: 0;
+  }
+
+  html[data-style="kafeme"][data-wide-layout="true"] .store-header {
+    display: flex;
+  }
+
+  html[data-style="kafeme"][data-wide-layout="true"] .inline-search-wrap {
+    padding: 0 20px 12px;
+  }
+
+  html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
+    width: 100%;
+    height: 46px;
+  }
 }
 
 @media (min-width: 680px) {

@@ -145,17 +145,17 @@ fun StoreScreen(
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx().toInt()
     }
     val isWideStore = com.example.ui.theme.isHorizontalOrTabletLayout()
-    // Portrait reserves room for bottom navbar; horizontal/tablet moves navbar to right vertical rail
+    // Let Store content flow edge-to-edge behind the floating navbar while preserving bottom scroll clearance
     val floatingBarOffsetPx = with(density) {
         val bottomDp = when {
-            isWideStore && hasActiveDownloads -> 88f
-            isWideStore -> 24f
+            isWideStore && hasActiveDownloads -> 112f
+            isWideStore -> 96f
             else -> 96f
         }
         (bottomDp * density.density).toInt()
     }
     val safeBottomPx = navBottomPx + floatingBarOffsetPx
-    val safeEndDp = if (isWideStore) 84 else 0
+    val safeEndDp = 0
 
     val isLiquid = settings.appStyle == AppStyle.LIQUID_GLASS
     val styleKey = if (isLiquid) "liquid_glass" else "kafeme"

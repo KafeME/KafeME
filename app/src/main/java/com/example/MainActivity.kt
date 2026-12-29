@@ -142,6 +142,9 @@ private fun KafeMEApp(
     var storeSearchQuery by remember { mutableStateOf("") }
     var settingsSearchExpanded by remember { mutableStateOf(false) }
     var settingsSearchQuery by remember { mutableStateOf("") }
+    var homeSortOverlayHost by remember {
+        mutableStateOf<com.example.ui.screens.LiquidGlassSortMenuOverlayHost?>(null)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val view = LocalView.current
@@ -509,7 +512,8 @@ private fun KafeMEApp(
                                 }
                             },
                             onOpenStore = { viewModel.selectTab(MainTab.STORE) },
-                            isImportingJar = isImportingJar
+                            isImportingJar = isImportingJar,
+                            onSortOverlayHostChange = { homeSortOverlayHost = it }
                         )
 
                         MainTab.STORE -> {
@@ -751,6 +755,21 @@ private fun KafeMEApp(
                 isSearchBarExpanded = activeSearchForPill,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
+
+            // Hoisted Liquid Glass Sort menu overlay so it always draws above FloatingNavBar & FAB
+            homeSortOverlayHost?.let { host ->
+                if (selectedTab == MainTab.HOME && session == null && customizerMode == null && gameToEdit == null && settingsPage == null) {
+                    com.example.ui.components.LiquidGlassMorphingSortMenuOverlay(
+                        visible = host.visible,
+                        morphState = host.morphState,
+                        anchorRectInRoot = host.anchorRectInRoot,
+                        rootBoundsInRoot = host.rootBoundsInRoot,
+                        sortOrder = host.sortOrder,
+                        onSelectSortOrder = host.onSelectSortOrder,
+                        onDismiss = host.onDismiss
+                    )
+                }
+            }
 
             com.example.ui.components.ActiveDownloadsSheet(
                 visible = showActiveDownloadsSheet && activeDownloads.isNotEmpty(),

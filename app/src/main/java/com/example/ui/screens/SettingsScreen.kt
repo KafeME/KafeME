@@ -533,7 +533,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .padding(
                                 start = 20.dp,
-                                end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 20.dp,
+                                end = 20.dp,
                                 bottom = 12.dp
                             ),
                         contentAlignment = if (isWide) Alignment.CenterEnd else Alignment.Center
@@ -604,28 +604,48 @@ fun SettingsScreen(
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 16.dp,
+                end = 16.dp,
                 top = topContentPadding + if (liquid) 6.dp else 4.dp,
-                bottom = if (isWide) 104.dp else 136.dp
+                bottom = if (isWide) 116.dp else 136.dp
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             if (isWide && filteredSections.size > 1) {
-                val sectionPairs = filteredSections.chunked(2)
-                sectionPairs.forEachIndexed { pairIdx, pair ->
-                    item(key = "section_pair_$pairIdx") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top
+                // Balanced 2-column masonry layout so shorter sections never leave blank vertical gaps
+                val leftCol = mutableListOf<SettingsSectionModel>()
+                val rightCol = mutableListOf<SettingsSectionModel>()
+                var leftWeight = 0
+                var rightWeight = 0
+                filteredSections.forEach { section ->
+                    val sectionWeight = section.rows.size + 1
+                    if (leftWeight <= rightWeight) {
+                        leftCol += section
+                        leftWeight += sectionWeight
+                    } else {
+                        rightCol += section
+                        rightWeight += sectionWeight
+                    }
+                }
+                item(key = "settings_masonry_columns") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            pair.forEach { section ->
-                                Box(modifier = Modifier.weight(1f)) {
-                                    renderSectionCard(section)
-                                }
+                            leftCol.forEach { section ->
+                                renderSectionCard(section)
                             }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            rightCol.forEach { section ->
+                                renderSectionCard(section)
                             }
                         }
                     }
