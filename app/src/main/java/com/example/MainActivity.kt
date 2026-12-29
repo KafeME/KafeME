@@ -124,7 +124,9 @@ private fun KafeMEApp(
     val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
     val pendingSymbianDownload by viewModel.pendingSymbianDownload.collectAsStateWithLifecycle()
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
+    val activeStoreDownloadKeys by viewModel.activeStoreDownloadKeys.collectAsStateWithLifecycle()
     val morphDownloadsFromDialog by viewModel.morphDownloadsFromDialog.collectAsStateWithLifecycle()
+    val storageSnapshot by viewModel.storageSnapshot.collectAsStateWithLifecycle()
 
     var showActiveDownloadsSheet by remember { mutableStateOf(false) }
     LaunchedEffect(activeDownloads.isEmpty()) {
@@ -386,6 +388,8 @@ private fun KafeMEApp(
             } else if (settingsPage == SettingsSubPage.STORAGE_MANAGEMENT) {
                 StorageManagementScreen(
                     games = games,
+                    precomputedSnapshot = storageSnapshot,
+                    onRefreshSnapshot = { viewModel.refreshStorageSnapshot(games) },
                     progressiveBlurEnabled = settings.effectiveProgressiveBlur,
                     onDeleteGames = viewModel::deleteGames,
                     onDeleteSoundBank = viewModel::deleteSoundBank,
@@ -523,6 +527,7 @@ private fun KafeMEApp(
                                 onOpenInstalledGame = viewModel::launchGameById,
                                 onConsumeInstallEvent = viewModel::consumeStoreInstallEvent,
                                 hasActiveDownloads = activeDownloads.isNotEmpty(),
+                                activeDownloadKeys = activeStoreDownloadKeys,
                                 onSwitchTab = { tabName ->
                                     when (tabName) {
                                         "home" -> viewModel.selectTab(MainTab.HOME)

@@ -111,14 +111,14 @@ import java.util.Locale
 
 private val CacheClearRose = Color(0xFFF27C84)
 
-private data class StorageCategory(
+data class StorageCategory(
     val id: String,
     val label: String,
     val color: Color,
     val bytes: Long
 )
 
-private data class StorageSnapshot(
+data class StorageSnapshot(
     val categories: List<StorageCategory>,
     val totalUsedBytes: Long,
     val deviceFreeBytes: Long,
@@ -165,12 +165,14 @@ private sealed class DeleteConfirmAction {
 }
 
 /**
- * Storage Management screen matching reference Pics 4, 5 & 6 plus the new full-page
+ * Storage Management screen matching reference Pics 4, 5 & 6 plus the full-page
  * ROM/audio browser (Pic 1) and direct-clear Cache cards (Pic 2).
  */
 @Composable
 fun StorageManagementScreen(
     games: List<J2meGame>,
+    precomputedSnapshot: StorageSnapshot? = null,
+    onRefreshSnapshot: () -> Unit = {},
     progressiveBlurEnabled: Boolean,
     onDeleteGames: (List<J2meGame>) -> Unit,
     onDeleteSoundBank: suspend (String) -> Boolean,
@@ -185,8 +187,8 @@ fun StorageManagementScreen(
     val listState = rememberLazyListState()
 
     var refreshNonce by remember { mutableIntStateOf(0) }
-    var snapshot by remember { mutableStateOf<StorageSnapshot?>(null) }
-    var barKey by remember { mutableIntStateOf(0) }
+    var snapshot by remember { mutableStateOf(precomputedSnapshot) }
+    var barKey by remember { mutableIntStateOf(if (precomputedSnapshot != null) 1 else 0) }
     val fillProgress = remember { Animatable(0f) }
 
     var activeFolder by remember { mutableStateOf<StoredFolderKind?>(null) }
@@ -200,9 +202,24 @@ fun StorageManagementScreen(
         }
     }
 
+    LaunchedEffect(precomputedSnapshot) {
+        if (precomputedSnapshot != null) {
+            val wasNull = snapshot == null
+            snapshot = precomputedSnapshot
+            if (wasNull && barKey == 0) {
+                barKey++
+            }
+        }
+    }
+
     LaunchedEffect(refreshNonce, games) {
+        if (refreshNonce == 0 && precomputedSnapshot != null) {
+            snapshot = precomputedSnapshot
+            return@LaunchedEffect
+        }
         val measured = withContext(Dispatchers.IO) { measureKafeMeStorage(context, games) }
         snapshot = measured
+        onRefreshSnapshot()
         barKey++
     }
 
@@ -511,7 +528,7 @@ fun StorageManagementScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val clearAction: (String, String) -> Unit = { id, label ->
                             scope.launch {
-                                val freed = withContext(Dispatchers.IO) { clearCacheCategory(context, id) }
+                                val freed = withContext(Dispatchers.IO) { clearCacheCategory(context, id, games) }
                                 refreshNonce++
                                 onShowMessage(
                                     if (freed > 0L) "Cleared $label (${formatStorageBytes(freed)})"
@@ -1320,26 +1337,88 @@ private fun placeholderCategories(): List<StorageCategory> = listOf(
     StorageCategory("temp", "Temporary files", Color(0xFF64748B), 0L)
 )
 
-private fun measureKafeMeStorage(context: Context, games: List<J2meGame>): StorageSnapshot {
+internal fun measureKafeMeStorage(context: Context, games: List<J2meGame>): StorageSnapshot {
     val files = context.filesDir
     val cache = context.cacheDir
+    val ekaRoot = SymbianDeviceManager.getRootDir(context)
+    val ekaStorageDir = resolveEka2l1StorageDir(ekaRoot)
 
-    val j2meJars = directorySize(File(files, "jars"))
-    val j2meConverted = directorySize(File(files, "j2me/converted"))
-    val symbianStaging = directorySize(File(files, "symbian_staging"))
-    val symbianPackagesOnDisk = games
-        .filter { it.isSymbian }
-        .mapNotNull { it.symbianPackagePath?.let(::File) }
-        .filter { it.exists() && !it.absolutePath.startsWith(File(files, "symbian_staging").absolutePath) }
-        .sumOf { it.length() }
-    val gameRomsTotal = j2meJars + j2meConverted + symbianStaging + symbianPackagesOnDisk
+    // Game ROMs: strictly measure installed games present in Room DB so empty library == 0 byte.
+    val convertedRoot = File(files, "j2me/converted")
+    val jarsDir = File(files, "jars")
+    val symbianStagingDir = File(files, "symbian_staging")
 
-    val symbianDrives = directorySize(File(files, "eka2l1/drives"))
-    val symbianRomsDir = directorySize(File(files, "eka2l1/roms"))
-    val symbianFwCache = directorySize(File(files, "eka2l1/firmware_cache"))
-    val deviceRomsTotal = symbianDrives + symbianRomsDir + symbianFwCache
+    val trackedGamePaths = HashSet<String>()
+    val trackedConvertedDirs = HashSet<String>()
+    var gameRomsTotal = 0L
+
+    games.forEach { game ->
+        if (game.isSymbian) {
+            game.symbianPackagePath?.let { path ->
+                val f = File(path)
+                if (f.exists() && f.isFile) {
+                    trackedGamePaths.add(f.absolutePath)
+                    gameRomsTotal += f.length()
+                }
+            }
+        } else {
+            game.jarLocalPath?.let { path ->
+                val f = File(path)
+                if (f.exists() && f.isFile) {
+                    trackedGamePaths.add(f.absolutePath)
+                    gameRomsTotal += f.length()
+                }
+            }
+            val convDir = File(convertedRoot, "game_${game.id}")
+            if (convDir.exists()) {
+                trackedConvertedDirs.add(convDir.absolutePath)
+                gameRomsTotal += directorySize(convDir)
+            }
+        }
+    }
+
+    // Any leftover files in jars/, j2me/converted/, or symbian_staging/ not owned by an installed
+    // game are orphaned temp files (counted & clearable under Temporary files).
+    val orphanedJarBytes = jarsDir.listFiles()
+        ?.filter { it.isFile && it.absolutePath !in trackedGamePaths }
+        ?.sumOf { it.length() } ?: 0L
+    val orphanedConvertedBytes = convertedRoot.listFiles()
+        ?.filter { it.absolutePath !in trackedConvertedDirs }
+        ?.sumOf { directorySize(it) } ?: 0L
+    val orphanedStagingBytes = symbianStagingDir.listFiles()
+        ?.filter { it.absolutePath !in trackedGamePaths }
+        ?.sumOf { directorySize(it) } ?: 0L
+
+    // Device ROMs: EKA2L1 defaults `conf.storage` to "data" (config.h:140), so installed ROMs live
+    // under eka2l1/data/drives/z/ and eka2l1/data/roms/ (also check legacy root paths just in case).
+    val fwCacheDir = File(ekaRoot, "firmware_cache")
+    val fwPartBytes = tempPartFilesSize(fwCacheDir)
+    val fwCompleteCacheBytes = (directorySize(fwCacheDir) - fwPartBytes).coerceAtLeast(0L)
+
+    val romDirs = buildSet {
+        add(File(ekaStorageDir, "drives/z").absolutePath)
+        add(File(ekaStorageDir, "roms").absolutePath)
+        add(File(ekaRoot, "drives/z").absolutePath)
+        add(File(ekaRoot, "roms").absolutePath)
+    }.map(::File)
+    val deviceRomsTotal = romDirs.sumOf { directorySize(it) } + fwCompleteCacheBytes
 
     val soundBanks = directorySize(File(files, "j2me/soundbanks"))
+
+    // App data & saves: exclude ekaStorageDir/drives/z and ekaStorageDir/roms to avoid double counting.
+    val romAbsPaths = romDirs.map { it.absolutePath }.toSet()
+    val ekaNonRomDataBytes = ekaStorageDir.listFiles()?.sumOf { child ->
+        when {
+            child.absolutePath in romAbsPaths -> 0L
+            child.name.equals("roms", ignoreCase = true) -> 0L
+            child.name.equals("drives", ignoreCase = true) -> {
+                child.listFiles()
+                    ?.filterNot { it.name.equals("z", ignoreCase = true) }
+                    ?.sumOf { directorySize(it) } ?: 0L
+            }
+            else -> directorySize(child)
+        }
+    } ?: 0L
 
     val dbDir = context.getDatabasePath("kafeme_j2me_vault.db").parentFile
     val appData = directorySize(File(files, "j2me/data")) +
@@ -1347,7 +1426,7 @@ private fun measureKafeMeStorage(context: Context, games: List<J2meGame>): Stora
         directorySize(File(files, "j2me/configs")) +
         directorySize(File(files, "saves")) +
         directorySize(File(files, "icons")) +
-        directorySize(File(files, "eka2l1/data")) +
+        ekaNonRomDataBytes +
         directorySize(dbDir)
 
     val updatesDir = File(cache, "updates")
@@ -1355,7 +1434,10 @@ private fun measureKafeMeStorage(context: Context, games: List<J2meGame>): Stora
     val updateCache = directorySize(updatesDir)
     val tempFiles = directorySize(audioCacheDir) +
         directorySize(context.externalCacheDir) +
-        tempPartFilesSize(File(files, "eka2l1/firmware_cache"))
+        fwPartBytes +
+        orphanedJarBytes +
+        orphanedConvertedBytes +
+        orphanedStagingBytes
 
     val networkCache = cache
         .listFiles()
@@ -1388,6 +1470,26 @@ private fun measureKafeMeStorage(context: Context, games: List<J2meGame>): Stora
         updateCacheBytes = updateCache,
         tempBytes = tempFiles
     )
+}
+
+private fun resolveEka2l1StorageDir(ekaRoot: File): File {
+    val configFile = File(ekaRoot, "config.yml")
+    if (configFile.exists()) {
+        val rawStorage = runCatching {
+            configFile.useLines { lines ->
+                lines.firstOrNull { it.trimStart().startsWith("storage:") }
+                    ?.substringAfter(':')
+                    ?.trim()
+                    ?.trim('"', '\'')
+            }
+        }.getOrNull()
+        if (!rawStorage.isNullOrBlank()) {
+            val f = File(rawStorage)
+            val resolved = if (f.isAbsolute) f else File(ekaRoot, rawStorage)
+            if (resolved.exists()) return resolved
+        }
+    }
+    return File(ekaRoot, "data")
 }
 
 private fun loadFolderEntries(
@@ -1462,15 +1564,18 @@ private fun loadFolderEntries(
 
 private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Long {
     var total = 0L
+    val storageDir = resolveEka2l1StorageDir(root)
     val cacheDir = if (profile == SymbianDeviceProfile.E71) {
         File(root, "firmware_cache/e71")
     } else {
         File(root, "firmware_cache")
     }
     if (profile == SymbianDeviceProfile.E71) {
-        total += directorySize(cacheDir)
+        total += directorySize(cacheDir) - tempPartFilesSize(cacheDir)
     } else {
-        cacheDir.listFiles()?.filter { it.isFile }?.forEach { total += it.length() }
+        cacheDir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
+            ?.forEach { total += it.length() }
     }
     val matchesProfile: (File) -> Boolean = { f ->
         val n = f.name.lowercase(Locale.US)
@@ -1478,13 +1583,21 @@ private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Lon
             n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
             n.contains(profile.nameToken.lowercase(Locale.US))
     }
-    File(root, "roms").listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
-    File(root, "drives/z").listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
-    return total
+    val searchRoots = buildSet {
+        add(File(storageDir, "roms").absolutePath)
+        add(File(storageDir, "drives/z").absolutePath)
+        add(File(root, "roms").absolutePath)
+        add(File(root, "drives/z").absolutePath)
+    }.map(::File)
+    searchRoots.forEach { dir ->
+        dir.listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
+    }
+    return total.coerceAtLeast(0L)
 }
 
 private fun deleteDeviceRomFiles(context: Context, profile: SymbianDeviceProfile) {
     val root = SymbianDeviceManager.getRootDir(context)
+    val storageDir = resolveEka2l1StorageDir(root)
     File(root, profile.markerFileName).delete()
     if (profile == SymbianDeviceProfile.E71) {
         File(root, "firmware_cache/e71").deleteRecursively()
@@ -1497,11 +1610,18 @@ private fun deleteDeviceRomFiles(context: Context, profile: SymbianDeviceProfile
             n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
             n.contains(profile.nameToken.lowercase(Locale.US))
     }
-    File(root, "roms").listFiles()?.filter(matchesProfile)?.forEach { it.deleteRecursively() }
-    File(root, "drives/z").listFiles()?.filter(matchesProfile)?.forEach { it.deleteRecursively() }
+    val searchRoots = buildSet {
+        add(File(storageDir, "roms").absolutePath)
+        add(File(storageDir, "drives/z").absolutePath)
+        add(File(root, "roms").absolutePath)
+        add(File(root, "drives/z").absolutePath)
+    }.map(::File)
+    searchRoots.forEach { dir ->
+        dir.listFiles()?.filter(matchesProfile)?.forEach { it.deleteRecursively() }
+    }
 }
 
-private fun clearCacheCategory(context: Context, id: String): Long {
+private fun clearCacheCategory(context: Context, id: String, games: List<J2meGame> = emptyList()): Long {
     var freed = 0L
     when (id) {
         "network" -> {
@@ -1534,6 +1654,34 @@ private fun clearCacheCategory(context: Context, id: String): Long {
                 .forEach { f ->
                     val len = f.length()
                     if (f.delete()) freed += len
+                }
+            // Clear orphaned files left behind from previously deleted games
+            val files = context.filesDir
+            val convertedRoot = File(files, "j2me/converted")
+            val trackedPaths = HashSet<String>()
+            val trackedConv = HashSet<String>()
+            games.forEach { g ->
+                g.jarLocalPath?.let { trackedPaths.add(File(it).absolutePath) }
+                g.symbianPackagePath?.let { trackedPaths.add(File(it).absolutePath) }
+                if (!g.isSymbian) trackedConv.add(File(convertedRoot, "game_${g.id}").absolutePath)
+            }
+            File(files, "jars").listFiles()
+                ?.filter { it.isFile && it.absolutePath !in trackedPaths }
+                ?.forEach { f ->
+                    val len = f.length()
+                    if (f.delete()) freed += len
+                }
+            convertedRoot.listFiles()
+                ?.filter { it.absolutePath !in trackedConv }
+                ?.forEach { f ->
+                    val sz = directorySize(f)
+                    if (f.deleteRecursively()) freed += sz
+                }
+            File(files, "symbian_staging").listFiles()
+                ?.filter { it.absolutePath !in trackedPaths }
+                ?.forEach { f ->
+                    val sz = directorySize(f)
+                    if (f.deleteRecursively()) freed += sz
                 }
         }
     }

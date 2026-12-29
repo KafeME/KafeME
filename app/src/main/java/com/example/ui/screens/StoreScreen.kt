@@ -132,6 +132,7 @@ fun StoreScreen(
     onSwitchTab: (String) -> Unit,
     onConsumeInstallEvent: (Long) -> Unit = {},
     hasActiveDownloads: Boolean = false,
+    activeDownloadKeys: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -266,6 +267,38 @@ fun StoreScreen(
                 null
             )
         }
+    }
+
+    // Sync all active & queued download keys into Store UI so buffering spinners never drop or get stuck
+    var prevSyncedDownloadKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(pageReady, activeDownloadKeys) {
+        if (!pageReady) return@LaunchedEffect
+        val added = activeDownloadKeys - prevSyncedDownloadKeys
+        val removed = prevSyncedDownloadKeys - activeDownloadKeys
+        val toStart = if (prevSyncedDownloadKeys.isEmpty()) activeDownloadKeys else added
+        toStart.forEach { key ->
+            val payload = JSONObject().apply {
+                put("key", key)
+                put("status", "downloading")
+                put("title", "")
+            }.toString()
+            webViewRef?.evaluateJavascript(
+                "window.KafeMEStore && window.KafeMEStore.onInstallStateChanged($payload);",
+                null
+            )
+        }
+        removed.forEach { key ->
+            val payload = JSONObject().apply {
+                put("key", key)
+                put("status", "cancelled")
+                put("title", "")
+            }.toString()
+            webViewRef?.evaluateJavascript(
+                "window.KafeMEStore && window.KafeMEStore.onInstallStateChanged($payload);",
+                null
+            )
+        }
+        prevSyncedDownloadKeys = activeDownloadKeys
     }
 
     // Push download/install completion events straight into Store UI (consumed once so tab return won't replay)

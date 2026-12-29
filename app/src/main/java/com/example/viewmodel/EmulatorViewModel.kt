@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -181,6 +182,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     )
     val updateUiState: StateFlow<AppUpdateUiState> = _updateUiState.asStateFlow()
 
+    private val _storageSnapshot = MutableStateFlow<com.example.ui.screens.StorageSnapshot?>(null)
+    internal val storageSnapshot: StateFlow<com.example.ui.screens.StorageSnapshot?> = _storageSnapshot.asStateFlow()
+
     data class PendingSymbianDownload(
         val key: String,
         val title: String,
@@ -200,6 +204,15 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     val symbianRomDownloadState = com.example.engine.symbian.SymbianDeviceManager.downloadState
 
     private val _gameDownloads = MutableStateFlow<Map<String, com.example.data.model.ActiveDownloadItem>>(emptyMap())
+    val activeStoreDownloadKeys: StateFlow<Set<String>> = _gameDownloads
+        .map { map -> map.values.mapNotNull { it.storeKey }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    private val symbianQueueLock = Any()
+    private val queuedSymbianByProfile = LinkedHashMap<
+        com.example.engine.symbian.SymbianDeviceProfile,
+        MutableList<PendingSymbianDownload>
+    >()
+    private val activeSymbianRomJobs = HashMap<com.example.engine.symbian.SymbianDeviceProfile, Job>()
     private val _morphDownloadsFromDialog = MutableStateFlow(false)
     val morphDownloadsFromDialog: StateFlow<Boolean> = _morphDownloadsFromDialog.asStateFlow()
 
@@ -311,7 +324,37 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.allGames.collect { list ->
+                refreshStorageSnapshotNow(list)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            var wasBusy = false
+            symbianRomDownloadState.collect { st ->
+                val isBusy = st.isDownloading || st.isInstalling
+                if (wasBusy && !isBusy) {
+                    refreshStorageSnapshotNow(games.value)
+                }
+                wasBusy = isBusy
+            }
+        }
         checkForAppUpdate(force = true, allowPopup = true)
+    }
+
+    fun refreshStorageSnapshot(currentGames: List<J2meGame>? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshStorageSnapshotNow(currentGames ?: games.value)
+        }
+    }
+
+    private fun refreshStorageSnapshotNow(currentGames: List<J2meGame>) {
+        runCatching {
+            _storageSnapshot.value = com.example.ui.screens.measureKafeMeStorage(
+                getApplication(),
+                currentGames
+            )
+        }
     }
 
     fun selectTab(tab: MainTab) {
@@ -380,28 +423,109 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         com.example.engine.symbian.SymbianDeviceManager.clearDownloadError()
     }
 
+    private fun enqueueSymbianGame(pending: PendingSymbianDownload, waitingForRom: Boolean) {
+        val dlId = "sym_${pending.key}"
+        val profile = pending.deviceProfile
+        val alreadyQueued = synchronized(symbianQueueLock) {
+            val queue = queuedSymbianByProfile.getOrPut(profile) { ArrayList() }
+            if (queue.any { it.key == pending.key }) {
+                true
+            } else {
+                queue.add(pending)
+                false
+            }
+        }
+        if (waitingForRom) {
+            _gameDownloads.update { map ->
+                if (map[dlId]?.status == com.example.data.model.ActiveDownloadStatus.DOWNLOADING ||
+                    map[dlId]?.status == com.example.data.model.ActiveDownloadStatus.INSTALLING
+                ) {
+                    map
+                } else {
+                    map + (dlId to com.example.data.model.ActiveDownloadItem(
+                        id = dlId,
+                        kind = com.example.data.model.ActiveDownloadKind.GAME,
+                        fileName = pending.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "game.sisx" },
+                        subtitle = "Queued · Waiting for ${profile.shortName} ROM",
+                        status = com.example.data.model.ActiveDownloadStatus.QUEUED,
+                        storeKey = pending.key
+                    ))
+                }
+            }
+        }
+        if (!alreadyQueued || waitingForRom) {
+            _storeInstallEvent.value = StoreInstallEvent(
+                key = pending.key,
+                status = "downloading",
+                title = pending.title
+            )
+        }
+    }
+
+    private fun startSymbianRomAndDrainQueue(profile: com.example.engine.symbian.SymbianDeviceProfile) {
+        val app = getApplication<Application>()
+        synchronized(symbianQueueLock) {
+            if (activeSymbianRomJobs[profile]?.isActive == true) {
+                return
+            }
+            val otherActiveJobs = activeSymbianRomJobs.values.filter { it.isActive }
+            val job = viewModelScope.launch(Dispatchers.IO) {
+                // SymbianDeviceManager exposes a single active downloadState stream; serialize distinct ROM profiles.
+                otherActiveJobs.forEach { runCatching { it.join() } }
+
+                val romResult = if (com.example.engine.symbian.SymbianDeviceManager.isDeviceInstalled(app, profile)) {
+                    Result.success(Unit)
+                } else {
+                    com.example.engine.symbian.SymbianDeviceManager.downloadAndInstallDevice(app, profile)
+                }
+
+                if (romResult.isFailure) {
+                    val rawMsg = romResult.exceptionOrNull()?.message
+                    val msg = rawMsg ?: "${profile.shortName} ROM download failed"
+                    val failedItems = synchronized(symbianQueueLock) {
+                        activeSymbianRomJobs.remove(profile)
+                        val q = queuedSymbianByProfile.remove(profile).orEmpty()
+                        q
+                    }
+                    if (failedItems.isNotEmpty()) {
+                        val failedIds = failedItems.map { "sym_${it.key}" }.toSet()
+                        _gameDownloads.update { it - failedIds }
+                        failedItems.forEach { item ->
+                            _storeInstallEvent.value = StoreInstallEvent(
+                                key = item.key,
+                                status = "error",
+                                title = item.title,
+                                message = msg
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
+                while (true) {
+                    val next = synchronized(symbianQueueLock) {
+                        val q = queuedSymbianByProfile[profile]
+                        if (q.isNullOrEmpty()) {
+                            queuedSymbianByProfile.remove(profile)
+                            activeSymbianRomJobs.remove(profile)
+                            null
+                        } else {
+                            q.removeAt(0)
+                        }
+                    } ?: break
+                    downloadAndInstallSymbianInternal(next)
+                }
+            }
+            activeSymbianRomJobs[profile] = job
+        }
+    }
+
     fun confirmDownloadSymbianRomAndGame() {
         val pending = _pendingSymbianDownload.value ?: return
         _pendingSymbianDownload.value = null
         _morphDownloadsFromDialog.value = true
-        val app = getApplication<Application>()
-        viewModelScope.launch(Dispatchers.IO) {
-            val romResult = com.example.engine.symbian.SymbianDeviceManager.downloadAndInstallDevice(
-                app,
-                pending.deviceProfile
-            )
-            if (romResult.isFailure) {
-                val msg = romResult.exceptionOrNull()?.message ?: "${pending.deviceProfile.shortName} ROM download failed"
-                _storeInstallEvent.value = StoreInstallEvent(
-                    key = pending.key,
-                    status = "error",
-                    title = pending.title,
-                    message = msg
-                )
-                return@launch
-            }
-            downloadAndInstallSymbianInternal(pending)
-        }
+        enqueueSymbianGame(pending, waitingForRom = true)
+        startSymbianRomAndDrainQueue(pending.deviceProfile)
     }
 
     fun consumeMorphDownloadsFromDialog() {
@@ -431,7 +555,22 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             com.example.data.model.ActiveDownloadKind.GAME -> {
-                _gameDownloads.update { it - item.id }
+                if (item.status == com.example.data.model.ActiveDownloadStatus.QUEUED) {
+                    val key = item.storeKey ?: item.id.removePrefix("sym_")
+                    synchronized(symbianQueueLock) {
+                        queuedSymbianByProfile.values.forEach { list ->
+                            list.removeAll { it.key == key }
+                        }
+                    }
+                    _gameDownloads.update { it - item.id }
+                    _storeInstallEvent.value = StoreInstallEvent(
+                        key = key,
+                        status = "cancelled",
+                        title = item.fileName
+                    )
+                } else {
+                    _gameDownloads.update { it - item.id }
+                }
             }
         }
     }
@@ -492,6 +631,17 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     pending.deviceProfile
                 )
             ) {
+                val romState = symbianRomDownloadState.value
+                val sameRomInFlight = synchronized(symbianQueueLock) {
+                    activeSymbianRomJobs[pending.deviceProfile]?.isActive == true
+                } || ((romState.isDownloading || romState.isInstalling) &&
+                    romState.deviceProfile == pending.deviceProfile)
+                if (sameRomInFlight) {
+                    // Same device ROM is already downloading/installing: show buffering & queue without re-prompting.
+                    enqueueSymbianGame(pending, waitingForRom = true)
+                    startSymbianRomAndDrainQueue(pending.deviceProfile)
+                    return
+                }
                 _pendingSymbianDownload.value = pending
                 return
             }
@@ -522,7 +672,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                         kind = com.example.data.model.ActiveDownloadKind.GAME,
                         fileName = safeFileName,
                         subtitle = title,
-                        status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+                        status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING,
+                        storeKey = key
                     ))
                 }
                 downloadUrlToFile(downloadUrl, stagingJar) { read, total ->
@@ -646,7 +797,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     kind = com.example.data.model.ActiveDownloadKind.GAME,
                     fileName = safeFileName,
                     subtitle = pending.title,
-                    status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING
+                    status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING,
+                    storeKey = pending.key
                 ))
             }
             downloadUrlToFile(pending.downloadUrl, stagingPkg) { read, total ->
@@ -843,11 +995,19 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     suspend fun listSoundBanks(): List<com.example.data.repository.SoundBankInfo> =
         repository.listSoundBanks()
 
-    suspend fun importSoundBank(uri: Uri): com.example.data.repository.SoundBankImportResult =
-        repository.importSoundBank(uri)
+    suspend fun importSoundBank(uri: Uri): com.example.data.repository.SoundBankImportResult {
+        val result = repository.importSoundBank(uri)
+        if (result is com.example.data.repository.SoundBankImportResult.Imported) {
+            refreshStorageSnapshot()
+        }
+        return result
+    }
 
-    suspend fun deleteSoundBank(fileName: String): Boolean =
-        repository.deleteSoundBank(fileName)
+    suspend fun deleteSoundBank(fileName: String): Boolean {
+        val ok = repository.deleteSoundBank(fileName)
+        if (ok) refreshStorageSnapshot()
+        return ok
+    }
 
     fun launchGame(game: J2meGame) {
         stopActiveSessionSync()
@@ -909,7 +1069,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
 
         // Hook in-game exit (MIDlet.notifyDestroyed / System.exit) -> save and return to library
         midlet.setExitListener {
-            saveAndExitToLibrary(exitedByGame = true)
+            saveAndExitToLibrary(exitedByGame = true, expectedMidlet = midlet)
         }
         midlet.setAutoSaveListener {
             val now = System.currentTimeMillis()
@@ -977,7 +1137,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
 
             while (isActive) {
                 if (midlet.hasRequestedExit) {
-                    saveAndExitToLibrary(exitedByGame = true)
+                    saveAndExitToLibrary(exitedByGame = true, expectedMidlet = midlet)
                     break
                 }
 
@@ -1001,7 +1161,7 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 midlet.tick(dt)
 
                 if (midlet.hasRequestedExit) {
-                    saveAndExitToLibrary(exitedByGame = true)
+                    saveAndExitToLibrary(exitedByGame = true, expectedMidlet = midlet)
                     break
                 }
 
@@ -1209,7 +1369,11 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         activeMidlet?.rawKeyReleased(keyCode)
     }
 
-    fun saveAndExitToLibrary(exitedByGame: Boolean = false) {
+    fun saveAndExitToLibrary(exitedByGame: Boolean = false, expectedMidlet: J2meMidletGame? = null) {
+        if (expectedMidlet != null) {
+            val matches = synchronized(inputLock) { activeMidlet === expectedMidlet }
+            if (!matches) return
+        }
         if (!exitInProgress.compareAndSet(false, true)) return
         val sessionTitle = _activeSession.value?.game?.title
         emulatorLoopJob?.cancel()

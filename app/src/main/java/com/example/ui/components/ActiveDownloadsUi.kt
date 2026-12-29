@@ -742,10 +742,12 @@ fun ActiveDownloadsSheet(
         val activeCount = items.count {
             it.status == ActiveDownloadStatus.DOWNLOADING || it.status == ActiveDownloadStatus.INSTALLING
         }
+        val queuedCount = items.count { it.status == ActiveDownloadStatus.QUEUED }
         val readyCount = items.count { it.status == ActiveDownloadStatus.READY_TO_INSTALL }
         val pausedCount = items.count { it.status == ActiveDownloadStatus.PAUSED }
         val summaryParts = buildList {
             if (activeCount > 0) add("$activeCount downloading")
+            if (queuedCount > 0) add("$queuedCount queued")
             if (readyCount > 0) add("$readyCount ready to install")
             if (pausedCount > 0) add("$pausedCount paused")
         }
@@ -938,6 +940,7 @@ private fun ActiveDownloadRowCard(
                 )
                 val metaText = when (item.status) {
                     ActiveDownloadStatus.READY_TO_INSTALL -> "Ready to install"
+                    ActiveDownloadStatus.QUEUED -> item.subtitle.ifBlank { "Queued · Waiting for device ROM…" }
                     ActiveDownloadStatus.ERROR -> item.errorMessage ?: "Download failed"
                     ActiveDownloadStatus.INSTALLING -> item.subtitle.ifBlank { "Installing…" }
                     ActiveDownloadStatus.PAUSED -> {
@@ -981,6 +984,16 @@ private fun ActiveDownloadRowCard(
                         border = BorderStroke(0.dp, Color.Transparent)
                     ) {
                         Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                ActiveDownloadStatus.QUEUED -> {
+                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Remove from queue",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
                 ActiveDownloadStatus.DOWNLOADING -> {
@@ -1037,7 +1050,8 @@ private fun ActiveDownloadRowCard(
             }
         }
 
-        if (item.status == ActiveDownloadStatus.DOWNLOADING ||
+        if (item.status == ActiveDownloadStatus.QUEUED ||
+            item.status == ActiveDownloadStatus.DOWNLOADING ||
             item.status == ActiveDownloadStatus.PAUSED ||
             item.status == ActiveDownloadStatus.INSTALLING
         ) {
@@ -1047,7 +1061,10 @@ private fun ActiveDownloadRowCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val frac = item.effectiveFraction
-                if (frac != null && item.status != ActiveDownloadStatus.INSTALLING) {
+                if (frac != null &&
+                    item.status != ActiveDownloadStatus.INSTALLING &&
+                    item.status != ActiveDownloadStatus.QUEUED
+                ) {
                     LinearProgressIndicator(
                         progress = { frac },
                         modifier = Modifier
@@ -1064,7 +1081,11 @@ private fun ActiveDownloadRowCard(
                     )
                 }
                 Text(
-                    text = item.percentageInt?.let { "$it%" } ?: "…",
+                    text = if (item.status == ActiveDownloadStatus.QUEUED) {
+                        "Queued"
+                    } else {
+                        item.percentageInt?.let { "$it%" } ?: "…"
+                    },
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

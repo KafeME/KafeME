@@ -7,6 +7,7 @@ enum class ActiveDownloadKind {
 }
 
 enum class ActiveDownloadStatus {
+    QUEUED,
     DOWNLOADING,
     PAUSED,
     INSTALLING,
@@ -23,7 +24,8 @@ data class ActiveDownloadItem(
     val totalBytes: Long = -1L,
     val progressFraction: Float? = null,
     val status: ActiveDownloadStatus = ActiveDownloadStatus.DOWNLOADING,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val storeKey: String? = null
 ) {
     val percentageInt: Int?
         get() = progressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
@@ -44,6 +46,7 @@ data class ActiveDownloadItem(
     val pillTitle: String
         get() = when (status) {
             ActiveDownloadStatus.READY_TO_INSTALL -> "Ready to install"
+            ActiveDownloadStatus.QUEUED -> "Queued ($fileName)"
             ActiveDownloadStatus.PAUSED -> "Paused ($fileName)"
             ActiveDownloadStatus.INSTALLING -> "Installing $fileName"
             ActiveDownloadStatus.ERROR -> "Failed ($fileName)"
