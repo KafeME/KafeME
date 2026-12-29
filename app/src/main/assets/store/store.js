@@ -198,6 +198,12 @@
     if (typeof cfg.bottomInsetPx === 'number' && cfg.bottomInsetPx >= 0) {
       document.documentElement.style.setProperty('--safe-bottom', `${cfg.bottomInsetPx}px`);
     }
+    if (typeof cfg.endInsetPx === 'number' && cfg.endInsetPx >= 0) {
+      document.documentElement.style.setProperty('--safe-end', `${cfg.endInsetPx}px`);
+    }
+    if (typeof cfg.isWideLayout === 'boolean') {
+      document.documentElement.dataset.wideLayout = cfg.isWideLayout ? 'true' : 'false';
+    }
     if (typeof cfg.hasActiveDownloads === 'boolean') {
       state.hasActiveDownloads = cfg.hasActiveDownloads;
       document.documentElement.dataset.activeDownloads =

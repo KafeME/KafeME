@@ -27,15 +27,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -149,6 +156,8 @@ fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
+    val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
+    val isExpanded = com.example.ui.theme.isExpandedTabletLayout()
     val listState = rememberLazyListState()
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -229,6 +238,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 ) {
                     // Top App Bar: switches to Contextual Multi-Select Bar when games are selected
                     if (isSelectionMode) {
@@ -471,70 +481,80 @@ fun HomeScreen(
                 }
             }
 
-            // Expandable Top Search Input (KafeME mode; Liquid Glass uses the morphing bottom SwiftUI Search bar)
+            // Expandable Top Search Input (KafeME mode; top-right compact pill on horizontal/tablet)
             AnimatedVisibility(
                 visible = !liquid && searchExpanded && !isSelectionMode,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.search_games_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                if (searchQuery.isNotEmpty()) {
-                                    onSearchQueryChange("")
-                                } else {
-                                    onSearchExpandedChange(false)
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_clear)
-                            )
-                        }
-                    },
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = if (liquid) {
-                            if (isDark) Color(0xFF1C1C1E) else Color.White
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        unfocusedContainerColor = if (liquid) {
-                            if (isDark) Color(0xFF1C1C1E) else Color.White
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = if (liquid) {
-                            if (isDark) Color(0xFF38383A) else Color(0xFFD1D1D6)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        }
-                    ),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 12.dp)
-                        .testTag("input_home_search")
-                )
+                        .padding(
+                            start = 20.dp,
+                            end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 20.dp,
+                            bottom = 12.dp
+                        ),
+                    contentAlignment = if (isWide) Alignment.CenterEnd else Alignment.Center
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.search_games_hint),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        onSearchQueryChange("")
+                                    } else {
+                                        onSearchExpandedChange(false)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_clear)
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = if (liquid) {
+                                if (isDark) Color(0xFF1C1C1E) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            unfocusedContainerColor = if (liquid) {
+                                if (isDark) Color(0xFF1C1C1E) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = if (liquid) {
+                                if (isDark) Color(0xFF38383A) else Color(0xFFD1D1D6)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .then(if (isWide) Modifier.widthIn(max = 360.dp) else Modifier)
+                            .fillMaxWidth()
+                            .testTag("input_home_search")
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -586,16 +606,18 @@ fun HomeScreen(
                         .navigationBarsPadding()
                         .padding(
                             start = 24.dp,
-                            end = 24.dp,
+                            end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 24.dp,
                             top = topContentPadding + 16.dp,
-                            bottom = 148.dp
+                            bottom = if (isWide) 84.dp else 148.dp
                         )
                         .testTag("empty_library_state"),
                     contentAlignment = Alignment.Center
                 ) {
                     AdaptiveAppCard(
                         shape = RoundedCornerShape(28.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .widthIn(max = 460.dp)
+                            .fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
@@ -701,10 +723,16 @@ fun HomeScreen(
                     }
                 }
             } else {
+                val columns = when {
+                    isExpanded -> 3
+                    isWide -> 2
+                    else -> 1
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                         .then(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sortBackdropBlur > 0.2.dp) {
                                 Modifier.blur(
@@ -717,42 +745,81 @@ fun HomeScreen(
                         ),
                     contentPadding = PaddingValues(
                         start = 16.dp,
-                        end = 16.dp,
+                        end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 16.dp,
                         top = topContentPadding + 4.dp,
-                        bottom = 164.dp
+                        bottom = if (isWide) 104.dp else 164.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(if (liquid) 0.dp else 3.dp)
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (columns > 1) 10.dp else if (liquid) 0.dp else 3.dp
+                    )
                 ) {
-                    itemsIndexed(visibleGames, key = { _, game -> game.id }) { index, game ->
-                        val shape = if (liquid) {
-                            when {
-                                visibleGames.size <= 1 -> RoundedCornerShape(26.dp)
-                                index == 0 -> RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
-                                index == visibleGames.lastIndex -> RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
-                                else -> RoundedCornerShape(0.dp)
-                            }
-                        } else {
-                            segmentedItemShape(index = index, totalCount = visibleGames.size)
-                        }
-                        val isSelected = game.id in validSelectedIds
-                        GameListItemRow(
-                            game = game,
-                            shape = shape,
-                            isSelected = isSelected,
-                            isSelectionMode = isSelectionMode,
-                            showBottomDivider = liquid && index < visibleGames.lastIndex,
-                            onClick = {
-                                if (isSelectionMode) {
-                                    toggleSelection(game.id)
-                                } else {
-                                    onPlayGame(game)
+                    if (columns > 1) {
+                        val rows = visibleGames.chunked(columns)
+                        itemsIndexed(rows, key = { idx, row -> "grid_${row.firstOrNull()?.id ?: idx}" }) { _, rowGames ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowGames.forEach { game ->
+                                    val isSelected = game.id in validSelectedIds
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        GameListItemRow(
+                                            game = game,
+                                            shape = RoundedCornerShape(22.dp),
+                                            isSelected = isSelected,
+                                            isSelectionMode = isSelectionMode,
+                                            showBottomDivider = false,
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    toggleSelection(game.id)
+                                                } else {
+                                                    onPlayGame(game)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                toggleSelection(game.id)
+                                            }
+                                        )
+                                    }
                                 }
-                            },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                toggleSelection(game.id)
+                                repeat(columns - rowGames.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
-                        )
+                        }
+                    } else {
+                        itemsIndexed(visibleGames, key = { _, game -> game.id }) { index, game ->
+                            val shape = if (liquid) {
+                                when {
+                                    visibleGames.size <= 1 -> RoundedCornerShape(26.dp)
+                                    index == 0 -> RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+                                    index == visibleGames.lastIndex -> RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)
+                                    else -> RoundedCornerShape(0.dp)
+                                }
+                            } else {
+                                segmentedItemShape(index = index, totalCount = visibleGames.size)
+                            }
+                            val isSelected = game.id in validSelectedIds
+                            GameListItemRow(
+                                game = game,
+                                shape = shape,
+                                isSelected = isSelected,
+                                isSelectionMode = isSelectionMode,
+                                showBottomDivider = liquid && index < visibleGames.lastIndex,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        toggleSelection(game.id)
+                                    } else {
+                                        onPlayGame(game)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleSelection(game.id)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -786,7 +853,11 @@ fun HomeScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = 20.dp, bottom = 96.dp)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                        .padding(
+                            end = if (isWide) 92.dp else 20.dp,
+                            bottom = if (isWide) 18.dp else 96.dp
+                        )
                         .size(58.dp)
                         .graphicsLayer {
                             scaleX = fabScale
@@ -879,7 +950,11 @@ fun HomeScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = 20.dp, bottom = 96.dp)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                        .padding(
+                            end = if (isWide) 92.dp else 20.dp,
+                            bottom = if (isWide) 18.dp else 96.dp
+                        )
                         .size(58.dp)
                         .testTag("fab_add_game")
                 ) {

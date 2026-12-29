@@ -15,13 +15,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -418,6 +424,48 @@ fun SettingsScreen(
 
     val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
+    val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
+
+    val renderSectionCard: @Composable (SettingsSectionModel) -> Unit = { section ->
+        if (liquid) {
+            AppleSettingsSectionCard(section = section)
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Material 3 Expressive Section Header (small primary icon + bold title)
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = section.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = section.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Segmented Grouped List Cards
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    section.rows.forEachIndexed { idx, row ->
+                        val shape = segmentedItemShape(idx, section.rows.size)
+                        ExpressiveSettingsRow(
+                            model = row,
+                            shape = shape
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     ProgressiveBlurScrollContainer(
         listState = listState,
@@ -428,6 +476,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             ) {
                 Row(
                     modifier = Modifier
@@ -479,115 +528,112 @@ fun SettingsScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.search_settings_hint),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        singleLine = true,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        onSearchQueryChange("")
-                                    } else {
-                                        onSearchExpandedChange(false)
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_clear))
-                            }
-                        },
-                        shape = CircleShape,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = if (liquid) {
-                                if (isDark) Color(0xFF1C1C1E) else Color.White
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            unfocusedContainerColor = if (liquid) {
-                                if (isDark) Color(0xFF1C1C1E) else Color.White
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = if (liquid) {
-                                if (isDark) Color(0xFF38383A) else Color(0xFFD1D1D6)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            }
-                        ),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 12.dp)
-                            .testTag("input_settings_search")
-                    )
+                            .padding(
+                                start = 20.dp,
+                                end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 20.dp,
+                                bottom = 12.dp
+                            ),
+                        contentAlignment = if (isWide) Alignment.CenterEnd else Alignment.Center
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.search_settings_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            onSearchQueryChange("")
+                                        } else {
+                                            onSearchExpandedChange(false)
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_clear))
+                                }
+                            },
+                            shape = CircleShape,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = if (liquid) {
+                                    if (isDark) Color(0xFF1C1C1E) else Color.White
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                unfocusedContainerColor = if (liquid) {
+                                    if (isDark) Color(0xFF1C1C1E) else Color.White
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = if (liquid) {
+                                    if (isDark) Color(0xFF38383A) else Color(0xFFD1D1D6)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .then(if (isWide) Modifier.widthIn(max = 360.dp) else Modifier)
+                                .fillMaxWidth()
+                                .testTag("input_settings_search")
+                        )
+                    }
                 }
             }
         }
     ) { topContentPadding ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = 16.dp,
+                end = if (isWide) com.example.ui.theme.HorizontalNavRailEndClearance else 16.dp,
                 top = topContentPadding + if (liquid) 6.dp else 4.dp,
-                bottom = 136.dp
+                bottom = if (isWide) 104.dp else 136.dp
             ),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            filteredSections.forEach { section ->
-                item(key = "section_${section.title}") {
-                    if (liquid) {
-                        AppleSettingsSectionCard(section = section)
-                    } else {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Material 3 Expressive Section Header (small primary icon + bold title)
-                            Row(
-                                modifier = Modifier.padding(start = 14.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = section.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-
-                            // Segmented Grouped List Cards
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                section.rows.forEachIndexed { idx, row ->
-                                    val shape = segmentedItemShape(idx, section.rows.size)
-                                    ExpressiveSettingsRow(
-                                        model = row,
-                                        shape = shape
-                                    )
+            if (isWide && filteredSections.size > 1) {
+                val sectionPairs = filteredSections.chunked(2)
+                sectionPairs.forEachIndexed { pairIdx, pair ->
+                    item(key = "section_pair_$pairIdx") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            pair.forEach { section ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    renderSectionCard(section)
                                 }
                             }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
+                    }
+                }
+            } else {
+                filteredSections.forEach { section ->
+                    item(key = "section_${section.title}") {
+                        renderSectionCard(section)
                     }
                 }
             }

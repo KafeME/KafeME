@@ -366,7 +366,7 @@ fun StorageManagementScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 620.dp)
+                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 880.dp else 620.dp)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,

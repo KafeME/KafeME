@@ -144,9 +144,18 @@ fun StoreScreen(
     val navBottomPx = with(density) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx().toInt()
     }
-    // Keep generous scrollable clearance under the floating navbar (both KafeME pill & Liquid Glass capsule)
-    val floatingBarOffsetPx = with(density) { 96f.let { (it * density.density).toInt() } }
+    val isWideStore = com.example.ui.theme.isHorizontalOrTabletLayout()
+    // Portrait reserves room for bottom navbar; horizontal/tablet moves navbar to right vertical rail
+    val floatingBarOffsetPx = with(density) {
+        val bottomDp = when {
+            isWideStore && hasActiveDownloads -> 88f
+            isWideStore -> 24f
+            else -> 96f
+        }
+        (bottomDp * density.density).toInt()
+    }
     val safeBottomPx = navBottomPx + floatingBarOffsetPx
+    val safeEndDp = if (isWideStore) 84 else 0
 
     val isLiquid = settings.appStyle == AppStyle.LIQUID_GLASS
     val styleKey = if (isLiquid) "liquid_glass" else "kafeme"
@@ -173,7 +182,7 @@ fun StoreScreen(
 
     val effectiveProgressiveBlur = settings.effectiveProgressiveBlur
     val showNsfw = settings.showNsfwListings
-    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, showNsfw, statusTopPx, safeBottomPx, hasActiveDownloads) {
+    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, showNsfw, statusTopPx, safeBottomPx, safeEndDp, isWideStore, hasActiveDownloads) {
         JSONObject().apply {
             put("style", styleKey)
             put("theme", themeKey)
@@ -182,6 +191,8 @@ fun StoreScreen(
             put("progressiveBlur", effectiveProgressiveBlur)
             put("showNsfw", showNsfw)
             put("isEmbedded", true)
+            put("isWideLayout", isWideStore)
+            put("endInsetPx", safeEndDp)
             put("hasActiveDownloads", hasActiveDownloads)
             put("topInsetPx", (statusTopPx / density.density).toInt())
             put("bottomInsetPx", (safeBottomPx / density.density).toInt())

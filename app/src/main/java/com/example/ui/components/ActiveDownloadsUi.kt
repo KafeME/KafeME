@@ -502,10 +502,28 @@ fun FloatingActiveDownloadsPill(
     items: List<ActiveDownloadItem>,
     morphFromDialog: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSearchBarExpanded: Boolean = false
 ) {
     val liquid = isLiquidGlassStyle()
+    val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
     val visible = items.isNotEmpty()
+    val targetBottomPad = when {
+        isWide && liquid && isSearchBarExpanded -> 80.dp
+        isWide -> 14.dp
+        liquid -> 84.dp
+        else -> 94.dp
+    }
+    val bottomPad by animateDpAsState(
+        targetValue = targetBottomPad,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+        label = "download_pill_bottom_pad"
+    )
+    val endPad by animateDpAsState(
+        targetValue = if (isWide) 92.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+        label = "download_pill_end_pad"
+    )
 
     AnimatedVisibility(
         visible = visible,
@@ -527,13 +545,17 @@ fun FloatingActiveDownloadsPill(
         },
         modifier = modifier
             .then(
-                if (liquid) {
+                if (liquid || isWide) {
                     Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 } else {
                     Modifier.navigationBarsPadding()
                 }
             )
-            .padding(bottom = if (liquid) 84.dp else 94.dp, start = 20.dp, end = 20.dp)
+            .padding(
+                bottom = bottomPad,
+                start = 20.dp,
+                end = endPad
+            )
             .widthIn(max = 368.dp)
             .fillMaxWidth()
     ) {

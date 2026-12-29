@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -579,78 +580,124 @@ private fun KafeMEApp(
                     MainTab.STORE -> androidx.compose.ui.res.stringResource(R.string.search_store_hint)
                     MainTab.SETTINGS -> androidx.compose.ui.res.stringResource(R.string.search_settings_hint)
                 }
-                FloatingNavBar(
-                    selectedTab = selectedTab,
-                    onSelectTab = { tab ->
-                        if (tab != selectedTab) {
-                            homeSearchExpanded = false
-                            storeSearchExpanded = false
-                            settingsSearchExpanded = false
-                            viewModel.setSearchQuery("")
-                            storeSearchQuery = ""
-                            settingsSearchQuery = ""
-                        }
-                        viewModel.selectTab(tab)
-                    },
-                    isSearchActive = activeTabSearchOpen,
-                    searchQuery = activeSearchQuery,
-                    onSearchQueryChange = { query ->
-                        when (selectedTab) {
-                            MainTab.HOME -> viewModel.setSearchQuery(query)
-                            MainTab.STORE -> storeSearchQuery = query
-                            MainTab.SETTINGS -> settingsSearchQuery = query
-                        }
-                    },
-                    searchPlaceholder = activeSearchPlaceholder,
-                    onToggleSearch = {
-                        when (selectedTab) {
-                            MainTab.HOME -> {
-                                val next = !homeSearchExpanded
-                                homeSearchExpanded = next
-                                if (!next) viewModel.setSearchQuery("")
-                            }
-                            MainTab.STORE -> {
-                                val next = !storeSearchExpanded
-                                storeSearchExpanded = next
-                                if (!next) storeSearchQuery = ""
-                            }
-                            MainTab.SETTINGS -> {
-                                val next = !settingsSearchExpanded
-                                settingsSearchExpanded = next
-                                if (!next) settingsSearchQuery = ""
-                            }
-                        }
-                    },
-                    showSettingsBadge = updateUiState.showUpdateDot,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
-
-            }
-
-            AdaptiveSnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(
-                        bottom = if (activeDownloads.isNotEmpty() &&
-                            session == null &&
-                            customizerMode == null &&
-                            filePickerReq == null &&
-                            settingsPage != SettingsSubPage.UPDATE_INFO &&
-                            settingsPage != SettingsSubPage.STORAGE_MANAGEMENT
-                        ) {
-                            if (com.example.ui.theme.isLiquidGlassStyle()) 150.dp else 160.dp
+                val isWideLayout = com.example.ui.theme.isHorizontalOrTabletLayout()
+                androidx.compose.animation.AnimatedContent(
+                    targetState = isWideLayout,
+                    transitionSpec = {
+                        if (targetState) {
+                            (androidx.compose.animation.fadeIn(
+                                animationSpec = androidx.compose.animation.core.tween(220)
+                            ) + androidx.compose.animation.slideInHorizontally(
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.80f,
+                                    stiffness = 380f
+                                ),
+                                initialOffsetX = { it / 6 }
+                            ) + androidx.compose.animation.scaleIn(
+                                initialScale = 0.90f,
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = 400f
+                                )
+                            )) togetherWith (androidx.compose.animation.fadeOut(
+                                animationSpec = androidx.compose.animation.core.tween(160)
+                            ) + androidx.compose.animation.slideOutVertically(
+                                animationSpec = androidx.compose.animation.core.tween(180),
+                                targetOffsetY = { it / 5 }
+                            ) + androidx.compose.animation.scaleOut(
+                                targetScale = 0.92f,
+                                animationSpec = androidx.compose.animation.core.tween(160)
+                            ))
                         } else {
-                            92.dp
-                        },
-                        start = 16.dp,
-                        end = 16.dp
-                    )
-            )
+                            (androidx.compose.animation.fadeIn(
+                                animationSpec = androidx.compose.animation.core.tween(220)
+                            ) + androidx.compose.animation.slideInVertically(
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.80f,
+                                    stiffness = 380f
+                                ),
+                                initialOffsetY = { it / 5 }
+                            ) + androidx.compose.animation.scaleIn(
+                                initialScale = 0.90f,
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = 400f
+                                )
+                            )) togetherWith (androidx.compose.animation.fadeOut(
+                                animationSpec = androidx.compose.animation.core.tween(160)
+                            ) + androidx.compose.animation.slideOutHorizontally(
+                                animationSpec = androidx.compose.animation.core.tween(180),
+                                targetOffsetX = { it / 6 }
+                            ) + androidx.compose.animation.scaleOut(
+                                targetScale = 0.92f,
+                                animationSpec = androidx.compose.animation.core.tween(160)
+                            ))
+                        }
+                    },
+                    label = "navbar_orientation_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { targetWide ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        FloatingNavBar(
+                            selectedTab = selectedTab,
+                            onSelectTab = { tab ->
+                                if (tab != selectedTab) {
+                                    homeSearchExpanded = false
+                                    storeSearchExpanded = false
+                                    settingsSearchExpanded = false
+                                    viewModel.setSearchQuery("")
+                                    storeSearchQuery = ""
+                                    settingsSearchQuery = ""
+                                }
+                                viewModel.selectTab(tab)
+                            },
+                            isSearchActive = activeTabSearchOpen,
+                            searchQuery = activeSearchQuery,
+                            onSearchQueryChange = { query ->
+                                when (selectedTab) {
+                                    MainTab.HOME -> viewModel.setSearchQuery(query)
+                                    MainTab.STORE -> storeSearchQuery = query
+                                    MainTab.SETTINGS -> settingsSearchQuery = query
+                                }
+                            },
+                            searchPlaceholder = activeSearchPlaceholder,
+                            onToggleSearch = {
+                                when (selectedTab) {
+                                    MainTab.HOME -> {
+                                        val next = !homeSearchExpanded
+                                        homeSearchExpanded = next
+                                        if (!next) viewModel.setSearchQuery("")
+                                    }
+                                    MainTab.STORE -> {
+                                        val next = !storeSearchExpanded
+                                        storeSearchExpanded = next
+                                        if (!next) storeSearchQuery = ""
+                                    }
+                                    MainTab.SETTINGS -> {
+                                        val next = !settingsSearchExpanded
+                                        settingsSearchExpanded = next
+                                        if (!next) settingsSearchQuery = ""
+                                    }
+                                }
+                            },
+                            showSettingsBadge = updateUiState.showUpdateDot,
+                            isWideOverride = targetWide,
+                            modifier = Modifier.align(
+                                if (targetWide) Alignment.BottomEnd else Alignment.BottomCenter
+                            )
+                        )
+                    }
+                }
+            }
 
-            // Floating swipeable downloads pill positioned right above the bottom navbar
+            }
+
+            val isWideForChrome = com.example.ui.theme.isHorizontalOrTabletLayout()
+            val activeSearchForPill = when (selectedTab) {
+                MainTab.HOME -> homeSearchExpanded
+                MainTab.STORE -> storeSearchExpanded
+                MainTab.SETTINGS -> settingsSearchExpanded
+            }
             val showDownloadsPill = activeDownloads.isNotEmpty() &&
                 session == null &&
                 customizerMode == null &&
@@ -659,10 +706,49 @@ private fun KafeMEApp(
                 settingsPage != SettingsSubPage.UPDATE_INFO &&
                 settingsPage != SettingsSubPage.STORAGE_MANAGEMENT &&
                 !showActiveDownloadsSheet
+
+            val snackbarBottomPad by animateDpAsState(
+                targetValue = when {
+                    isWideForChrome && showDownloadsPill && settings.isLiquidGlass && activeSearchForPill -> 148.dp
+                    isWideForChrome && showDownloadsPill -> 82.dp
+                    isWideForChrome && settings.isLiquidGlass && activeSearchForPill -> 82.dp
+                    isWideForChrome -> 20.dp
+                    showDownloadsPill -> if (com.example.ui.theme.isLiquidGlassStyle()) 150.dp else 160.dp
+                    else -> 92.dp
+                },
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.80f,
+                    stiffness = 380f
+                ),
+                label = "snackbar_bottom_pad"
+            )
+            val snackbarEndPad by animateDpAsState(
+                targetValue = if (isWideForChrome) 92.dp else 16.dp,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.80f,
+                    stiffness = 380f
+                ),
+                label = "snackbar_end_pad"
+            )
+
+            AdaptiveSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        bottom = snackbarBottomPad,
+                        start = 16.dp,
+                        end = snackbarEndPad
+                    )
+            )
+
+            // Floating swipeable downloads pill: above navbar in portrait, extreme bottom in horizontal/tablet mode
             com.example.ui.components.FloatingActiveDownloadsPill(
                 items = if (showDownloadsPill) activeDownloads else emptyList(),
                 morphFromDialog = morphDownloadsFromDialog,
                 onClick = { showActiveDownloadsSheet = true },
+                isSearchBarExpanded = activeSearchForPill,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 

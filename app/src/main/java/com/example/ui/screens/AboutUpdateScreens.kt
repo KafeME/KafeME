@@ -804,7 +804,7 @@ fun AppUpdateFullScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 580.dp),
+                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 720.dp else 580.dp),
                 contentPadding = PaddingValues(
                     start = 18.dp,
                     end = 18.dp,

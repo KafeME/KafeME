@@ -312,7 +312,7 @@ fun EditGameScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) 840.dp else 600.dp)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,

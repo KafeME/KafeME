@@ -2158,3 +2158,80 @@ html[data-style="liquid_glass"][data-theme="light"] .lg-droplet-lens {
   opacity: 1;
   pointer-events: auto;
 }
+
+/* ==========================================================================
+   Horizontal & Tablet Responsive Layout
+   - Reserves trailing --safe-end clearance for the vertical bottom-right rail
+   - Aligns KafeME inline search bar neatly to the top-right on wide screens
+   - Expands catalog grids to 2 columns (>=680px) and 3 columns (>=980px)
+   ========================================================================== */
+:root {
+  --safe-end: 0px;
+}
+
+html[data-wide-layout="true"] .store-shell,
+html[data-wide-layout="true"] .detail-page-shell,
+html[data-wide-layout="true"] .sticky-topbar-inner,
+html[data-wide-layout="true"] .detail-topbar-inner {
+  padding-right: var(--safe-end);
+  max-width: 1280px;
+}
+
+html[data-wide-layout="true"] .sticky-topbar-inner,
+html[data-wide-layout="true"] .detail-topbar-inner {
+  padding-right: calc(20px + var(--safe-end));
+}
+
+html[data-wide-layout="true"] .inline-search-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
+
+html[data-style="liquid_glass"][data-wide-layout="true"] .inline-search-wrap {
+  display: none;
+}
+
+html[data-wide-layout="true"] .inline-search-pill {
+  width: min(380px, 100%);
+}
+
+@media (min-width: 680px) {
+  .store-shell,
+  .sticky-topbar-inner,
+  .detail-topbar-inner,
+  .detail-body {
+    max-width: 1280px;
+  }
+
+  .app-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+  }
+
+  html[data-style="liquid_glass"] .app-list {
+    padding: 8px 18px;
+  }
+
+  .app-row::after {
+    display: none;
+  }
+
+  .hero-card {
+    flex: 0 0 calc(50% - 7px);
+    max-width: 520px;
+  }
+}
+
+@media (min-width: 980px) {
+  .app-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 20px;
+  }
+
+  .hero-card {
+    flex: 0 0 calc(33.333% - 10px);
+    max-width: 480px;
+  }
+}
+

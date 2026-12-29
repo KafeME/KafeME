@@ -309,7 +309,13 @@ fun SettingsSubPageScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp)
+                    .widthIn(
+                        max = if (com.example.ui.theme.isHorizontalOrTabletLayout()) {
+                            if (page == SettingsSubPage.ABOUT_KAFEME) 680.dp else 880.dp
+                        } else {
+                            600.dp
+                        }
+                    )
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
