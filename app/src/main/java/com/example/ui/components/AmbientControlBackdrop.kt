@@ -387,14 +387,16 @@ fun AmbientControlBackdrop(
     val isUnblurred = clampedBlur <= 0.01f
     val gpuBlurRadius = (clampedBlur * 48f).dp
 
-    Box(
-        modifier = modifier
-            .clipToBounds()
-            .then(if (isLiveAmbient) Modifier.background(Color.Black) else Modifier)
-    ) {
-        if (isLiveAmbient) {
-            if (glowAlpha > 0.005f) {
-                AmbientLiveEdgeLayer(
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clipToBounds()
+                .then(if (isLiveAmbient) Modifier.background(Color.Black) else Modifier)
+        ) {
+            if (isLiveAmbient) {
+                if (glowAlpha > 0.005f) {
+                    AmbientLiveEdgeLayer(
                     theme = theme,
                     fallbackBitmap = edgeBitmap,
                     fallbackRevision = edgeRevision,
@@ -495,6 +497,7 @@ fun AmbientControlBackdrop(
                 }
             }
         }
+        }
         content()
     }
 }
@@ -537,7 +540,7 @@ private fun AmbientLiveEdgeLayer(
             )
             .alpha(glowAlpha)
     ) {
-        if (activeBitmap != null && activeRevision >= 0L) {
+        if (activeBitmap != null && !activeBitmap.isRecycled && activeRevision >= 0L) {
             val img = activeBitmap.asImageBitmap()
             drawImage(
                 image = img,

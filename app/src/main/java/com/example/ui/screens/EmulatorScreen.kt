@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -168,6 +170,52 @@ fun EmulatorScreen(
                 val usableSideW = ((safeAvailW - gameW) / 2f).coerceAtLeast(0.dp)
                 val leftPanelW = leftInset + usableSideW
 
+                // Render the GLSurfaceView viewport behind the control Row so the left
+                // control panel is never interleaved before an AndroidView surface hole-punch.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = leftPanelW)
+                        .fillMaxHeight()
+                        .width(gameW)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelPerfectLcdViewport(
+                        session = session,
+                        settings = settings,
+                        gameFrameFlow = gameFrameFlow,
+                        onShaderError = onShaderError,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = session.isLaunching || session.launchError != null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(260)),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        GameLaunchOverlay(
+                            game = session.game,
+                            statusText = session.launchStatus,
+                            errorText = session.launchError,
+                            isLandscape = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    if (settings.showFpsCounter && !session.isLaunching) {
+                        FpsTelemetryPill(
+                            resolutionLabel = session.game.resolution.label,
+                            inputVendorLabel = session.inputProfile.shortBadge,
+                            fps = session.fps,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
@@ -191,47 +239,7 @@ fun EmulatorScreen(
                         modifier = Modifier.width(leftPanelW)
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(gameW)
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PixelPerfectLcdViewport(
-                            session = session,
-                            settings = settings,
-                            gameFrameFlow = gameFrameFlow,
-                            onShaderError = onShaderError,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = session.isLaunching || session.launchError != null,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(260)),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            GameLaunchOverlay(
-                                game = session.game,
-                                statusText = session.launchStatus,
-                                errorText = session.launchError,
-                                isLandscape = true,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        if (settings.showFpsCounter && !session.isLaunching) {
-                            FpsTelemetryPill(
-                                resolutionLabel = session.game.resolution.label,
-                                inputVendorLabel = session.inputProfile.shortBadge,
-                                fps = session.fps,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp)
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.width(gameW))
 
                     LandscapeRightControlPanel(
                         theme = resolvedTheme,

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
@@ -679,6 +680,39 @@ private fun SymbianHeadlessScreen(
                 val usableSideW = ((safeAvailW - gameW) / 2f).coerceAtLeast(0.dp)
                 val leftPanelW = leftInset + usableSideW
 
+                // Render the SurfaceView viewport behind the control Row so the left
+                // control panel is never interleaved before an AndroidView surface hole-punch.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = leftPanelW)
+                        .fillMaxHeight()
+                        .width(gameW)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SymbianSurfaceViewport(
+                        onSurfaceReady = onSurfaceReady,
+                        onSurfaceDestroyed = onSurfaceDestroyed,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isLaunching || launchError != null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(260)),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        GameLaunchOverlay(
+                            game = game,
+                            statusText = launchStatus,
+                            errorText = launchError,
+                            isLandscape = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
@@ -699,34 +733,7 @@ private fun SymbianHeadlessScreen(
                         modifier = Modifier.width(leftPanelW)
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(gameW)
-                            .background(Color.Black),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SymbianSurfaceViewport(
-                            onSurfaceReady = onSurfaceReady,
-                            onSurfaceDestroyed = onSurfaceDestroyed,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = isLaunching || launchError != null,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(260)),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            GameLaunchOverlay(
-                                game = game,
-                                statusText = launchStatus,
-                                errorText = launchError,
-                                isLandscape = true,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
+                    Spacer(modifier = Modifier.width(gameW))
 
                     LandscapeRightControlPanel(
                         theme = resolvedTheme,

@@ -139,7 +139,7 @@ fun PortraitControlDeck(
                 .fillMaxSize()
                 .navigationBarsPadding()
                 .padding(top = 10.dp, bottom = 10.dp)
-                .alpha(settings.controlOpacity),
+                .then(if (settings.controlOpacity < 0.999f) Modifier.alpha(settings.controlOpacity) else Modifier),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Top Softkey Row: L | ⋮ (three-dot menu) | ⌨/✕ (keyboard) | R
@@ -171,7 +171,7 @@ fun PortraitControlDeck(
                     testTag = "btn_emulator_menu",
                     modifier = Modifier
                         .size(48.dp)
-                        .alpha(menuButtonAlpha)
+                        .then(if (menuButtonAlpha < 0.999f) Modifier.alpha(menuButtonAlpha) else Modifier)
                         .onGloballyPositioned { coords ->
                             onMenuButtonBoundsChanged?.invoke(coords.boundsInRoot())
                         }
@@ -289,7 +289,7 @@ fun LandscapeLeftControlPanel(
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
                 .padding(start = startInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
-                .alpha(settings.controlOpacity),
+                .then(if (settings.controlOpacity < 0.999f) Modifier.alpha(settings.controlOpacity) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -318,7 +318,7 @@ fun LandscapeLeftControlPanel(
                     testTag = "btn_emulator_menu",
                     modifier = Modifier
                         .size(48.dp)
-                        .alpha(menuButtonAlpha)
+                        .then(if (menuButtonAlpha < 0.999f) Modifier.alpha(menuButtonAlpha) else Modifier)
                         .onGloballyPositioned { coords ->
                             onMenuButtonBoundsChanged?.invoke(coords.boundsInRoot())
                         }
@@ -410,7 +410,7 @@ fun LandscapeRightControlPanel(
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))
                 .padding(end = endInset)
                 .padding(vertical = 12.dp, horizontal = 10.dp)
-                .alpha(settings.controlOpacity),
+                .then(if (settings.controlOpacity < 0.999f) Modifier.alpha(settings.controlOpacity) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
