@@ -299,7 +299,8 @@ object J2meInputDetector {
 
         for ((cls, method) in tier1Methods) {
             val scan = scanMethodBytecode(cls, method)
-            tier1Consts.addAll(scan.allInts)
+            val isInitMethod = method.name == "<init>" || method.name == "<clinit>"
+            tier1Consts.addAll(if (isInitMethod) scan.nonArrayInts else scan.allInts)
             tier1SwitchConsts.addAll(scan.switchInts)
             if (scan.callsGameAction) tier1CallsGameAction = true
         }
@@ -576,36 +577,56 @@ object J2meInputDetector {
 
     private data class MethodScanResult(
         val allInts: Set<Int>,
+        val nonArrayInts: Set<Int>,
+        val arrayLiteralInts: Set<Int>,
         val switchInts: Set<Int>,
+        val aaStoreCount: Int,
         val callsGameAction: Boolean,
         val callsKeyName: Boolean
     )
 
     private fun scanMethodBytecode(cls: ParsedClassFile, method: ParsedMethod): MethodScanResult {
-        val code = method.code ?: return MethodScanResult(emptySet(), emptySet(), false, false)
+        val code = method.code ?: return MethodScanResult(
+            emptySet(), emptySet(), emptySet(), emptySet(), 0, false, false
+        )
         val allInts = HashSet<Int>()
+        val nonArrayInts = HashSet<Int>()
+        val arrayLiteralInts = HashSet<Int>()
         val switchInts = HashSet<Int>()
+        var aaStoreCount = 0
         var callsGameAction = false
         var callsKeyName = false
 
         var pc = 0
         while (pc < code.size) {
             val op = code[pc].toInt() and 0xFF
+            val nextPc = nextInstructionPc(code, pc)
+            val nextOp = if (nextPc < code.size) code[nextPc].toInt() and 0xFF else -1
+            val feedsIaStore = nextOp == 0x4F // iastore
+            fun recordConst(v: Int) {
+                allInts.add(v)
+                if (feedsIaStore) {
+                    arrayLiteralInts.add(v)
+                } else {
+                    nonArrayInts.add(v)
+                }
+            }
             when (op) {
-                0x02 -> allInts.add(-1) // iconst_m1
+                0x53 -> aaStoreCount++ // aastore (2D array entry, e.g. sprite offset tables)
+                0x02 -> recordConst(-1) // iconst_m1
                 0x10 -> if (pc + 1 < code.size) {
-                    allInts.add(code[pc + 1].toInt()) // bipush (signed byte)
+                    recordConst(code[pc + 1].toInt()) // bipush (signed byte)
                 }
                 0x11 -> if (pc + 2 < code.size) {
-                    allInts.add(s16(code, pc + 1)) // sipush (signed short)
+                    recordConst(s16(code, pc + 1)) // sipush (signed short)
                 }
                 0x12 -> if (pc + 1 < code.size) {
                     val idx = code[pc + 1].toInt() and 0xFF
-                    (cls.constantPool.getOrNull(idx) as? CpEntry.IntVal)?.let { allInts.add(it.value) }
+                    (cls.constantPool.getOrNull(idx) as? CpEntry.IntVal)?.let { recordConst(it.value) }
                 }
                 0x13 -> if (pc + 2 < code.size) {
                     val idx = u16(code, pc + 1)
-                    (cls.constantPool.getOrNull(idx) as? CpEntry.IntVal)?.let { allInts.add(it.value) }
+                    (cls.constantPool.getOrNull(idx) as? CpEntry.IntVal)?.let { recordConst(it.value) }
                 }
                 0xAA -> { // tableswitch
                     val aligned = (pc + 4) and 3.inv()
@@ -615,6 +636,7 @@ object J2meInputDetector {
                         if (high >= low && (high - low) <= 256) {
                             for (v in low..high) {
                                 allInts.add(v)
+                                nonArrayInts.add(v)
                                 switchInts.add(v)
                             }
                         }
@@ -630,6 +652,7 @@ object J2meInputDetector {
                                 if (off + 8 > code.size) break
                                 val match = s32(code, off)
                                 allInts.add(match)
+                                nonArrayInts.add(match)
                                 switchInts.add(match)
                                 off += 8
                             }
@@ -645,10 +668,12 @@ object J2meInputDetector {
                     }
                 }
             }
-            pc = nextInstructionPc(code, pc)
+            pc = nextPc
         }
 
-        return MethodScanResult(allInts, switchInts, callsGameAction, callsKeyName)
+        return MethodScanResult(
+            allInts, nonArrayInts, arrayLiteralInts, switchInts, aaStoreCount, callsGameAction, callsKeyName
+        )
     }
 
     private fun nextInstructionPc(code: ByteArray, pc: Int): Int {
