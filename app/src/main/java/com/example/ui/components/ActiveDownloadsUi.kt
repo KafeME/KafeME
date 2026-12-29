@@ -541,11 +541,7 @@ fun FloatingActiveDownloadsPill(
         val pagerState = rememberPagerState(pageCount = { items.size })
 
         val pillShape = CircleShape
-        val containerHeight by animateDpAsState(
-            targetValue = if (items.size > 1) 60.dp else 54.dp,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "downloads_pill_height"
-        )
+        val containerHeight = 54.dp
 
         Box(
             modifier = Modifier
@@ -564,11 +560,7 @@ fun FloatingActiveDownloadsPill(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(
-                            start = 10.dp,
-                            end = 9.dp,
-                            bottom = if (items.size > 1) 6.dp else 0.dp
-                        )
+                        .padding(start = 10.dp, end = 9.dp)
                         .graphicsLayer {
                             if (liquid) {
                                 // Smooth liquid-glass optical scale & drift while sliding between downloads
@@ -626,29 +618,6 @@ fun FloatingActiveDownloadsPill(
 
                     // Extreme right: Merged rounded circular progress ring + percentage badge
                     DownloadMergedProgressBadge(item = item)
-                }
-            }
-
-            // Tiny swipe indicator dots when multiple downloads are active
-            if (items.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    repeat(items.size) { idx ->
-                        val active = idx == pagerState.currentPage
-                        Box(
-                            modifier = Modifier
-                                .size(if (active) 5.dp else 3.5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                )
-                        )
-                    }
                 }
             }
         }
@@ -804,14 +773,12 @@ private fun DownloadMergedProgressBadge(item: ActiveDownloadItem) {
     }
 
     val trackColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
-    val bgFill = accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
     val fraction = item.effectiveFraction
 
     Box(
         modifier = Modifier
             .size(38.dp)
-            .clip(CircleShape)
-            .background(bgFill),
+            .clip(CircleShape),
         contentAlignment = Alignment.Center
     ) {
         when (item.status) {
@@ -884,14 +851,16 @@ private fun DownloadMergedProgressBadge(item: ActiveDownloadItem) {
                     )
                 }
                 val pct = item.percentageInt
-                val label = if (pct != null && item.status == ActiveDownloadStatus.DOWNLOADING) "$pct%" else "…"
-                Text(
-                    text = label,
-                    fontSize = if (label.length >= 4) 8.sp else 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor,
-                    maxLines = 1
-                )
+                if (pct != null && item.status == ActiveDownloadStatus.DOWNLOADING) {
+                    val label = "$pct%"
+                    Text(
+                        text = label,
+                        fontSize = if (label.length >= 4) 8.sp else 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
