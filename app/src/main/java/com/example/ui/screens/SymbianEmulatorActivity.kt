@@ -135,6 +135,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
         // Upstream EKA2L1 key_state enum: pressed = 0, released = 1
         private const val EKA_KEY_PRESSED = 0
         private const val EKA_KEY_RELEASED = 1
+        private const val PROCESS_EXIT_DELAY_MS = 50L
 
         fun createIntent(
             context: Context,
@@ -152,6 +153,8 @@ class SymbianEmulatorActivity : ComponentActivity() {
     }
 
     private val launched = AtomicBoolean(false)
+    private val surfaceAttached = AtomicBoolean(false)
+    private val exitHandler = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile
     private var activeGameId: Long = 0L
     @Volatile
@@ -236,6 +239,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
                         // otherwise upstream native-lib.cpp dereferences a null `state` pointer (SIGSEGV).
                         pendingSurface = Triple(surface, w, h)
                         if (Emulator.isInitialized()) {
+                            surfaceAttached.set(true)
                             runCatching { Emulator.surfaceChanged(surface, w, h) }
                         }
                         if (launched.compareAndSet(false, true)) {
@@ -244,7 +248,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
                     },
                     onSurfaceDestroyed = {
                         pendingSurface = null
-                        if (Emulator.isInitialized()) {
+                        if (!isFinishing && surfaceAttached.compareAndSet(true, false) && Emulator.isInitialized()) {
                             runCatching { Emulator.surfaceDestroyed() }
                         }
                     },
@@ -469,6 +473,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 SymbianDeviceManager.ensureDeviceSelected(this, deviceProfile)
 
                 pendingSurface?.let { (surface, w, h) ->
+                    surfaceAttached.set(true)
                     runCatching { Emulator.surfaceChanged(surface, w, h) }
                 }
 
@@ -554,22 +559,43 @@ class SymbianEmulatorActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        releaseAllHeldKeys()
+        if (!isFinishing) {
+            releaseAllHeldKeys()
+        } else {
+            synchronized(keyLock) {
+                heldNativeCounts.clear()
+                activeGamepadKeys.clear()
+                activeRawKeys.clear()
+            }
+            pressedUiKeys = emptySet()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
-        releaseAllHeldKeys()
+        val shouldTerminateProcess = isFinishing
+        if (!shouldTerminateProcess) {
+            releaseAllHeldKeys()
+        } else {
+            synchronized(keyLock) {
+                heldNativeCounts.clear()
+                activeGamepadKeys.clear()
+                activeRawKeys.clear()
+            }
+            pressedUiKeys = emptySet()
+        }
         Emulator.setExitListener(null)
         Emulator.setHostActivity(null)
-        if (Emulator.isInitialized()) {
+        if (!shouldTerminateProcess && surfaceAttached.compareAndSet(true, false) && Emulator.isInitialized()) {
             runCatching { Emulator.surfaceDestroyed() }
         }
-        val shouldTerminateProcess = isFinishing
         super.onDestroy()
         if (shouldTerminateProcess) {
-            // Cleanly release EKA2L1's single-shot global runtime inside this isolated :symbian process.
-            android.os.Process.killProcess(android.os.Process.myPid())
+            // Defer kill until after ActivityThread.handleDestroyActivity() finishes its Binder
+            // reply to system_server so Android does not display a brief ANR popup on exit.
+            exitHandler.postDelayed({
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }, PROCESS_EXIT_DELAY_MS)
         }
     }
 }
