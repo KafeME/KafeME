@@ -78,6 +78,7 @@ public class Display {
 
 	public static void initDisplay() {
 		instance = null;
+		queue.clear();
 	}
 
 	public static void postEvent(Event event) {

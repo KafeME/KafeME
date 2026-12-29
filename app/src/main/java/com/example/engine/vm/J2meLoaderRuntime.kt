@@ -57,6 +57,8 @@ class J2meLoaderRuntime(
         private const val TAG = "J2meLoaderRuntime"
         private const val FINGERPRINT_FILE = "jar.fingerprint"
         private val dexConversionLock = Any()
+        private val nextSessionToken = AtomicLong(0L)
+        @Volatile private var activeSessionToken: Long = 0L
     }
 
     override val resolution: ResolutionProfile =
@@ -95,6 +97,7 @@ class J2meLoaderRuntime(
     private val safeId = "game_${game.id}"
     private val j2meRoot = File(context.applicationContext.filesDir, "j2me")
     private val appDir = File(j2meRoot, "converted/$safeId")
+    @Volatile private var sessionToken: Long = 0L
 
     override fun setExitListener(listener: (() -> Unit)?) {
         exitListener = listener
@@ -105,6 +108,9 @@ class J2meLoaderRuntime(
     }
 
     override fun startApp() {
+        val myToken = nextSessionToken.incrementAndGet()
+        sessionToken = myToken
+        activeSessionToken = myToken
         destroyed.set(false)
         exitRequested.set(false)
         paused.set(false)
@@ -135,18 +141,29 @@ class J2meLoaderRuntime(
                 }
 
                 override fun onExitRequested() {
-                    requestHostExit()
+                    if (activeSessionToken == myToken && !destroyed.get()) {
+                        requestHostExit()
+                    }
                 }
 
                 override fun onToast(message: String) {
-                    onStatusMessage?.invoke(message)
+                    if (activeSessionToken == myToken && !destroyed.get()) {
+                        onStatusMessage?.invoke(message)
+                    }
                 }
             }
         ).also { microActivity = it }
 
         hostActivity.setVisible(true)
         ContextHolder.setCurrentActivity(hostActivity)
-        MidletThread.setExitListener { requestHostExit() }
+        MidletThread.setExitListener {
+            if (activeSessionToken == myToken && !destroyed.get()) {
+                requestHostExit()
+            }
+        }
+        runCatching { javax.microedition.media.Manager.closeAllPlayers() }
+        runCatching { MidletThread.stopAndReset() }
+        runCatching { Display.initDisplay() }
         LcduiCanvas.resetHeadlessState()
 
         val worker = Thread({
@@ -516,16 +533,22 @@ class J2meLoaderRuntime(
 
     override fun destroyApp() {
         if (!destroyed.compareAndSet(false, true)) return
-        MidletThread.setExitListener(null)
+        val isStillActive = activeSessionToken == sessionToken
+        if (isStillActive) {
+            MidletThread.setExitListener(null)
+        }
         microActivity?.setVisible(false)
         microActivity?.setHostCallback(null)
 
-        // Immediately silence any active MIDI/WAV/MP3/tone players before shutting down MIDlet threads.
-        runCatching { javax.microedition.media.Manager.closeAllPlayers() }
-
         val instance = midletInstance
         midletInstance = null
-        runCatching { LcduiCanvas.getActiveHeadlessCanvas()?.hideHeadless() }
+        instance?.markHostDestroyed()
+
+        // Immediately silence any active MIDI/WAV/MP3/tone players only if no newer session took over.
+        if (isStillActive) {
+            runCatching { javax.microedition.media.Manager.closeAllPlayers() }
+            runCatching { LcduiCanvas.getActiveHeadlessCanvas()?.hideHeadless() }
+        }
         if (instance != null) {
             val t = Thread({
                 runCatching { instance.destroyApp(true) }
@@ -534,11 +557,13 @@ class J2meLoaderRuntime(
             t.start()
             runCatching { t.join(350L) }
         }
-        runCatching { MidletThread.stopAndReset() }
-        // Clean up any player created or restarted during destroyApp() / teardown.
-        runCatching { javax.microedition.media.Manager.closeAllPlayers() }
-        runCatching { Display.initDisplay() }
-        runCatching { LcduiCanvas.resetHeadlessState() }
+        if (activeSessionToken == sessionToken) {
+            runCatching { MidletThread.stopAndReset() }
+            // Clean up any player created or restarted during destroyApp() / teardown.
+            runCatching { javax.microedition.media.Manager.closeAllPlayers() }
+            runCatching { Display.initDisplay() }
+            runCatching { LcduiCanvas.resetHeadlessState() }
+        }
         bootThread?.interrupt()
         bootThread = null
     }

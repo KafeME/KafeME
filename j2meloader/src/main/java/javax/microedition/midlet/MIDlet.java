@@ -66,7 +66,16 @@ public abstract class MIDlet {
 	 * <p>
 	 * Calls to this method from destroyApp() are ignored.
 	 */
+	private volatile boolean kafemeHostDestroyed = false;
+
+	public final void markHostDestroyed() {
+		kafemeHostDestroyed = true;
+	}
+
 	public final void notifyDestroyed() {
+		if (kafemeHostDestroyed) {
+			return;
+		}
 		MidletThread.notifyDestroyed();
 	}
 

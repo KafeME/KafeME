@@ -181,7 +181,11 @@ public class EventQueue implements Runnable {
 
 				if (event != null) {
 					synchronized (callbackLock) {
-						event.run();
+						try {
+							event.run();
+						} catch (Throwable t) {
+							t.printStackTrace();
+						}
 					}
 				} else {
 					synchronized (waiter) {
