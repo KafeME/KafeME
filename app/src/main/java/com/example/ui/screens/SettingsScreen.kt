@@ -169,17 +169,7 @@ fun SettingsScreen(
                     SettingsRowModel(
                         id = "appearance",
                         title = "Appearance",
-                        subtitle = buildList {
-                            if (settings.isLiquidGlass) add(settings.appStyle.label)
-                            add("${settings.themeMode.label} theme")
-                            add(settings.colorStyle.label)
-                            if (settings.colorStyle == AppColorStyle.MONOCHROME &&
-                                settings.appAccentColorArgb != EmulatorSettings.NO_ACCENT_COLOR_ARGB
-                            ) {
-                                add(formatAppAccentLabel(settings.appAccentColorArgb).substringBefore(" •"))
-                            }
-                            if (!settings.isLiquidGlass && settings.pureBlackBackground) add("Pure Black")
-                        }.joinToString(" • "),
+                        subtitle = "How KafeME looks",
                         icon = Icons.Outlined.Palette,
                         appleIcon = Icons.Rounded.Palette,
                         appleTintTop = Color(0xFF2896FF),
@@ -194,7 +184,7 @@ fun SettingsScreen(
                         SettingsRowModel(
                             id = "progressive_blur",
                             title = "Progressive blur",
-                            subtitle = "Soft frosted header blur when scrolling Home and Settings",
+                            subtitle = "Soft frosted blur when scrolling",
                             icon = Icons.Outlined.BlurOn,
                             appleIcon = Icons.Rounded.BlurOn,
                             appleTintTop = Color(0xFF66D4CF),
@@ -210,7 +200,7 @@ fun SettingsScreen(
                     SettingsRowModel(
                         id = "content_preferences",
                         title = "Content Preferences",
-                        subtitle = if (settings.showNsfwListings) "Store • NSFW listings shown" else "Store • NSFW listings hidden",
+                        subtitle = "Control which listings appear in the Store",
                         icon = Icons.Outlined.Tune,
                         appleIcon = Icons.Rounded.Tune,
                         appleTintTop = Color(0xFF5E5CE6),
@@ -224,7 +214,7 @@ fun SettingsScreen(
                     SettingsRowModel(
                         id = "game_haptics",
                         title = "Game haptics",
-                        subtitle = "Vibrate on in-game events triggered by J2ME titles",
+                        subtitle = "Vibrate on in-game events",
                         icon = Icons.Outlined.Vibration,
                         appleIcon = Icons.Rounded.Vibration,
                         appleTintTop = Color(0xFFFF4D73),
@@ -244,7 +234,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "customize_controls",
                     title = "Customize controls",
-                    subtitle = "Layout, size, opacity ${(settings.controlOpacity * 100).roundToInt()}%, diagonal badges & key swap",
+                    subtitle = "Adjust layout, size, opacity and key mapping",
                     icon = Icons.Outlined.DashboardCustomize,
                     appleIcon = Icons.Rounded.SportsEsports,
                     appleTintTop = Color(0xFF706EF2),
@@ -256,11 +246,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "controls_theme",
                     title = "Controls theme",
-                    subtitle = if (settings.liveAmbientTheme) {
-                        "${settings.controlPreset.label} • Ambient • Strength ${(settings.ambientIntensity * 100).roundToInt()}%"
-                    } else {
-                        "${settings.controlPreset.label} • Monochrome • ${formatControlBgColorLabel(settings.controlBackgroundColorArgb).substringBefore(" •")}"
-                    },
+                    subtitle = "Choose the look of on-screen controls",
                     icon = Icons.Outlined.ColorLens,
                     appleIcon = Icons.Rounded.ColorLens,
                     appleTintTop = Color(0xFFC86BF5),
@@ -277,7 +263,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "haptics",
                     title = "Controls haptics",
-                    subtitle = "Tactile pulse on joystick sectors and buttons",
+                    subtitle = "Tactile feedback when pressing controls",
                     icon = Icons.Outlined.TouchApp,
                     appleIcon = Icons.Rounded.TouchApp,
                     appleTintTop = Color(0xFFFFAE2B),
@@ -296,7 +282,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "custom_file_picker",
                     title = "Custom file picker",
-                    subtitle = "Uses KafeME's built-in file picker instead of the system one",
+                    subtitle = "Uses the built-in file picker instead of the system one",
                     icon = Icons.Outlined.Folder,
                     appleIcon = Icons.Rounded.Folder,
                     appleTintTop = Color(0xFF7B77F5),
@@ -309,7 +295,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "storage_management",
                     title = "Storage management",
-                    subtitle = "Shows disk usage and clears cached files",
+                    subtitle = "View disk usage and clear cached files",
                     icon = Icons.Outlined.Storage,
                     appleIcon = Icons.Rounded.Storage,
                     appleTintTop = Color(0xFF8E8CF7),
@@ -326,7 +312,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "auto_save",
                     title = "Auto-save progress",
-                    subtitle = "Automatically persist RMS & game saves periodically and on exit",
+                    subtitle = "Automatically save game progress periodically and on exit",
                     icon = Icons.Outlined.Save,
                     appleIcon = Icons.Rounded.Save,
                     appleTintTop = Color(0xFF44DF6B),
@@ -339,7 +325,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "pixel_perfect",
                     title = "Strict integer scaling",
-                    subtitle = "Lock to whole-pixel multiples instead of edge-to-edge full screen",
+                    subtitle = "Lock display to sharp whole-pixel multiples",
                     icon = Icons.Outlined.GridOn,
                     appleIcon = Icons.Rounded.GridOn,
                     appleTintTop = Color(0xFF64D2FF),
@@ -352,16 +338,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "shaders_engine",
                     title = "Shaders engine",
-                    subtitle = buildString {
-                        if (settings.shaderPreset == ShaderPreset.CUSTOM_GLSL && settings.customShaderName.isNotBlank()) {
-                            append("Custom • ${settings.customShaderName}")
-                        } else {
-                            append(settings.shaderPreset.label)
-                        }
-                        if (settings.shaderPreset.supportsIntensity) {
-                            append(" • ${(settings.shaderIntensity * 100f).roundToInt()}%")
-                        }
-                    },
+                    subtitle = "Customize visual filters and shaders",
                     icon = Icons.Outlined.Tune,
                     appleIcon = Icons.Rounded.AutoFixHigh,
                     appleTintTop = Color(0xFF3399FF),
@@ -377,7 +354,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "scanlines",
                     title = "Retro LCD scanlines",
-                    subtitle = "Quick toggle for CRT scanlines shader",
+                    subtitle = "Add subtle CRT scanlines over games",
                     icon = Icons.Outlined.Tv,
                     appleIcon = Icons.Rounded.Tv,
                     appleTintTop = Color(0xFF98989D),
@@ -390,7 +367,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "performance",
                     title = "Performance & audio",
-                    subtitle = "${settings.targetFps} FPS • ${if (settings.showFpsCounter) "FPS overlay on" else "FPS hidden"} • ${if (settings.enableRetroAudio) "Audio on" else "Muted"}",
+                    subtitle = "Configure frame rate, FPS overlay and sound",
                     icon = Icons.Outlined.Speed,
                     appleIcon = Icons.Rounded.Speed,
                     appleTintTop = Color(0xFFFF5A52),
@@ -408,7 +385,7 @@ fun SettingsScreen(
                 SettingsRowModel(
                     id = "about_kafeme",
                     title = "KafeME",
-                    subtitle = "Version $currentVersion",
+                    subtitle = "App version, updates and project links",
                     icon = Icons.Outlined.Info,
                     appleIcon = Icons.Outlined.Info,
                     appleTintTop = Color(0xFF7B5CFA),
@@ -740,7 +717,7 @@ private fun AppleSettingsRow(
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (model.showUpdateDot) {
                     Box(
@@ -749,31 +726,6 @@ private fun AppleSettingsRow(
                             .clip(CircleShape)
                             .background(Color(0xFFFF3B30))
                             .testTag("badge_settings_kafeme_update")
-                    )
-                }
-                model.trailingSwatchColor?.let { swatch ->
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(swatch)
-                            .border(
-                                width = 0.75.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                shape = CircleShape
-                            )
-                    )
-                }
-                model.appleTrailingValue?.let { valueText ->
-                    Text(
-                        text = valueText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Icon(
