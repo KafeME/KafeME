@@ -46,10 +46,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +101,8 @@ import com.example.data.model.AppUpdateDownloadState
 import com.example.data.model.AppUpdateStatus
 import com.example.data.model.AppUpdateUiState
 import com.example.data.model.AppVersionUtils
+import com.example.data.model.CategorizedPatchNotes
+import com.example.data.model.PatchNoteCategory
 import com.example.data.model.ReleaseNoteLine
 import com.example.data.model.ReleaseNotesParser
 import com.example.data.updater.AppUpdateManager
@@ -651,8 +656,8 @@ fun AppUpdateFullScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var notesExpanded by remember { mutableStateOf(true) }
 
-    val parsedLines = remember(release?.body) {
-        ReleaseNotesParser.parse(release?.body.orEmpty())
+    val categorizedNotes = remember(release?.body) {
+        ReleaseNotesParser.parseCategorized(release?.body.orEmpty())
     }
     val sizeLabel = remember(release?.apkSizeBytes) {
         AppVersionUtils.formatBytes(release?.apkSizeBytes)
@@ -966,7 +971,7 @@ fun AppUpdateFullScreen(
                                                 color = titleColor
                                             )
 
-                                            if (parsedLines.isEmpty()) {
+                                            if (categorizedNotes.isEmpty) {
                                                 Text(
                                                     text = "Performance improvements, bug fixes, and the latest updates from GitHub Releases.",
                                                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -976,53 +981,19 @@ fun AppUpdateFullScreen(
                                                     color = subtitleColor
                                                 )
                                             } else {
-                                                parsedLines.forEach { line ->
-                                                    when (line) {
-                                                        is ReleaseNoteLine.Heading -> {
-                                                            Text(
-                                                                text = line.text,
-                                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                                    fontSize = 16.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                ),
-                                                                color = titleColor,
-                                                                modifier = Modifier.padding(top = 6.dp)
-                                                            )
-                                                        }
-                                                        is ReleaseNoteLine.Bullet -> {
-                                                            Row(
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                                verticalAlignment = Alignment.Top
-                                                            ) {
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .padding(top = 9.dp)
-                                                                        .size(5.dp)
-                                                                        .clip(CircleShape)
-                                                                        .background(UpdateAccentBlueSolid)
-                                                                )
-                                                                Text(
-                                                                    text = line.text,
-                                                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                                                        fontSize = 15.sp,
-                                                                        lineHeight = 23.sp
-                                                                    ),
-                                                                    color = subtitleColor,
-                                                                    modifier = Modifier.weight(1f)
-                                                                )
-                                                            }
-                                                        }
-                                                        is ReleaseNoteLine.Paragraph -> {
-                                                            Text(
-                                                                text = line.text,
-                                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                                    fontSize = 15.sp,
-                                                                    lineHeight = 23.sp
-                                                                ),
-                                                                color = subtitleColor
-                                                            )
-                                                        }
+                                                val sections = categorizedNotes.sections()
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                                                ) {
+                                                    sections.forEach { (category, items) ->
+                                                        PatchNoteSectionCard(
+                                                            category = category,
+                                                            items = items,
+                                                            isDark = isDark,
+                                                            titleColor = titleColor,
+                                                            subtitleColor = subtitleColor
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1032,6 +1003,80 @@ fun AppUpdateFullScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+private fun patchNoteTileColor(category: PatchNoteCategory): Color = when (category) {
+    PatchNoteCategory.HOTFIXES -> Color(0xFFF04E37)
+    PatchNoteCategory.FEATURES -> Color(0xFF81B8E8)
+    PatchNoteCategory.FIXES -> Color(0xFF10CF7B)
+    PatchNoteCategory.DETAILS -> Color(0xFF64748B)
+}
+
+@Composable
+private fun PatchNoteSectionCard(
+    category: PatchNoteCategory,
+    items: List<String>,
+    isDark: Boolean,
+    titleColor: Color,
+    subtitleColor: Color
+) {
+    val tileColor = patchNoteTileColor(category)
+    val icon = when (category) {
+        PatchNoteCategory.HOTFIXES -> Icons.Rounded.LocalFireDepartment
+        PatchNoteCategory.FEATURES -> Icons.Rounded.GridView
+        PatchNoteCategory.FIXES -> Icons.Rounded.Build
+        PatchNoteCategory.DETAILS -> Icons.Rounded.Code
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(tileColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = category.title,
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Text(
+                text = category.title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp
+                ),
+                color = titleColor
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            items.forEach { itemText ->
+                Text(
+                    text = itemText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp
+                    ),
+                    color = subtitleColor
+                )
             }
         }
     }

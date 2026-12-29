@@ -115,6 +115,43 @@ object AppVersionUtils {
     }
 }
 
+enum class PatchNoteCategory(val title: String) {
+    HOTFIXES("Hotfixes"),
+    FEATURES("Features"),
+    FIXES("Fixes"),
+    DETAILS("Technical details")
+}
+
+data class CategorizedPatchNotes(
+    val hotfixes: List<String> = emptyList(),
+    val features: List<String> = emptyList(),
+    val fixes: List<String> = emptyList(),
+    val details: List<String> = emptyList(),
+    val isHotfixOnly: Boolean = false
+) {
+    val isEmpty: Boolean
+        get() = sections().isEmpty()
+
+    fun previewLine(): String? =
+        if (isHotfixOnly) {
+            hotfixes.firstOrNull()
+        } else {
+            features.firstOrNull()
+                ?: fixes.firstOrNull()
+                ?: details.firstOrNull()
+        }
+
+    fun sections(): List<Pair<PatchNoteCategory, List<String>>> = buildList {
+        if (isHotfixOnly) {
+            if (hotfixes.isNotEmpty()) add(PatchNoteCategory.HOTFIXES to hotfixes)
+        } else {
+            if (features.isNotEmpty()) add(PatchNoteCategory.FEATURES to features)
+            if (fixes.isNotEmpty()) add(PatchNoteCategory.FIXES to fixes)
+            if (details.isNotEmpty()) add(PatchNoteCategory.DETAILS to details)
+        }
+    }
+}
+
 sealed interface ReleaseNoteLine {
     data class Heading(val text: String) : ReleaseNoteLine
     data class Bullet(val text: String) : ReleaseNoteLine
@@ -125,6 +162,10 @@ object ReleaseNotesParser {
     private val HEADING_REGEX = Regex("^#{1,6}\\s+(.+)$")
     private val BULLET_REGEX = Regex("^[-*•]\\s+(.+)$")
     private val NUMBERED_REGEX = Regex("^\\d+[.)]\\s+(.+)$")
+    private val PREFIX_HOTFIX_REGEX = Regex("^(?:hotfix|critical|urgent)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE)
+    private val PREFIX_FEATURE_REGEX = Regex("^(?:feat(?:ure)?|new|added)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE)
+    private val PREFIX_FIX_REGEX = Regex("^(?:bug\\s*fix|fix(?:ed)?)\\s*[:\\-]\\s*", RegexOption.IGNORE_CASE)
+    private val WHATS_NEW_HEADING_REGEX = Regex("^what['’]?s\\s+new\\b.*$", RegexOption.IGNORE_CASE)
 
     fun parse(markdown: String): List<ReleaseNoteLine> {
         if (markdown.isBlank()) return emptyList()
@@ -145,6 +186,133 @@ object ReleaseNotesParser {
             lines.add(ReleaseNoteLine.Paragraph(stripInlineMarkdown(trimmed)))
         }
         return lines
+    }
+
+    fun parseCategorized(markdown: String): CategorizedPatchNotes {
+        if (markdown.isBlank()) return CategorizedPatchNotes()
+        val hotfixes = ArrayList<String>()
+        val features = ArrayList<String>()
+        val fixes = ArrayList<String>()
+        val details = ArrayList<String>()
+        val seen = HashSet<String>()
+
+        var currentSection: PatchNoteCategory? = null
+        var sawExplicitHotfixHeading = false
+
+        fun addItem(category: PatchNoteCategory, rawText: String) {
+            var cleaned = stripInlineMarkdown(rawText)
+                .replace(Regex("^[\\p{So}\\p{Sk}\\s]+"), "")
+                .trim()
+            when (category) {
+                PatchNoteCategory.HOTFIXES -> cleaned = cleaned.replace(PREFIX_HOTFIX_REGEX, "").trim()
+                PatchNoteCategory.FEATURES -> cleaned = cleaned.replace(PREFIX_FEATURE_REGEX, "").trim()
+                PatchNoteCategory.FIXES -> cleaned = cleaned.replace(PREFIX_FIX_REGEX, "").trim()
+                PatchNoteCategory.DETAILS -> Unit
+            }
+            if (cleaned.isBlank()) return
+            val dedupeKey = "${category.name}:${cleaned.lowercase(java.util.Locale.US)}"
+            if (!seen.add(dedupeKey)) return
+            when (category) {
+                PatchNoteCategory.HOTFIXES -> hotfixes.add(cleaned)
+                PatchNoteCategory.FEATURES -> features.add(cleaned)
+                PatchNoteCategory.FIXES -> fixes.add(cleaned)
+                PatchNoteCategory.DETAILS -> details.add(cleaned)
+            }
+        }
+
+        for (rawLine in markdown.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed == "---" || trimmed == "***") continue
+
+            val headingMatch = HEADING_REGEX.matchEntire(trimmed)
+            if (headingMatch != null) {
+                val headingText = stripInlineMarkdown(headingMatch.groupValues[1])
+                if (WHATS_NEW_HEADING_REGEX.matches(headingText)) {
+                    currentSection = null
+                    continue
+                }
+                currentSection = classifyHeading(headingText)
+                if (currentSection == PatchNoteCategory.HOTFIXES) {
+                    sawExplicitHotfixHeading = true
+                }
+                continue
+            }
+
+            // Support bare section labels like "Hotfix:" or "Technical Details:"
+            if (trimmed.endsWith(":") && trimmed.length <= 32) {
+                val labelSection = classifyHeading(trimmed.removeSuffix(":"))
+                if (labelSection != null) {
+                    currentSection = labelSection
+                    if (currentSection == PatchNoteCategory.HOTFIXES) {
+                        sawExplicitHotfixHeading = true
+                    }
+                    continue
+                }
+            }
+
+            val bulletMatch = BULLET_REGEX.matchEntire(trimmed) ?: NUMBERED_REGEX.matchEntire(trimmed)
+            val content = bulletMatch?.groupValues?.get(1) ?: trimmed
+            val plain = stripInlineMarkdown(content)
+            if (plain.isBlank() || WHATS_NEW_HEADING_REGEX.matches(plain)) continue
+
+            val resolvedCategory = currentSection ?: classifyItemText(plain)
+            addItem(resolvedCategory, plain)
+        }
+
+        // Hotfixes are strictly exclusive:
+        // - If explicitly chosen (or if the release contains only hotfix entries), show ONLY Hotfixes.
+        // - Otherwise, Hotfixes must NOT appear alongside Features/Fixes (fold any hotfix-matched items into Fixes).
+        val hasRegularEntries = features.isNotEmpty() || fixes.isNotEmpty() || details.isNotEmpty()
+        return if ((sawExplicitHotfixHeading && hotfixes.isNotEmpty()) || (hotfixes.isNotEmpty() && !hasRegularEntries)) {
+            CategorizedPatchNotes(
+                hotfixes = hotfixes,
+                isHotfixOnly = true
+            )
+        } else {
+            val mergedFixes = ArrayList<String>(fixes.size + hotfixes.size)
+            val fixSeen = HashSet<String>()
+            for (item in fixes + hotfixes) {
+                if (fixSeen.add(item.lowercase(java.util.Locale.US))) {
+                    mergedFixes.add(item)
+                }
+            }
+            CategorizedPatchNotes(
+                features = features,
+                fixes = mergedFixes,
+                details = details,
+                isHotfixOnly = false
+            )
+        }
+    }
+
+    private fun classifyHeading(rawHeading: String): PatchNoteCategory? {
+        val h = rawHeading.lowercase(java.util.Locale.US)
+        return when {
+            h.contains("hotfix") || h.contains("critical") || h.contains("urgent") -> PatchNoteCategory.HOTFIXES
+            h.contains("feature") || h.contains("added") || h.contains("new") || h.contains("enhancement") -> PatchNoteCategory.FEATURES
+            h.contains("fix") || h.contains("bug") || h.contains("resolved") -> PatchNoteCategory.FIXES
+            h.contains("technical") || h.contains("detail") || h.contains("other") || h.contains("note") -> PatchNoteCategory.DETAILS
+            else -> null
+        }
+    }
+
+    private fun classifyItemText(text: String): PatchNoteCategory {
+        val lower = text.lowercase(java.util.Locale.US)
+        return when {
+            PREFIX_HOTFIX_REGEX.containsMatchIn(text) ||
+                Regex("\\b(hotfix|crash|crashes|anr|not responding|corrupted|refuse[sd]? to open|freeze[sd]?|deadlock)\\b")
+                    .containsMatchIn(lower) -> PatchNoteCategory.HOTFIXES
+
+            PREFIX_FIX_REGEX.containsMatchIn(text) ||
+                Regex("^(fix|fixed|resolve|resolved|prevent|correct|clamp|stop|repair|restore|sync|adjust|tune|harden|tighten)\\b")
+                    .containsMatchIn(lower) -> PatchNoteCategory.FIXES
+
+            PREFIX_FEATURE_REGEX.containsMatchIn(text) ||
+                Regex("^(add|added|introduce|implement|support|integrate|overhaul|revamp|redesign|enable|allow|upgrade|queue|rename|move)\\b")
+                    .containsMatchIn(lower) -> PatchNoteCategory.FEATURES
+
+            else -> PatchNoteCategory.DETAILS
+        }
     }
 
     private fun stripInlineMarkdown(text: String): String {

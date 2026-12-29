@@ -107,15 +107,7 @@ fun UpdateAvailableBottomPopup(
             AppVersionUtils.formatBytes(activeRelease.apkSizeBytes)
         }
         val previewLine = remember(activeRelease.body) {
-            ReleaseNotesParser.parse(activeRelease.body)
-                .firstOrNull { it is ReleaseNoteLine.Bullet || it is ReleaseNoteLine.Paragraph }
-                ?.let {
-                    when (it) {
-                        is ReleaseNoteLine.Bullet -> it.text
-                        is ReleaseNoteLine.Paragraph -> it.text
-                        else -> null
-                    }
-                }
+            ReleaseNotesParser.parseCategorized(activeRelease.body).previewLine()
         }
 
         val cardColor = if (isDark) Color(0xFF151923) else Color(0xFFFFFFFF)
