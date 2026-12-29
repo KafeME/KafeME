@@ -86,4 +86,30 @@ class AppUpdateManagerTest {
         assertFalse(timeout.contains("20.207"))
         assertFalse(connect.contains("20.207"))
     }
+
+    @Test
+    fun prereleaseVersionComparisonFollowsSemver() {
+        assertTrue(AppVersionUtils.isNewer("1.0.23-beta.1", "1.0.22"))
+        assertTrue(AppVersionUtils.isNewer("1.0.23-beta.2", "1.0.23-beta.1"))
+        assertTrue(AppVersionUtils.isNewer("1.0.23-beta.10", "1.0.23-beta.2"))
+        assertTrue(AppVersionUtils.isNewer("1.0.23", "1.0.23-beta.2"))
+        assertTrue(AppVersionUtils.isNewer("1.0.24-beta.1", "1.0.23"))
+        assertFalse(AppVersionUtils.isNewer("1.0.23-beta.1", "1.0.23"))
+        assertFalse(AppVersionUtils.isNewer("1.0.23-beta.1", "1.0.23-beta.1"))
+        assertFalse(AppVersionUtils.isNewer("1.0.23-beta.1", "1.0.23-beta.2"))
+        assertEquals("1.0.23-beta.1", AppVersionUtils.normalizeFull("v1.0.23-beta.1+build5"))
+        assertTrue(AppVersionUtils.isPrerelease("v1.0.23-beta.1"))
+        assertFalse(AppVersionUtils.isPrerelease("v1.0.23"))
+    }
+
+    @Test
+    fun extractCandidateTagsFromHtmlFindsBetaAndStableTags() {
+        val html = """
+            <a href="/KafeME/KafeME/releases/tag/v1.0.22">v1.0.22</a>
+            <a href="/KafeME/KafeME/releases/tag/v1.0.23-beta.1">v1.0.23-beta.1</a>
+            <a href="/KafeME/KafeME/releases/tag/not-a-version">bad</a>
+        """.trimIndent()
+        val tags = AppUpdateManager.extractCandidateTagsFromHtml(html)
+        assertEquals(listOf("v1.0.22", "v1.0.23-beta.1"), tags)
+    }
 }

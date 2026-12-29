@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -83,6 +84,7 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.AppUpdateUiState
 import com.example.data.model.ControlPalettePreset
 import com.example.data.model.EmulatorSettings
+import com.example.data.model.UpdateChannel
 import com.example.engine.shader.ShaderPreset
 import com.example.ui.components.AppAccentPresets
 import com.example.ui.components.ControlBackgroundColorPaletteContent
@@ -95,6 +97,8 @@ import com.example.ui.theme.AdaptiveAppCard
 import com.example.ui.theme.AdaptiveAppSlider
 import com.example.ui.theme.AdaptiveAppSwitch
 import com.example.ui.theme.AdaptiveCircleIconButton
+import com.example.ui.theme.AdaptiveDropdownMenu
+import com.example.ui.theme.AdaptiveDropdownMenuItem
 import com.example.ui.theme.AdaptiveGlassBadge
 import com.example.ui.theme.GlassButtonVariant
 import com.example.ui.theme.LocalIsDarkTheme
@@ -142,6 +146,7 @@ fun SettingsSubPageScreen(
     onToggleRetroAudio: (Boolean) -> Unit,
     onToggleShowNsfwListings: (Boolean) -> Unit = {},
     updateUiState: AppUpdateUiState = AppUpdateUiState(currentVersion = "1.0.0"),
+    onSelectUpdateChannel: (UpdateChannel) -> Unit = {},
     onOpenUpdateInfoPage: () -> Unit = {},
     onRetryUpdateCheck: () -> Unit = {},
     onStartUpdateDownload: () -> Unit = {},
@@ -151,6 +156,8 @@ fun SettingsSubPageScreen(
     BackHandler { onBack() }
 
     var showNsfwConfirmDialog by remember { mutableStateOf(false) }
+    var aboutMenuExpanded by remember { mutableStateOf(false) }
+    val isBetaSubscribed = settings.updateChannel == UpdateChannel.BETA
 
     val liquid = isLiquidGlassStyle()
     val isDark = LocalIsDarkTheme.current
@@ -165,6 +172,45 @@ fun SettingsSubPageScreen(
         SettingsSubPage.ENGINE_PERFORMANCE -> "Performance & audio"
         SettingsSubPage.ABOUT_KAFEME -> "KafeME"
         SettingsSubPage.UPDATE_INFO -> "Update available"
+    }
+
+    val aboutOverflowMenu: @Composable (Modifier) -> Unit = { anchorMod ->
+        Box(modifier = anchorMod) {
+            AdaptiveCircleIconButton(
+                onClick = { aboutMenuExpanded = true },
+                buttonTestTag = "btn_about_more_menu"
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "More options",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            AdaptiveDropdownMenu(
+                expanded = aboutMenuExpanded,
+                onDismissRequest = { aboutMenuExpanded = false }
+            ) {
+                AdaptiveDropdownMenuItem(
+                    text = "Beta updates",
+                    selected = isBetaSubscribed,
+                    onClick = {
+                        aboutMenuExpanded = false
+                        val next = if (isBetaSubscribed) UpdateChannel.STABLE else UpdateChannel.BETA
+                        onSelectUpdateChannel(next)
+                    },
+                    trailingIcon = if (isBetaSubscribed) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Subscribed",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else null,
+                    modifier = Modifier.testTag("menu_item_beta_updates")
+                )
+            }
+        }
     }
 
     ProgressiveBlurScrollContainer(
@@ -211,6 +257,10 @@ fun SettingsSubPageScreen(
                             .align(Alignment.Center)
                             .padding(horizontal = 60.dp)
                     )
+
+                    if (page == SettingsSubPage.ABOUT_KAFEME) {
+                        aboutOverflowMenu(Modifier.align(Alignment.CenterEnd))
+                    }
                 }
             } else {
                 Row(
@@ -243,6 +293,10 @@ fun SettingsSubPageScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+
+                    if (page == SettingsSubPage.ABOUT_KAFEME) {
+                        aboutOverflowMenu(Modifier)
+                    }
                 }
             }
         }
@@ -1183,6 +1237,7 @@ fun SettingsSubPageScreen(
                         item(key = "about_kafeme_content") {
                             AboutKafeMeContent(
                                 updateState = updateUiState,
+                                updateChannel = settings.updateChannel,
                                 onOpenUpdateInfo = onOpenUpdateInfoPage,
                                 onRetryCheck = onRetryUpdateCheck
                             )

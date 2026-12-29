@@ -83,4 +83,7 @@
     <string name="update_whats_new">About this update</string>
     <string name="app_update_title">App update</string>
     <string name="app_version_label">App version</string>
+    <string name="about_update_channel">Update channel</string>
+    <string name="about_channel_stable">Stable</string>
+    <string name="about_channel_beta">Beta</string>
 </resources>

@@ -19,6 +19,7 @@ import com.example.data.model.EmulatorSettings
 import com.example.data.model.JoystickStyle
 import com.example.data.model.LandscapeControlLayout
 import com.example.data.model.PortraitControlLayout
+import com.example.data.model.UpdateChannel
 import com.example.engine.shader.ShaderPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -61,6 +62,7 @@ class SettingsDataStore(private val context: Context) {
         val PURE_BLACK_BACKGROUND = booleanPreferencesKey("pure_black_background")
         val SHOW_NSFW_LISTINGS = booleanPreferencesKey("show_nsfw_listings")
         val CUSTOM_FILE_PICKER = booleanPreferencesKey("custom_file_picker")
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
 
         // Portrait control customization
         val PORTRAIT_JOY_X = floatPreferencesKey("portrait_joy_x")
@@ -164,6 +166,9 @@ class SettingsDataStore(private val context: Context) {
             pureBlackBackground = prefs[Keys.PURE_BLACK_BACKGROUND] ?: false,
             showNsfwListings = prefs[Keys.SHOW_NSFW_LISTINGS] ?: false,
             customFilePicker = prefs[Keys.CUSTOM_FILE_PICKER] ?: true,
+            updateChannel = prefs[Keys.UPDATE_CHANNEL]
+                ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() }
+                ?: UpdateChannel.STABLE,
             portraitLayout = portraitLayout,
             landscapeLayout = landscapeLayout
         )
@@ -211,6 +216,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.PURE_BLACK_BACKGROUND] = next.pureBlackBackground
             prefs[Keys.SHOW_NSFW_LISTINGS] = next.showNsfwListings
             prefs[Keys.CUSTOM_FILE_PICKER] = next.customFilePicker
+            prefs[Keys.UPDATE_CHANNEL] = next.updateChannel.name
 
             val p = next.portraitLayout
             prefs[Keys.PORTRAIT_JOY_X] = p.joystickX.coerceIn(0f, 1f)
@@ -231,6 +237,13 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LAND_SWAP_SIDES] = l.swapSides
             prefs[Keys.LAND_BTN_MAP] = l.actionButtons.serialize()
         }
+    }
+
+    suspend fun getUpdateChannel(): UpdateChannel {
+        val prefs = context.emulatorPrefsDataStore.data.first()
+        return prefs[Keys.UPDATE_CHANNEL]
+            ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() }
+            ?: UpdateChannel.STABLE
     }
 
     data class UpdateSnoozeState(

@@ -154,6 +154,7 @@ data class EmulatorSettings(
     val pureBlackBackground: Boolean = false,
     val showNsfwListings: Boolean = false,
     val customFilePicker: Boolean = true,
+    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val portraitLayout: PortraitControlLayout = PortraitControlLayout(),
     val landscapeLayout: LandscapeControlLayout = LandscapeControlLayout()
 ) {
@@ -189,6 +190,7 @@ data class EmulatorSettings(
         put("pureBlackBackground", pureBlackBackground)
         put("showNsfwListings", showNsfwListings)
         put("customFilePicker", customFilePicker)
+        put("updateChannel", updateChannel.name)
         put("p_jx", portraitLayout.joystickX.toDouble())
         put("p_jy", portraitLayout.joystickY.toDouble())
         put("p_js", portraitLayout.joystickScale.toDouble())
@@ -250,6 +252,8 @@ data class EmulatorSettings(
                     pureBlackBackground = j.optBoolean("pureBlackBackground", d.pureBlackBackground),
                     showNsfwListings = j.optBoolean("showNsfwListings", d.showNsfwListings),
                     customFilePicker = j.optBoolean("customFilePicker", d.customFilePicker),
+                    updateChannel = runCatching { UpdateChannel.valueOf(j.optString("updateChannel")) }
+                        .getOrDefault(d.updateChannel),
                     portraitLayout = PortraitControlLayout(
                         joystickX = j.optDouble("p_jx", d.portraitLayout.joystickX.toDouble()).toFloat(),
                         joystickY = j.optDouble("p_jy", d.portraitLayout.joystickY.toDouble()).toFloat(),

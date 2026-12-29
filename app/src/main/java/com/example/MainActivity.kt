@@ -457,6 +457,7 @@ private fun KafeMEApp(
                     onToggleRetroAudio = viewModel::setEnableRetroAudio,
                     onToggleShowNsfwListings = viewModel::setShowNsfwListings,
                     updateUiState = updateUiState,
+                    onSelectUpdateChannel = viewModel::setUpdateChannel,
                     onOpenUpdateInfoPage = { viewModel.openSettingsSubPage(SettingsSubPage.UPDATE_INFO) },
                     onRetryUpdateCheck = { viewModel.checkForAppUpdate(force = true, allowPopup = false) },
                     onStartUpdateDownload = viewModel::startUpdateDownload,

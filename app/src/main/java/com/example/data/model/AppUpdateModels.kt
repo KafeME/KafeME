@@ -2,6 +2,11 @@ package com.example.data.model
 
 import java.io.File
 
+enum class UpdateChannel(val label: String, val description: String) {
+    STABLE("Stable", "Tested releases recommended for everyone"),
+    BETA("Beta", "Early access to upcoming features and fixes")
+}
+
 data class AppReleaseInfo(
     val versionName: String,
     val tagName: String,
@@ -11,7 +16,8 @@ data class AppReleaseInfo(
     val htmlUrl: String,
     val apkDownloadUrl: String?,
     val apkFileName: String?,
-    val apkSizeBytes: Long?
+    val apkSizeBytes: Long?,
+    val isPrerelease: Boolean = false
 )
 
 enum class AppUpdateStatus {
@@ -59,12 +65,42 @@ object AppVersionUtils {
     private val LEADING_V_REGEX = Regex("^[vV]+")
     private val CLEAN_PREFIX_REGEX = Regex("^[^0-9]*")
 
+    private data class ParsedVersion(
+        val core: List<Int>,
+        val prerelease: List<String>
+    )
+
     fun normalize(raw: String): String {
         val trimmed = raw.trim()
             .removePrefix("refs/tags/")
             .replace(LEADING_V_REGEX, "")
             .replace(CLEAN_PREFIX_REGEX, "")
         return trimmed.substringBefore('-').substringBefore('+').trim()
+    }
+
+    /**
+     * Normalizes a version/tag while preserving any SemVer prerelease suffix (e.g. "v1.0.23-beta.1" -> "1.0.23-beta.1").
+     */
+    fun normalizeFull(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("refs/tags/")
+            .replace(LEADING_V_REGEX, "")
+            .replace(CLEAN_PREFIX_REGEX, "")
+            .substringBefore('+')
+            .trim()
+        val dashIdx = trimmed.indexOf('-')
+        return if (dashIdx >= 0) {
+            val core = trimmed.substring(0, dashIdx).trim()
+            val pre = trimmed.substring(dashIdx + 1).trim()
+            if (core.isEmpty()) "" else if (pre.isEmpty()) core else "$core-$pre"
+        } else {
+            trimmed
+        }
+    }
+
+    fun isPrerelease(raw: String): Boolean {
+        val full = normalizeFull(raw)
+        return full.contains('-')
     }
 
     fun parseParts(raw: String): List<Int>? {
@@ -81,26 +117,66 @@ object AppVersionUtils {
         return if (parts.isEmpty()) null else parts
     }
 
-    /**
-     * Returns positive if [candidate] > [current], 0 if equal, negative if older.
-     * Example: compare("1.0.1", "1.0.0") > 0, compare("1.0.10", "1.0.9") > 0, compare("1.0.0", "1.0") == 0.
-     */
-    fun compare(candidate: String, current: String): Int {
-        val a = parseParts(candidate) ?: return -1
-        val b = parseParts(current) ?: return 1
+    private fun parseFull(raw: String): ParsedVersion? {
+        val full = normalizeFull(raw)
+        if (full.isEmpty()) return null
+        val coreParts = parseParts(full) ?: return null
+        val dashIdx = full.indexOf('-')
+        val preParts = if (dashIdx >= 0) {
+            full.substring(dashIdx + 1)
+                .split('.', '-')
+                .map { it.trim().lowercase(java.util.Locale.US) }
+                .filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+        return ParsedVersion(core = coreParts, prerelease = preParts)
+    }
+
+    private fun comparePrerelease(a: List<String>, b: List<String>): Int {
+        if (a.isEmpty() && b.isEmpty()) return 0
+        // Per SemVer: a normal release (no prerelease) has higher precedence than a prerelease.
+        if (a.isEmpty()) return 1
+        if (b.isEmpty()) return -1
         val maxLen = maxOf(a.size, b.size)
         for (i in 0 until maxLen) {
-            val av = if (i < a.size) a[i] else 0
-            val bv = if (i < b.size) b[i] else 0
-            if (av != bv) return av.compareTo(bv)
+            if (i >= a.size) return -1
+            if (i >= b.size) return 1
+            val ai = a[i]
+            val bi = b[i]
+            if (ai == bi) continue
+            val aNum = ai.toIntOrNull()
+            val bNum = bi.toIntOrNull()
+            return when {
+                aNum != null && bNum != null -> aNum.compareTo(bNum)
+                aNum != null -> -1
+                bNum != null -> 1
+                else -> ai.compareTo(bi)
+            }
         }
         return 0
     }
 
+    /**
+     * Returns positive if [candidate] > [current], 0 if equal, negative if older.
+     * Supports SemVer prerelease precedence: 1.0.23-beta.1 < 1.0.23-beta.2 < 1.0.23 < 1.0.24-beta.1.
+     */
+    fun compare(candidate: String, current: String): Int {
+        val a = parseFull(candidate) ?: return -1
+        val b = parseFull(current) ?: return 1
+        val maxLen = maxOf(a.core.size, b.core.size)
+        for (i in 0 until maxLen) {
+            val av = if (i < a.core.size) a.core[i] else 0
+            val bv = if (i < b.core.size) b.core[i] else 0
+            if (av != bv) return av.compareTo(bv)
+        }
+        return comparePrerelease(a.prerelease, b.prerelease)
+    }
+
     fun isNewer(candidate: String, current: String): Boolean {
-        val a = parseParts(candidate) ?: return false
-        val b = parseParts(current) ?: return true
-        return compare(a.joinToString("."), b.joinToString(".")) > 0
+        if (parseFull(candidate) == null) return false
+        if (parseFull(current) == null) return true
+        return compare(candidate, current) > 0
     }
 
     fun formatBytes(bytes: Long?): String? {

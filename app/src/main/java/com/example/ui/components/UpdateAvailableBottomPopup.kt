@@ -243,7 +243,11 @@ fun UpdateAvailableBottomPopup(
                                     color = badgeBgColor
                                 ) {
                                     Text(
-                                        text = "v${activeRelease.versionName}",
+                                        text = if (activeRelease.isPrerelease) {
+                                            "v${activeRelease.versionName} · Beta"
+                                        } else {
+                                            "v${activeRelease.versionName}"
+                                        },
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.Bold
                                         ),

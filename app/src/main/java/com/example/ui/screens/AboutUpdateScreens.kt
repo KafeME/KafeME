@@ -105,6 +105,7 @@ import com.example.data.model.CategorizedPatchNotes
 import com.example.data.model.PatchNoteCategory
 import com.example.data.model.ReleaseNoteLine
 import com.example.data.model.ReleaseNotesParser
+import com.example.data.model.UpdateChannel
 import com.example.data.updater.AppUpdateManager
 import com.example.ui.components.ProgressiveBlurScrollContainer
 import com.example.ui.theme.LocalIsDarkTheme
@@ -172,6 +173,7 @@ fun KafeMeBrandMark(
 @Composable
 fun AboutKafeMeContent(
     updateState: AppUpdateUiState,
+    updateChannel: UpdateChannel = UpdateChannel.STABLE,
     onOpenUpdateInfo: () -> Unit,
     onRetryCheck: () -> Unit,
     modifier: Modifier = Modifier
@@ -236,6 +238,8 @@ fun AboutKafeMeContent(
             currentVersion = updateState.currentVersion,
             status = updateState.status,
             latestVersion = latestVersion,
+            isLatestBeta = updateState.latestRelease?.isPrerelease == true,
+            isBetaSubscribed = updateChannel == UpdateChannel.BETA,
             errorMessage = updateState.errorMessage,
             updateAvailable = updateAvailable,
             isDark = isDark,
@@ -330,6 +334,8 @@ private fun VersionStatusCard(
     currentVersion: String,
     status: AppUpdateStatus,
     latestVersion: String?,
+    isLatestBeta: Boolean = false,
+    isBetaSubscribed: Boolean = false,
     errorMessage: String?,
     updateAvailable: Boolean,
     isDark: Boolean,
@@ -441,21 +447,42 @@ private fun VersionStatusCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.app_version_label),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = subtitleColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.app_version_label),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = subtitleColor
+                        )
+                        if (isBetaSubscribed) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isDark) Color(0xFF6B4EFF).copy(alpha = 0.24f) else Color(0xFFEDE8FF)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.about_channel_beta),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (isDark) Color(0xFFC2B2FF) else Color(0xFF5A3EE0),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     if (updateAvailable && latestVersion != null) {
                         Surface(
                             shape = CircleShape,
                             color = badgeBgColor
                         ) {
                             Text(
-                                text = "v$latestVersion",
+                                text = if (isLatestBeta) "v$latestVersion · Beta" else "v$latestVersion",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold
                                 ),
@@ -875,12 +902,16 @@ fun AppUpdateFullScreen(
                                             color = titleColor
                                         )
                                         Text(
-                                            text = "Release",
+                                            text = if (release.isPrerelease) "Beta" else "Release",
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = subtitleColor
+                                            color = if (release.isPrerelease) {
+                                                if (isDark) Color(0xFFC2B2FF) else Color(0xFF5A3EE0)
+                                            } else {
+                                                subtitleColor
+                                            }
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))

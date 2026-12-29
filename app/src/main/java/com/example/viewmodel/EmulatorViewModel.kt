@@ -1481,22 +1481,33 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         _activeSettingsSubPage.value = if (current == SettingsSubPage.UPDATE_INFO) backTarget else null
     }
 
-    fun checkForAppUpdate(force: Boolean = false, allowPopup: Boolean = true) {
+    fun checkForAppUpdate(
+        force: Boolean = false,
+        allowPopup: Boolean = true,
+        channelOverride: com.example.data.model.UpdateChannel? = null
+    ) {
         val now = System.currentTimeMillis()
         if (!force && lastUpdateCheckMs > 0L && now - lastUpdateCheckMs < 15L * 60L * 1000L) {
             return
         }
-        if (updateCheckJob?.isActive == true) return
+        if (updateCheckJob?.isActive == true && channelOverride == null) return
+        if (channelOverride != null) {
+            updateCheckJob?.cancel()
+        }
         updateCheckJob = viewModelScope.launch {
-            if (_updateUiState.value.status != AppUpdateStatus.UPDATE_AVAILABLE) {
+            val channel = channelOverride ?: settingsStore.getUpdateChannel()
+            if (_updateUiState.value.status != AppUpdateStatus.UPDATE_AVAILABLE || channelOverride != null) {
                 _updateUiState.update {
                     it.copy(
                         status = AppUpdateStatus.CHECKING,
-                        errorMessage = null
+                        latestRelease = if (channelOverride != null) null else it.latestRelease,
+                        errorMessage = null,
+                        showUpdatePopup = if (channelOverride != null) false else it.showUpdatePopup,
+                        showUpdateDot = if (channelOverride != null) false else it.showUpdateDot
                     )
                 }
             }
-            when (val result = AppUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME)) {
+            when (val result = AppUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME, channel)) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     lastUpdateCheckMs = System.currentTimeMillis()
                     val snooze = settingsStore.getUpdateSnooze()
@@ -1768,6 +1779,14 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
     fun setGameHaptics(enabled: Boolean) = updateSettings { it.copy(gameHaptics = enabled) }
     fun setShowNsfwListings(enabled: Boolean) = updateSettings { it.copy(showNsfwListings = enabled) }
     fun setCustomFilePicker(enabled: Boolean) = updateSettings { it.copy(customFilePicker = enabled) }
+    fun setUpdateChannel(channel: com.example.data.model.UpdateChannel) {
+        if (settings.value.updateChannel == channel) return
+        updateSettings { it.copy(updateChannel = channel) }
+        viewModelScope.launch {
+            settingsStore.clearUpdateSnooze()
+        }
+        checkForAppUpdate(force = true, allowPopup = false, channelOverride = channel)
+    }
     fun setProgressiveBlur(enabled: Boolean) = updateSettings { it.copy(progressiveBlur = enabled) }
     fun setShowJoystickKeyHints(show: Boolean) = updateSettings { it.copy(showJoystickKeyHints = show) }
     fun setJoystickStyle(style: JoystickStyle) = updateSettings { it.copy(joystickStyle = style) }
