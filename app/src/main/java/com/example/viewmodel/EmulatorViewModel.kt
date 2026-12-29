@@ -289,7 +289,8 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     totalBytes = rom.totalBytes,
                     progressFraction = if (rom.isInstalling) null else rom.progressFraction,
                     status = status,
-                    errorMessage = rom.errorMessage
+                    errorMessage = rom.errorMessage,
+                    displayName = "${rom.deviceProfile.shortName} ROM"
                 )
             )
         }
@@ -448,7 +449,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                         fileName = pending.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "game.sisx" },
                         subtitle = "Queued · Waiting for ${profile.shortName} ROM",
                         status = com.example.data.model.ActiveDownloadStatus.QUEUED,
-                        storeKey = pending.key
+                        storeKey = pending.key,
+                        displayName = pending.title,
+                        iconUrl = pending.iconUrl
                     ))
                 }
             }
@@ -673,7 +676,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                         fileName = safeFileName,
                         subtitle = title,
                         status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING,
-                        storeKey = key
+                        storeKey = key,
+                        displayName = title,
+                        iconUrl = iconUrl
                     ))
                 }
                 downloadUrlToFile(downloadUrl, stagingJar) { read, total ->
@@ -798,7 +803,9 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                     fileName = safeFileName,
                     subtitle = pending.title,
                     status = com.example.data.model.ActiveDownloadStatus.DOWNLOADING,
-                    storeKey = pending.key
+                    storeKey = pending.key,
+                    displayName = pending.title,
+                    iconUrl = pending.iconUrl
                 ))
             }
             downloadUrlToFile(pending.downloadUrl, stagingPkg) { read, total ->

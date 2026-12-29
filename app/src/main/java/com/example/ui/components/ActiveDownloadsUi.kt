@@ -58,6 +58,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,9 +71,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,10 +99,21 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import com.example.data.model.ActiveDownloadItem
 import com.example.data.model.ActiveDownloadKind
 import com.example.data.model.ActiveDownloadStatus
 import com.example.data.model.formatDownloadSize
+import com.example.ui.screens.KafeMeBrandMark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.isLiquidGlassStyle
 import com.example.ui.theme.liquidGlassSurface
@@ -479,7 +495,7 @@ private fun Modifier.navbarMatchedSurface(shape: Shape): Modifier {
  * Compact swipeable rounded pill anchored right above the bottom FloatingNavBar.
  * - Morphs into view ONLY in Liquid Glass mode (subtle slide/fade in M3E).
  * - Matches navbar transparency in both modes.
- * - `[Circular progress at extreme left] [Downloading (File name) centered] [percentage at extreme right]`
+ * - `[Game/ROM/App icon] [Name & status aligned left-to-right] [Merged rounded progress ring + %]`
  */
 @Composable
 fun FloatingActiveDownloadsPill(
@@ -526,7 +542,7 @@ fun FloatingActiveDownloadsPill(
 
         val pillShape = CircleShape
         val containerHeight by animateDpAsState(
-            targetValue = if (items.size > 1) 52.dp else 46.dp,
+            targetValue = if (items.size > 1) 60.dp else 54.dp,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             label = "downloads_pill_height"
         )
@@ -548,7 +564,11 @@ fun FloatingActiveDownloadsPill(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp)
+                        .padding(
+                            start = 10.dp,
+                            end = 9.dp,
+                            bottom = if (items.size > 1) 6.dp else 0.dp
+                        )
                         .graphicsLayer {
                             if (liquid) {
                                 // Smooth liquid-glass optical scale & drift while sliding between downloads
@@ -560,49 +580,52 @@ fun FloatingActiveDownloadsPill(
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Extreme left: Circular progress bar / status glyph
-                    DownloadLeadingIndicator(item = item)
+                    // Left: Game / ROM / App Update icon
+                    DownloadPillLeadingIcon(item = item)
 
                     Spacer(modifier = Modifier.width(10.dp))
 
-                    // Centered: Downloading (File name) or Ready to install
-                    Text(
-                        text = item.pillTitle,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
-                            Color(0xFF34D399)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    // Extreme right: percentage (or Ready glyph)
-                    val rightText = when (item.status) {
-                        ActiveDownloadStatus.READY_TO_INSTALL -> "100%"
-                        ActiveDownloadStatus.ERROR -> "!"
-                        else -> item.percentageInt?.let { "$it%" } ?: "…"
+                    // Middle (left-to-right): Title + compact status subtitle
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = item.pillName,
+                            fontSize = 13.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val statusColor = when (item.status) {
+                            ActiveDownloadStatus.READY_TO_INSTALL -> Color(0xFF34D399)
+                            ActiveDownloadStatus.ERROR -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(
+                            text = item.pillStatusLabel,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            color = statusColor,
+                            textAlign = TextAlign.Start,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = rightText,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (item.status == ActiveDownloadStatus.READY_TO_INSTALL) {
-                            Color(0xFF34D399)
-                        } else if (item.status == ActiveDownloadStatus.ERROR) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.widthIn(min = 34.dp)
-                    )
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Extreme right: Merged rounded circular progress ring + percentage badge
+                    DownloadMergedProgressBadge(item = item)
                 }
             }
 
@@ -632,51 +655,242 @@ fun FloatingActiveDownloadsPill(
     }
 }
 
+private val downloadIconCache = LruCache<String, Bitmap>(32)
+
 @Composable
-private fun DownloadLeadingIndicator(item: ActiveDownloadItem) {
-    when (item.status) {
-        ActiveDownloadStatus.READY_TO_INSTALL -> Icon(
-            imageVector = Icons.Rounded.CheckCircle,
-            contentDescription = "Ready to install",
-            tint = Color(0xFF34D399),
-            modifier = Modifier.size(21.dp)
-        )
-        ActiveDownloadStatus.ERROR -> Icon(
-            imageVector = Icons.Rounded.ErrorOutline,
-            contentDescription = "Error",
-            tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(21.dp)
-        )
-        ActiveDownloadStatus.PAUSED -> Box(
+private fun rememberRemoteIconBitmap(iconUrl: String?): Bitmap? {
+    var bitmap by remember(iconUrl) {
+        mutableStateOf(iconUrl?.let { downloadIconCache.get(it) })
+    }
+    LaunchedEffect(iconUrl) {
+        val url = iconUrl?.takeIf { it.startsWith("https://") } ?: return@LaunchedEffect
+        downloadIconCache.get(url)?.let {
+            bitmap = it
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("User-Agent", "KafeME-Android/1.0")
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            downloadIconCache.put(url, loaded)
+            bitmap = loaded
+        }
+    }
+    return bitmap
+}
+
+private fun systemRomIcon(item: ActiveDownloadItem): androidx.compose.ui.graphics.vector.ImageVector {
+    val probe = "${item.id} ${item.fileName} ${item.displayName.orEmpty()}".lowercase()
+    return when {
+        probe.contains("n95") -> Icons.Rounded.StayCurrentLandscape
+        probe.contains("e71") -> Icons.Rounded.StayCurrentPortrait
+        else -> Icons.Rounded.PhoneAndroid
+    }
+}
+
+@Composable
+private fun DownloadPillLeadingIcon(item: ActiveDownloadItem) {
+    val isDark = LocalIsDarkTheme.current
+    val iconShape = RoundedCornerShape(11.dp)
+    if (item.kind == ActiveDownloadKind.APP_UPDATE) {
+        KafeMeBrandMark(size = 36.dp, cornerRadius = 11.dp)
+        return
+    }
+    if (item.kind == ActiveDownloadKind.SYSTEM_ROM) {
+        val tint = when (item.status) {
+            ActiveDownloadStatus.READY_TO_INSTALL -> Color(0xFF34D399)
+            ActiveDownloadStatus.ERROR -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+        }
+        Box(
             modifier = Modifier
-                .size(21.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                .size(36.dp)
+                .clip(iconShape)
+                .background(tint.copy(alpha = if (isDark) 0.24f else 0.16f))
+                .border(
+                    width = 1.dp,
+                    color = tint.copy(alpha = if (isDark) 0.42f else 0.30f),
+                    shape = iconShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Pause,
-                contentDescription = "Paused",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(13.dp)
+                imageVector = systemRomIcon(item),
+                contentDescription = item.pillName,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
             )
         }
-        else -> {
-            val fraction = item.effectiveFraction
-            if (fraction != null && item.status == ActiveDownloadStatus.DOWNLOADING) {
+        return
+    }
+    val remoteBitmap = rememberRemoteIconBitmap(item.iconUrl)
+
+    if (remoteBitmap != null) {
+        Image(
+            bitmap = remoteBitmap.asImageBitmap(),
+            contentDescription = item.pillName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(iconShape)
+        )
+    } else {
+        val tint = when (item.status) {
+            ActiveDownloadStatus.READY_TO_INSTALL -> Color(0xFF34D399)
+            ActiveDownloadStatus.ERROR -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.primary
+        }
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(iconShape)
+                .background(tint.copy(alpha = if (isDark) 0.22f else 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SportsEsports,
+                contentDescription = item.pillName,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadMergedProgressBadge(item: ActiveDownloadItem) {
+    val isDark = LocalIsDarkTheme.current
+    val readyColor = Color(0xFF34D399)
+    val accentColor = when (item.status) {
+        ActiveDownloadStatus.READY_TO_INSTALL -> readyColor
+        ActiveDownloadStatus.ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    // Queued items show "In queue" instead of a circular progress bar and percentage.
+    if (item.status == ActiveDownloadStatus.QUEUED) {
+        Surface(
+            shape = CircleShape,
+            color = accentColor.copy(alpha = if (isDark) 0.18f else 0.12f),
+            border = BorderStroke(
+                width = 1.dp,
+                color = accentColor.copy(alpha = if (isDark) 0.36f else 0.26f)
+            )
+        ) {
+            Text(
+                text = "In queue",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+        return
+    }
+
+    val trackColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    val bgFill = accentColor.copy(alpha = if (isDark) 0.14f else 0.10f)
+    val fraction = item.effectiveFraction
+
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(bgFill),
+        contentAlignment = Alignment.Center
+    ) {
+        when (item.status) {
+            ActiveDownloadStatus.READY_TO_INSTALL -> {
                 CircularProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.size(21.dp),
-                    strokeWidth = 2.6.dp,
-                    strokeCap = StrokeCap.Round,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                    progress = { 1f },
+                    modifier = Modifier.fillMaxSize(),
+                    color = readyColor,
+                    trackColor = trackColor,
+                    strokeWidth = 3.dp,
+                    strokeCap = StrokeCap.Round
                 )
-            } else {
+                Text(
+                    text = "100%",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = readyColor,
+                    maxLines = 1
+                )
+            }
+            ActiveDownloadStatus.ERROR -> {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(21.dp),
-                    strokeWidth = 2.6.dp,
-                    strokeCap = StrokeCap.Round,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                    progress = { 1f },
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.error,
+                    trackColor = trackColor,
+                    strokeWidth = 3.dp,
+                    strokeCap = StrokeCap.Round
+                )
+                Text(
+                    text = "!",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            ActiveDownloadStatus.PAUSED -> {
+                CircularProgressIndicator(
+                    progress = { fraction ?: 0f },
+                    modifier = Modifier.fillMaxSize(),
+                    color = accentColor.copy(alpha = 0.72f),
+                    trackColor = trackColor,
+                    strokeWidth = 3.dp,
+                    strokeCap = StrokeCap.Round
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Pause,
+                    contentDescription = "Paused",
+                    tint = accentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            else -> {
+                if (fraction != null && item.status == ActiveDownloadStatus.DOWNLOADING) {
+                    CircularProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxSize(),
+                        color = accentColor,
+                        trackColor = trackColor,
+                        strokeWidth = 3.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.fillMaxSize(),
+                        color = accentColor,
+                        trackColor = trackColor,
+                        strokeWidth = 3.dp,
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+                val pct = item.percentageInt
+                val label = if (pct != null && item.status == ActiveDownloadStatus.DOWNLOADING) "$pct%" else "…"
+                Text(
+                    text = label,
+                    fontSize = if (label.length >= 4) 8.sp else 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1
                 )
             }
         }
@@ -883,7 +1097,7 @@ private fun ActiveDownloadRowCard(
 ) {
     val isDark = LocalIsDarkTheme.current
     val kindIcon = when (item.kind) {
-        ActiveDownloadKind.SYSTEM_ROM -> Icons.Rounded.PhoneAndroid
+        ActiveDownloadKind.SYSTEM_ROM -> systemRomIcon(item)
         ActiveDownloadKind.APP_UPDATE -> Icons.Rounded.SystemUpdate
         ActiveDownloadKind.GAME -> Icons.Rounded.SportsEsports
     }

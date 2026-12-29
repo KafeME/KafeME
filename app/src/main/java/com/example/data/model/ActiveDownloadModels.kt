@@ -25,7 +25,9 @@ data class ActiveDownloadItem(
     val progressFraction: Float? = null,
     val status: ActiveDownloadStatus = ActiveDownloadStatus.DOWNLOADING,
     val errorMessage: String? = null,
-    val storeKey: String? = null
+    val storeKey: String? = null,
+    val displayName: String? = null,
+    val iconUrl: String? = null
 ) {
     val percentageInt: Int?
         get() = progressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
@@ -43,14 +45,30 @@ data class ActiveDownloadItem(
                 null
             }
 
+    val pillName: String
+        get() = displayName?.takeIf { it.isNotBlank() } ?: fileName
+
+    val pillStatusLabel: String
+        get() = when (status) {
+            ActiveDownloadStatus.READY_TO_INSTALL -> "Ready to install"
+            ActiveDownloadStatus.QUEUED -> subtitle
+                .removePrefix("Queued · ")
+                .removePrefix("Queued • ")
+                .ifBlank { "Waiting to start" }
+            ActiveDownloadStatus.PAUSED -> "Paused"
+            ActiveDownloadStatus.INSTALLING -> subtitle.ifBlank { "Installing…" }
+            ActiveDownloadStatus.ERROR -> errorMessage?.takeIf { it.isNotBlank() } ?: "Download failed"
+            ActiveDownloadStatus.DOWNLOADING -> "Downloading…"
+        }
+
     val pillTitle: String
         get() = when (status) {
             ActiveDownloadStatus.READY_TO_INSTALL -> "Ready to install"
-            ActiveDownloadStatus.QUEUED -> "Queued ($fileName)"
-            ActiveDownloadStatus.PAUSED -> "Paused ($fileName)"
-            ActiveDownloadStatus.INSTALLING -> "Installing $fileName"
-            ActiveDownloadStatus.ERROR -> "Failed ($fileName)"
-            ActiveDownloadStatus.DOWNLOADING -> "Downloading $fileName"
+            ActiveDownloadStatus.QUEUED -> "Queued ($pillName)"
+            ActiveDownloadStatus.PAUSED -> "Paused ($pillName)"
+            ActiveDownloadStatus.INSTALLING -> "Installing $pillName"
+            ActiveDownloadStatus.ERROR -> "Failed ($pillName)"
+            ActiveDownloadStatus.DOWNLOADING -> "Downloading $pillName"
         }
 }
 
