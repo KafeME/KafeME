@@ -144,6 +144,27 @@ fun FloatingNavBar(
         return
     }
 
+    val navTabs = listOf(
+        Triple(MainTab.HOME, stringResource(R.string.nav_home), Icons.Rounded.Apps to "nav_tab_home"),
+        Triple(MainTab.SETTINGS, stringResource(R.string.nav_settings), Icons.Outlined.Settings to "nav_tab_settings"),
+        Triple(MainTab.STORE, stringResource(R.string.nav_store), Icons.Rounded.Storefront to "nav_tab_store")
+    )
+    val activeIndex = navTabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0)
+    val indicatorPos = remember { Animatable(activeIndex.toFloat()) }
+    LaunchedEffect(activeIndex) {
+        indicatorPos.animateTo(
+            targetValue = activeIndex.toFloat(),
+            animationSpec = spring(
+                dampingRatio = 0.90f,
+                stiffness = 420f
+            )
+        )
+    }
+    val clampedPos = indicatorPos.value.coerceIn(0f, navTabs.lastIndex.toFloat())
+    val navDensity = LocalDensity.current
+    val navPad = 6.dp
+    val navGap = 5.dp
+
     Surface(
         modifier = modifier
             .navigationBarsPadding()
@@ -158,38 +179,47 @@ fun FloatingNavBar(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = navPad, vertical = navPad)
         ) {
-            FloatingNavPillItem(
-                label = stringResource(R.string.nav_home),
-                icon = Icons.Rounded.Apps,
-                selected = selectedTab == MainTab.HOME,
-                onClick = { onSelectTab(MainTab.HOME) },
-                testTag = "nav_tab_home",
-                modifier = Modifier.weight(1f)
-            )
-            FloatingNavPillItem(
-                label = stringResource(R.string.nav_settings),
-                icon = Icons.Outlined.Settings,
-                selected = selectedTab == MainTab.SETTINGS,
-                onClick = { onSelectTab(MainTab.SETTINGS) },
-                testTag = "nav_tab_settings",
-                showBadge = showSettingsBadge,
-                modifier = Modifier.weight(1f)
-            )
-            FloatingNavPillItem(
-                label = stringResource(R.string.nav_store),
-                icon = Icons.Rounded.Storefront,
-                selected = selectedTab == MainTab.STORE,
-                onClick = { onSelectTab(MainTab.STORE) },
-                testTag = "nav_tab_store",
-                modifier = Modifier.weight(1f)
-            )
+            val totalGap = navGap * (navTabs.size - 1)
+            val slotWidth = ((maxWidth - totalGap) / navTabs.size).coerceAtLeast(1.dp)
+            val stepPx = with(navDensity) { (slotWidth + navGap).toPx() }
+            val indicatorOffsetX = (clampedPos * stepPx).roundToInt()
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(
+                    width = 1.2.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                ),
+                modifier = Modifier
+                    .offset { IntOffset(x = indicatorOffsetX, y = 0) }
+                    .width(slotWidth)
+                    .height(60.dp)
+            ) {}
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(navGap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                navTabs.forEachIndexed { idx, (tab, label, iconAndTag) ->
+                    FloatingNavPillItem(
+                        label = label,
+                        icon = iconAndTag.first,
+                        selected = idx == activeIndex,
+                        selectionProgress = (1f - abs(clampedPos - idx.toFloat())).coerceIn(0f, 1f),
+                        onClick = { onSelectTab(tab) },
+                        testTag = iconAndTag.second,
+                        showBadge = showSettingsBadge && tab == MainTab.SETTINGS,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
     }
 }
@@ -293,34 +323,40 @@ private fun SwiftUiLiquidGlassTabBar(
             lensPos.animateTo(
                 targetValue = activeIndex.toFloat(),
                 animationSpec = spring(
-                    dampingRatio = 0.58f,
-                    stiffness = 360f
+                    dampingRatio = 0.92f,
+                    stiffness = 430f
                 )
             )
         }
     }
 
     val currentPos = lensPos.value
+    val visualPos = if (isScrubbing) {
+        currentPos.coerceIn(-0.08f, tabs.lastIndex.toFloat() + 0.08f)
+    } else {
+        currentPos.coerceIn(0f, tabs.lastIndex.toFloat())
+    }
     val liveVelocity = if (isScrubbing) dragSpeed else abs(lensPos.velocity)
-    val speedFactor = (liveVelocity / 7.2f).coerceIn(0f, 1f)
-    val isDropletEngaged = !isSearchActive && (isScrubbing || isHolding || abs(currentPos - activeIndex.toFloat()) > 0.025f)
+    val speedFactor = (liveVelocity / 8.5f).coerceIn(0f, 1f)
+    val isDropletEngaged = !isSearchActive && (isScrubbing || isHolding || abs(visualPos - activeIndex.toFloat()) > 0.025f)
 
     // Native SwiftUI 26/27 Liquid Glass droplet lens physics:
     // - At rest: crisp translucent inner selection pill inside the dock
-    // - While held, scrubbed, or gliding: blooms outward past dock edges into a clear magnifying droplet
+    // - While held, scrubbed, or gliding: blooms smoothly into a clear magnifying droplet
+    //   without overshooting outside the dock edges.
     val dropletScaleX by animateFloatAsState(
-        targetValue = if (isDropletEngaged) 1.055f + speedFactor * 0.12f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+        targetValue = if (isDropletEngaged) 1.025f + speedFactor * 0.045f else 1f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
         label = "swiftui_tab_droplet_sx"
     )
     val dropletScaleY by animateFloatAsState(
-        targetValue = if (isDropletEngaged) 1.24f - speedFactor * 0.06f else 1f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
+        targetValue = if (isDropletEngaged) 1.15f - speedFactor * 0.03f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "swiftui_tab_droplet_sy"
     )
     val dropletClarity by animateFloatAsState(
         targetValue = if (isDropletEngaged) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 440f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 440f),
         label = "swiftui_tab_droplet_clarity"
     )
 
@@ -401,8 +437,8 @@ private fun SwiftUiLiquidGlassTabBar(
                                                         lensPos.animateTo(
                                                             targetValue = snapped.toFloat(),
                                                             animationSpec = spring(
-                                                                dampingRatio = 0.56f,
-                                                                stiffness = 360f
+                                                                dampingRatio = 0.92f,
+                                                                stiffness = 430f
                                                             )
                                                         )
                                                     }
@@ -421,11 +457,12 @@ private fun SwiftUiLiquidGlassTabBar(
                                                 dragSpeed = (abs(stepDx) / slotWidthPx) * 28f
 
                                                 val rawIndex = ((change.position.x - dockSidePadPx) / slotWidthPx) - 0.5f
-                                                // Soft SwiftUI rubber-band resistance past outer tabs
+                                                // Tight rubber-band resistance past outer tabs so the glass pill stays in dock
                                                 val clamped = when {
-                                                    rawIndex < 0f -> rawIndex * 0.20f
+                                                    rawIndex < 0f -> (rawIndex * 0.12f).coerceAtLeast(-0.08f)
                                                     rawIndex > tabs.lastIndex.toFloat() ->
-                                                        tabs.lastIndex.toFloat() + (rawIndex - tabs.lastIndex.toFloat()) * 0.20f
+                                                        (tabs.lastIndex.toFloat() + (rawIndex - tabs.lastIndex.toFloat()) * 0.12f)
+                                                            .coerceAtMost(tabs.lastIndex.toFloat() + 0.08f)
                                                     else -> rawIndex
                                                 }
                                                 coroutineScope.launch {
@@ -482,7 +519,7 @@ private fun SwiftUiLiquidGlassTabBar(
                 // Layer 2: Unclipped SwiftUI 26/27 Liquid Glass Selection Pill -> Protruding Droplet Lens
                 if (searchMorph < 0.85f) {
                     val lensAlpha = (1f - searchMorph * 1.4f).coerceIn(0f, 1f)
-                    val lensLeftPx = (dockSidePadPx + slotWidthPx * currentPos).roundToInt()
+                    val lensLeftPx = (dockSidePadPx + slotWidthPx * visualPos).roundToInt()
 
                     Box(
                         modifier = Modifier
@@ -611,7 +648,7 @@ private fun SwiftUiLiquidGlassTabBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         tabs.forEach { entry ->
-                            val proximity = (1f - abs(currentPos - entry.index.toFloat())).coerceIn(0f, 1f)
+                            val proximity = (1f - abs(visualPos - entry.index.toFloat())).coerceIn(0f, 1f)
                             SwiftUiTabItem(
                                 label = entry.label,
                                 icon = entry.icon,
@@ -973,42 +1010,19 @@ private fun FloatingNavPillItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    selectionProgress: Float,
     onClick: () -> Unit,
     testTag: String,
     showBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            Color.Transparent
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "nav_pill_bg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "nav_pill_border"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        label = "nav_pill_fg"
+    val contentColor = lerp(
+        MaterialTheme.colorScheme.onSurfaceVariant,
+        MaterialTheme.colorScheme.onPrimaryContainer,
+        selectionProgress.coerceIn(0f, 1f)
     )
 
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        border = if (selected) BorderStroke(1.2.dp, borderColor) else null,
+    Box(
         modifier = modifier
             .testTag(testTag)
             .defaultMinSize(minHeight = 60.dp)
@@ -1016,8 +1030,10 @@ private fun FloatingNavPillItem(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = true),
+                role = Role.Tab,
                 onClick = onClick
-            )
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1044,7 +1060,7 @@ private fun FloatingNavPillItem(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (selected || selectionProgress > 0.5f) FontWeight.SemiBold else FontWeight.Medium
                 ),
                 color = contentColor,
                 maxLines = 1,
