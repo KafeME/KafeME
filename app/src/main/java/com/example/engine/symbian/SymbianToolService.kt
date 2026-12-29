@@ -161,8 +161,7 @@ class SymbianToolService : Service() {
         // conf_->device to 0 and wipes machine_uid.
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val fwCode = codes.firstOrNull {
-            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
-                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+            profile.matchesFirmwareCode(it)
         } ?: if (profile == SymbianDeviceProfile.N95) {
             codes.firstOrNull() ?: profile.firmwarePrefix
         } else {
@@ -200,8 +199,7 @@ class SymbianToolService : Service() {
 
         val codes = runCatching { Emulator.getDeviceFirmwareCodes() }.getOrNull().orEmpty()
         val fwCode = codes.firstOrNull {
-            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
-                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+            profile.matchesFirmwareCode(it)
         } ?: profile.firmwarePrefix
 
         return Bundle().apply {

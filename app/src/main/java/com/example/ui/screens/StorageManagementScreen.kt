@@ -268,7 +268,7 @@ fun StorageManagementScreen(
                             val ok = if (kind == StoredFolderKind.SOUND_BANKS) {
                                 onDeleteSoundBank(entry.file.name)
                             } else {
-                                withContext(Dispatchers.IO) { entry.file.delete() }
+                                withContext(Dispatchers.IO) { entry.file.deleteRecursively() }
                             }
                             if (ok) {
                                 refreshNonce++
@@ -293,6 +293,9 @@ fun StorageManagementScreen(
                             withContext(Dispatchers.IO) {
                                 items.mapNotNull { it.deviceProfile }.forEach { profile ->
                                     deleteDeviceRomFiles(context, profile)
+                                }
+                                items.mapNotNull { it.file }.forEach { f ->
+                                    f.deleteRecursively()
                                 }
                             }
                             refreshNonce++
@@ -563,6 +566,31 @@ fun StorageManagementScreen(
                             bytes = snapshot?.tempBytes ?: 0L,
                             onClear = { clearAction("temp", "Temporary files") },
                             testTag = "cache_clear_temp"
+                        )
+                        val totalCacheBytes = (snapshot?.networkCacheBytes ?: 0L) +
+                            (snapshot?.updateCacheBytes ?: 0L) +
+                            (snapshot?.tempBytes ?: 0L)
+                        StorageCacheCard(
+                            icon = Icons.Rounded.DeleteSweep,
+                            iconTint = CacheClearRose,
+                            title = "Clear all caches",
+                            description = "Every cache listed above",
+                            bytes = totalCacheBytes,
+                            onClear = {
+                                scope.launch {
+                                    val freed = withContext(Dispatchers.IO) {
+                                        clearCacheCategory(context, "network", games) +
+                                            clearCacheCategory(context, "updates", games) +
+                                            clearCacheCategory(context, "temp", games)
+                                    }
+                                    refreshNonce++
+                                    onShowMessage(
+                                        if (freed > 0L) "Cleared all caches (${formatStorageBytes(freed)})"
+                                        else "Caches are already empty"
+                                    )
+                                }
+                            },
+                            testTag = "cache_clear_all"
                         )
                     }
                 }
@@ -1522,26 +1550,88 @@ private fun loadFolderEntries(
     }
     StoredFolderKind.DEVICE_ROMS -> {
         val root = SymbianDeviceManager.getRootDir(context)
-        SymbianDeviceProfile.entries.mapNotNull { profile ->
-            val size = measureDeviceRomSize(root, profile)
+        val storageDir = resolveEka2l1StorageDir(root)
+        val searchRoots = buildSet {
+            add(File(storageDir, "roms").absolutePath)
+            add(File(storageDir, "drives/z").absolutePath)
+            add(File(root, "roms").absolutePath)
+            add(File(root, "drives/z").absolutePath)
+        }.map(::File)
+        val matchedPaths = HashSet<String>()
+        val results = ArrayList<StorageListEntry>()
+
+        SymbianDeviceProfile.entries.forEach { profile ->
+            val size = measureDeviceRomSize(root, profile, matchedPaths)
             val installed = SymbianDeviceManager.isDeviceInstalled(context, profile) || size > 0L
-            if (!installed) return@mapNotNull null
+            if (!installed) return@forEach
             // Explicit user-requested icons: landscape phone icon for N95, portrait phone icon for E71
             val deviceIcon = if (profile == SymbianDeviceProfile.N95) {
                 Icons.Rounded.StayCurrentLandscape
             } else {
                 Icons.Rounded.StayCurrentPortrait
             }
-            StorageListEntry(
-                id = "device_${profile.id}",
-                title = profile.shortName,
-                subtitle = "${profile.firmwarePrefix} • Symbian S60v3 firmware ROM",
-                detailLine = formatStorageBytes(if (size > 0L) size else profile.totalBytes),
-                sizeBytes = size,
-                fallbackIcon = deviceIcon,
-                deviceProfile = profile
+            results.add(
+                StorageListEntry(
+                    id = "device_${profile.id}",
+                    title = profile.shortName,
+                    subtitle = "${profile.firmwarePrefix} • Symbian S60v3 firmware ROM",
+                    detailLine = formatStorageBytes(if (size > 0L) size else profile.totalBytes),
+                    sizeBytes = size,
+                    fallbackIcon = deviceIcon,
+                    deviceProfile = profile
+                )
             )
         }
+
+        // Fallback: surface any unmatched ROM files/folders contributing to Device ROMs total so the
+        // folder view never appears empty when Device ROMs reports storage used.
+        val seenExtra = HashSet<String>()
+        searchRoots.forEach { dir ->
+            dir.listFiles()
+                ?.filter { it.absolutePath !in matchedPaths && seenExtra.add(it.absolutePath) }
+                ?.forEach { f ->
+                    val sz = directorySize(f)
+                    if (sz > 0L) {
+                        results.add(
+                            StorageListEntry(
+                                id = "device_extra_${f.absolutePath.hashCode()}",
+                                title = f.name,
+                                subtitle = "Symbian S60v3 firmware ROM",
+                                detailLine = formatStorageBytes(sz),
+                                sizeBytes = sz,
+                                fallbackIcon = Icons.Rounded.StayCurrentPortrait,
+                                file = f
+                            )
+                        )
+                    }
+                }
+        }
+        val fwCacheDir = File(root, "firmware_cache")
+        fwCacheDir.listFiles()
+            ?.filter {
+                it.isFile &&
+                    !it.name.endsWith(".part") &&
+                    !it.name.endsWith(".tmp") &&
+                    it.absolutePath !in matchedPaths &&
+                    seenExtra.add(it.absolutePath)
+            }
+            ?.forEach { f ->
+                val sz = f.length()
+                if (sz > 0L) {
+                    results.add(
+                        StorageListEntry(
+                            id = "device_extra_${f.absolutePath.hashCode()}",
+                            title = f.name,
+                            subtitle = "Cached Symbian firmware file",
+                            detailLine = formatStorageBytes(sz),
+                            sizeBytes = sz,
+                            fallbackIcon = Icons.Rounded.StayCurrentPortrait,
+                            file = f
+                        )
+                    )
+                }
+            }
+        results
     }
     StoredFolderKind.SOUND_BANKS -> {
         File(context.filesDir, "j2me/soundbanks")
@@ -1562,7 +1652,11 @@ private fun loadFolderEntries(
     }
 }
 
-private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Long {
+private fun measureDeviceRomSize(
+    root: File,
+    profile: SymbianDeviceProfile,
+    matchedPathsOut: MutableSet<String>? = null
+): Long {
     var total = 0L
     val storageDir = resolveEka2l1StorageDir(root)
     val cacheDir = if (profile == SymbianDeviceProfile.E71) {
@@ -1571,18 +1665,24 @@ private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Lon
         File(root, "firmware_cache")
     }
     if (profile == SymbianDeviceProfile.E71) {
-        total += directorySize(cacheDir) - tempPartFilesSize(cacheDir)
+        cacheDir.listFiles()
+            ?.filter { !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
+            ?.forEach { f ->
+                val sz = directorySize(f) - tempPartFilesSize(f)
+                if (sz > 0L) {
+                    matchedPathsOut?.add(f.absolutePath)
+                    total += sz
+                }
+            }
     } else {
         cacheDir.listFiles()
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tmp") }
-            ?.forEach { total += it.length() }
+            ?.forEach { f ->
+                matchedPathsOut?.add(f.absolutePath)
+                total += f.length()
+            }
     }
-    val matchesProfile: (File) -> Boolean = { f ->
-        val n = f.name.lowercase(Locale.US)
-        n.contains(profile.firmwarePrefix.lowercase(Locale.US)) ||
-            n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
-            n.contains(profile.nameToken.lowercase(Locale.US))
-    }
+    val matchesProfile: (File) -> Boolean = { f -> profile.matchesFirmwareCode(f.name) }
     val searchRoots = buildSet {
         add(File(storageDir, "roms").absolutePath)
         add(File(storageDir, "drives/z").absolutePath)
@@ -1590,7 +1690,10 @@ private fun measureDeviceRomSize(root: File, profile: SymbianDeviceProfile): Lon
         add(File(root, "drives/z").absolutePath)
     }.map(::File)
     searchRoots.forEach { dir ->
-        dir.listFiles()?.filter(matchesProfile)?.forEach { total += directorySize(it) }
+        dir.listFiles()?.filter(matchesProfile)?.forEach { f ->
+            matchedPathsOut?.add(f.absolutePath)
+            total += directorySize(f)
+        }
     }
     return total.coerceAtLeast(0L)
 }
@@ -1604,12 +1707,7 @@ private fun deleteDeviceRomFiles(context: Context, profile: SymbianDeviceProfile
     } else {
         File(root, "firmware_cache").listFiles()?.filter { it.isFile }?.forEach { it.delete() }
     }
-    val matchesProfile: (File) -> Boolean = { f ->
-        val n = f.name.lowercase(Locale.US)
-        n.contains(profile.firmwarePrefix.lowercase(Locale.US)) ||
-            n.contains(profile.altFirmwarePrefix.lowercase(Locale.US)) ||
-            n.contains(profile.nameToken.lowercase(Locale.US))
-    }
+    val matchesProfile: (File) -> Boolean = { f -> profile.matchesFirmwareCode(f.name) }
     val searchRoots = buildSet {
         add(File(storageDir, "roms").absolutePath)
         add(File(storageDir, "drives/z").absolutePath)

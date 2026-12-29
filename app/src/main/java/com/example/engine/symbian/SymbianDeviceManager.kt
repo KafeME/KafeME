@@ -49,7 +49,8 @@ enum class SymbianDeviceProfile(
     val nameToken: String,
     val markerFileName: String,
     val totalBytes: Long,
-    val sizeLabel: String
+    val sizeLabel: String,
+    val extraFirmwarePrefixes: List<String> = emptyList()
 ) {
     N95(
         id = "n95",
@@ -60,7 +61,8 @@ enum class SymbianDeviceProfile(
         nameToken = "N95",
         markerFileName = "n95_installed.flag",
         totalBytes = SymbianDeviceManager.TOTAL_N95_BYTES,
-        sizeLabel = "153.3 MB"
+        sizeLabel = "153.3 MB",
+        extraFirmwarePrefixes = listOf("RM-320", "RM-245", "RM-321")
     ),
     E71(
         id = "e71",
@@ -71,8 +73,21 @@ enum class SymbianDeviceProfile(
         nameToken = "E71",
         markerFileName = "e71_installed.flag",
         totalBytes = SymbianDeviceManager.TOTAL_E71_BYTES,
-        sizeLabel = "105.4 MB"
-    )
+        sizeLabel = "105.4 MB",
+        extraFirmwarePrefixes = listOf("RM-407", "RM-493")
+    );
+
+    fun allMatchTokens(): List<String> =
+        listOf(firmwarePrefix, altFirmwarePrefix) + extraFirmwarePrefixes + listOf(nameToken)
+
+    fun matchesFirmwareCode(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val norm = raw.lowercase(java.util.Locale.US).replace("-", "").replace("_", "")
+        return allMatchTokens().any { token ->
+            val t = token.lowercase(java.util.Locale.US).replace("-", "").replace("_", "")
+            norm.contains(t)
+        }
+    }
 }
 
 data class SymbianRomDownloadState(
@@ -600,8 +615,7 @@ object SymbianDeviceManager {
 
         if (entries.isEmpty()) return null
         return entries.indexOfFirst { (fw, _, _) ->
-            fw.contains(profile.firmwarePrefix, ignoreCase = true) ||
-                fw.contains(profile.altFirmwarePrefix, ignoreCase = true)
+            profile.matchesFirmwareCode(fw)
         }.takeIf { it >= 0 }
             ?: entries.indexOfFirst { (_, model, _) ->
                 model.contains(profile.nameToken, ignoreCase = true)
@@ -663,8 +677,7 @@ object SymbianDeviceManager {
             throw IllegalStateException("${profile.shortName} Symbian ROM is not installed.")
         }
         val idx = codes.indexOfFirst {
-            it.contains(profile.firmwarePrefix, ignoreCase = true) ||
-                it.contains(profile.altFirmwarePrefix, ignoreCase = true)
+            profile.matchesFirmwareCode(it)
         }
             .takeIf { it >= 0 }
             ?: names.indexOfFirst { it.contains(profile.nameToken, ignoreCase = true) }.takeIf { it >= 0 }
