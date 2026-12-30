@@ -398,6 +398,17 @@ private fun KafeMEApp(
                     precomputedSnapshot = storageSnapshot,
                     onRefreshSnapshot = { viewModel.refreshStorageSnapshot(games) },
                     progressiveBlurEnabled = settings.effectiveProgressiveBlur,
+                    useCustomFilePicker = settings.customFilePicker,
+                    onOpenCustomFilePicker = { activeFilePickerRequest = it },
+                    onLaunchSymbianDevice = { profile ->
+                        context.startActivity(
+                            com.example.ui.screens.SymbianEmulatorActivity.createDeviceIntent(
+                                context = context,
+                                profile = profile,
+                                settings = settings
+                            )
+                        )
+                    },
                     onDeleteGames = viewModel::deleteGames,
                     onDeleteSoundBank = viewModel::deleteSoundBank,
                     onShowMessage = { msg ->

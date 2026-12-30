@@ -730,6 +730,70 @@ object SymbianDeviceManager {
         }
     }
 
+    /**
+     * Returns true strictly for beta builds (`versionName` contains "beta", e.g. `1.0.24-beta.5`).
+     */
+    fun isBetaBuild(): Boolean =
+        com.example.BuildConfig.VERSION_NAME.contains("beta", ignoreCase = true)
+
+    /**
+     * Beta-only helper: imports a user-selected file into the target Symbian device.
+     * - Symbian packages (`.sis`, `.sisx`, `.n-gage`, `.ngage`) are installed directly via
+     *   the isolated `:symbian_tool` service.
+     * - Any other file (`.jar`, `.jad`, media, archives, documents, etc.) is copied into
+     *   `eka2l1/data/drives/e/Imports/` (virtual Memory Card E:\Imports\).
+     */
+    suspend fun importFileToDevice(
+        context: Context,
+        uri: android.net.Uri,
+        profile: SymbianDeviceProfile
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val resolver = appCtx.contentResolver
+            val rawName = if (uri.scheme == "file") {
+                uri.lastPathSegment?.substringAfterLast('/')
+            } else {
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }?.takeIf { it.isNotBlank() } ?: "imported_file"
+
+            val safeName = rawName.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifBlank { "imported_file" }
+            if (isSymbianFileName(safeName)) {
+                val stagingDir = File(appCtx.cacheDir, "symbian_beta_import").apply { mkdirs() }
+                val tempPkg = File(stagingDir, safeName)
+                try {
+                    resolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(tempPkg).use { output -> input.copyTo(output) }
+                    } ?: error("Unable to open selected file")
+                    if (tempPkg.length() == 0L) error("Selected file is empty")
+                    val fallbackTitle = safeName.substringBeforeLast('.').ifBlank { safeName }
+                    val outcome = installGamePackage(appCtx, tempPkg, fallbackTitle, profile).getOrThrow()
+                    "Installed ${outcome.appName} on ${profile.shortName}"
+                } finally {
+                    tempPkg.delete()
+                }
+            } else {
+                val importsDir = File(getRootDir(appCtx), "data/drives/e/Imports").apply { mkdirs() }
+                var target = File(importsDir, safeName)
+                if (target.exists()) {
+                    val base = safeName.substringBeforeLast('.', safeName)
+                    val ext = safeName.substringAfterLast('.', "").let { if (it.isNotEmpty() && safeName.contains('.')) ".$it" else "" }
+                    var idx = 1
+                    while (target.exists() && idx < 1000) {
+                        target = File(importsDir, "${base}_$idx$ext")
+                        idx++
+                    }
+                }
+                resolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                } ?: error("Unable to open selected file")
+                "Imported ${target.name} to ${profile.shortName} (E:\\Imports\\)"
+            }
+        }
+    }
+
     private val toolMutex = Mutex()
 
     private class ToolProcessDiedException(message: String) : IllegalStateException(message)

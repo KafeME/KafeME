@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.StatFs
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -53,17 +55,20 @@ import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -181,6 +186,9 @@ fun StorageManagementScreen(
     precomputedSnapshot: StorageSnapshot? = null,
     onRefreshSnapshot: () -> Unit = {},
     progressiveBlurEnabled: Boolean,
+    useCustomFilePicker: Boolean = true,
+    onOpenCustomFilePicker: ((FilePickerRequest) -> Unit)? = null,
+    onLaunchSymbianDevice: ((SymbianDeviceProfile) -> Unit)? = null,
     onDeleteGames: (List<J2meGame>) -> Unit,
     onDeleteSoundBank: suspend (String) -> Boolean,
     onShowMessage: (String) -> Unit,
@@ -200,6 +208,59 @@ fun StorageManagementScreen(
 
     var activeFolder by remember { mutableStateOf<StoredFolderKind?>(null) }
     var folderEntries by remember { mutableStateOf<List<StorageListEntry>>(emptyList()) }
+    var pendingImportProfile by remember { mutableStateOf<SymbianDeviceProfile?>(null) }
+    var importingProfileId by remember { mutableStateOf<String?>(null) }
+    val isBetaDeviceToolsEnabled = remember { SymbianDeviceManager.isBetaBuild() }
+
+    val handleImportUri: (android.net.Uri, SymbianDeviceProfile) -> Unit = { uri, profile ->
+        if (importingProfileId == null) {
+            importingProfileId = profile.id
+            onShowMessage("Importing to ${profile.shortName}…")
+            scope.launch {
+                val res = SymbianDeviceManager.importFileToDevice(context, uri, profile)
+                importingProfileId = null
+                res.onSuccess { msg ->
+                    refreshNonce++
+                    onShowMessage(msg)
+                }.onFailure { err ->
+                    onShowMessage("Import failed: ${err.message ?: "Unknown error"}")
+                }
+            }
+        }
+    }
+
+    val systemDeviceImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val profile = pendingImportProfile
+        pendingImportProfile = null
+        if (uri != null && profile != null) {
+            handleImportUri(uri, profile)
+        }
+    }
+
+    val openDeviceImportPicker: (SymbianDeviceProfile) -> Unit = { profile ->
+        if (importingProfileId == null) {
+            pendingImportProfile = profile
+            if (useCustomFilePicker && onOpenCustomFilePicker != null) {
+                onOpenCustomFilePicker(
+                    FilePickerRequest(
+                        extensions = emptyList(),
+                        subtitle = "All files · .sis · .sisx · .jar · media",
+                        onUseSystemPicker = {
+                            systemDeviceImportLauncher.launch(arrayOf("*/*"))
+                        },
+                        onFilePicked = { uri ->
+                            pendingImportProfile = null
+                            handleImportUri(uri, profile)
+                        }
+                    )
+                )
+            } else {
+                systemDeviceImportLauncher.launch(arrayOf("*/*"))
+            }
+        }
+    }
 
     BackHandler {
         if (activeFolder != null) {
@@ -256,6 +317,10 @@ fun StorageManagementScreen(
             kind = kind,
             entries = folderEntries,
             progressiveBlurEnabled = progressiveBlurEnabled,
+            isBetaDeviceToolsEnabled = isBetaDeviceToolsEnabled,
+            importingProfileId = importingProfileId,
+            onImportToDevice = openDeviceImportPicker,
+            onLaunchDevice = onLaunchSymbianDevice,
             onDeleteSingle = { entry ->
                 scope.launch {
                     when {
@@ -663,6 +728,10 @@ private fun StorageFolderFullPage(
     kind: StoredFolderKind,
     entries: List<StorageListEntry>,
     progressiveBlurEnabled: Boolean,
+    isBetaDeviceToolsEnabled: Boolean = false,
+    importingProfileId: String? = null,
+    onImportToDevice: (SymbianDeviceProfile) -> Unit = {},
+    onLaunchDevice: ((SymbianDeviceProfile) -> Unit)? = null,
     onDeleteSingle: (StorageListEntry) -> Unit,
     onDeleteAll: (List<StorageListEntry>) -> Unit,
     onClose: () -> Unit,
@@ -946,10 +1015,20 @@ private fun StorageFolderFullPage(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 row.forEach { entry ->
+                                    val deviceProfile = entry.deviceProfile
+                                    val enableBetaDeviceActions = isBetaDeviceToolsEnabled && deviceProfile != null
                                     Box(modifier = Modifier.weight(1f)) {
                                         StorageFolderEntryCard(
                                             entry = entry,
                                             isDark = isDark,
+                                            showBetaDeviceActions = enableBetaDeviceActions,
+                                            isImporting = enableBetaDeviceActions && importingProfileId == deviceProfile.id,
+                                            onOpenDevice = if (enableBetaDeviceActions && onLaunchDevice != null) {
+                                                { onLaunchDevice(deviceProfile) }
+                                            } else null,
+                                            onImportClick = if (enableBetaDeviceActions) {
+                                                { onImportToDevice(deviceProfile) }
+                                            } else null,
                                             onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
                                         )
                                     }
@@ -961,9 +1040,19 @@ private fun StorageFolderFullPage(
                         }
                     } else {
                         items(sortedAndFiltered, key = { it.id }) { entry ->
+                            val deviceProfile = entry.deviceProfile
+                            val enableBetaDeviceActions = isBetaDeviceToolsEnabled && deviceProfile != null
                             StorageFolderEntryCard(
                                 entry = entry,
                                 isDark = isDark,
+                                showBetaDeviceActions = enableBetaDeviceActions,
+                                isImporting = enableBetaDeviceActions && importingProfileId == deviceProfile.id,
+                                onOpenDevice = if (enableBetaDeviceActions && onLaunchDevice != null) {
+                                    { onLaunchDevice(deviceProfile) }
+                                } else null,
+                                onImportClick = if (enableBetaDeviceActions) {
+                                    { onImportToDevice(deviceProfile) }
+                                } else null,
                                 onDeleteClick = { confirmAction = DeleteConfirmAction.SingleItem(entry) }
                             )
                         }
@@ -1088,6 +1177,10 @@ private fun StorageFolderFullPage(
 private fun StorageFolderEntryCard(
     entry: StorageListEntry,
     isDark: Boolean,
+    showBetaDeviceActions: Boolean = false,
+    isImporting: Boolean = false,
+    onOpenDevice: (() -> Unit)? = null,
+    onImportClick: (() -> Unit)? = null,
     onDeleteClick: () -> Unit
 ) {
     val iconBitmap = remember(entry.iconPath) {
@@ -1100,14 +1193,24 @@ private fun StorageFolderEntryCard(
     AdaptiveAppCard(
         shape = RoundedCornerShape(22.dp),
         containerColor = if (isDark) Color(0xFF111017) else MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (showBetaDeviceActions && onOpenDevice != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(onClick = onOpenDevice)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -1161,18 +1264,59 @@ private fun StorageFolderEntryCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(
-                onClick = onDeleteClick,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("btn_delete_${entry.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete ${entry.title}",
-                    tint = CacheClearRose,
-                    modifier = Modifier.size(21.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showBetaDeviceActions && onImportClick != null) {
+                    IconButton(
+                        onClick = onImportClick,
+                        enabled = !isImporting,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("btn_import_device_${entry.id}")
+                    ) {
+                        if (isImporting) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.UploadFile,
+                                contentDescription = "Import file to ${entry.title}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                if (showBetaDeviceActions && onOpenDevice != null) {
+                    IconButton(
+                        onClick = onOpenDevice,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("btn_launch_device_${entry.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Launch ${entry.title}",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("btn_delete_${entry.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete ${entry.title}",
+                        tint = CacheClearRose,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }

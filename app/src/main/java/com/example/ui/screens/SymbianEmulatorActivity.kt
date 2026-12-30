@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -132,11 +133,17 @@ class SymbianEmulatorActivity : ComponentActivity() {
         private const val EXTRA_LANDSCAPE = "symbian_landscape"
         private const val EXTRA_GAME_SHADER = "symbian_game_shader"
         private const val EXTRA_SETTINGS_JSON = "symbian_settings_json"
+        private const val EXTRA_DEVICE_MODE = "symbian_device_mode"
+        private const val EXTRA_DEVICE_PROFILE = "symbian_device_profile"
 
         // Upstream EKA2L1 key_state enum: pressed = 0, released = 1
         private const val EKA_KEY_PRESSED = 0
         private const val EKA_KEY_RELEASED = 1
         private const val PROCESS_EXIT_DELAY_MS = 50L
+
+        // Common Nokia S60v3 system shell UIDs
+        private const val S60_MENU_UID = 0x101F4CD2L
+        private const val S60_STANDBY_UID = 0x102750F0L
 
         fun createIntent(
             context: Context,
@@ -149,6 +156,20 @@ class SymbianEmulatorActivity : ComponentActivity() {
             putExtra(EXTRA_ICON, game.iconLocalPath)
             putExtra(EXTRA_LANDSCAPE, game.resolution.isLandscape)
             putExtra(EXTRA_GAME_SHADER, game.shaderPreset)
+            putExtra(EXTRA_SETTINGS_JSON, settings.toJson())
+        }
+
+        fun createDeviceIntent(
+            context: Context,
+            profile: com.example.engine.symbian.SymbianDeviceProfile,
+            settings: EmulatorSettings = EmulatorSettings()
+        ): Intent = Intent(context, SymbianEmulatorActivity::class.java).apply {
+            putExtra(EXTRA_GAME_ID, 0L)
+            putExtra(EXTRA_UID, 0L)
+            putExtra(EXTRA_TITLE, profile.displayName)
+            putExtra(EXTRA_LANDSCAPE, profile == com.example.engine.symbian.SymbianDeviceProfile.E71)
+            putExtra(EXTRA_DEVICE_MODE, true)
+            putExtra(EXTRA_DEVICE_PROFILE, profile.id)
             putExtra(EXTRA_SETTINGS_JSON, settings.toJson())
         }
     }
@@ -174,6 +195,9 @@ class SymbianEmulatorActivity : ComponentActivity() {
     private var launchError by mutableStateOf<String?>(null)
     private var isLaunching by mutableStateOf(true)
     private var showExitDialog by mutableStateOf(false)
+    private var isDeviceMode by mutableStateOf(false)
+    private var deviceApps by mutableStateOf<List<Pair<Long, String>>>(emptyList())
+    private var showDeviceAppsDialog by mutableStateOf(false)
 
     private var isLandscapeMode = false
 
@@ -185,6 +209,7 @@ class SymbianEmulatorActivity : ComponentActivity() {
         window.navigationBarColor = AndroidColor.BLACK
 
         activeGameId = intent.getLongExtra(EXTRA_GAME_ID, 0L)
+        isDeviceMode = intent.getBooleanExtra(EXTRA_DEVICE_MODE, false)
         val uid = intent.getLongExtra(EXTRA_UID, 0L)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Symbian Game"
         val iconPath = intent.getStringExtra(EXTRA_ICON)
@@ -262,14 +287,76 @@ class SymbianEmulatorActivity : ComponentActivity() {
                     onLoadState = { loadLatestSymbianState() },
                     onRequestExit = {
                         if (launchError != null) finish() else showExitDialog = true
+                    },
+                    isDeviceMode = isDeviceMode,
+                    onOpenDeviceApps = {
+                        refreshDeviceAppsList()
+                        showDeviceAppsDialog = true
                     }
                 )
+
+                if (showDeviceAppsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showDeviceAppsDialog = false },
+                        title = { Text("Device apps (${deviceApps.size})") },
+                        text = {
+                            if (deviceApps.isEmpty()) {
+                                Text("No apps indexed yet. Try again in a moment.")
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(300.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    deviceApps.forEach { (appUid, appName) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    showDeviceAppsDialog = false
+                                                    launchDeviceApp(appUid, appName)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = appName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "0x${appUid.toUInt().toString(16).uppercase()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showDeviceAppsDialog = false }) { Text("Close") }
+                        }
+                    )
+                }
 
                 if (showExitDialog) {
                     AlertDialog(
                         onDismissRequest = { showExitDialog = false },
                         title = { Text("Exit $title?") },
-                        text = { Text("Return to your KafeME library?") },
+                        text = {
+                            Text(
+                                if (isDeviceMode) "Exit Symbian device and return to KafeME?"
+                                else "Return to your KafeME library?"
+                            )
+                        },
                         confirmButton = {
                             TextButton(onClick = {
                                 showExitDialog = false
@@ -447,18 +534,53 @@ class SymbianEmulatorActivity : ComponentActivity() {
         }, "KafeME-SymbianLoad").start()
     }
 
+    private fun refreshDeviceAppsList() {
+        Thread({
+            if (!Emulator.isInitialized()) return@Thread
+            val apps = runCatching {
+                SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
+            }.getOrDefault(emptyMap())
+            val sorted = apps.entries
+                .map { it.key to it.value }
+                .sortedBy { it.second.lowercase() }
+            runOnUiThread { deviceApps = sorted }
+        }, "KafeME-SymbianApps").start()
+    }
+
+    private fun launchDeviceApp(appUid: Long, appName: String) {
+        Thread({
+            try {
+                activeUid = appUid
+                SymbianDeviceManager.applyAppShaderConfig(this, appUid, activeShaderPreset)
+                runCatching { Emulator.updateAppSetting(appUid.toInt()) }
+                Emulator.setScreenParams(AndroidColor.BLACK, 100, 1, 0, "", 0f, true)
+                Emulator.launchApp(appUid.toInt())
+                runOnUiThread {
+                    Toast.makeText(this, "Launched $appName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    Toast.makeText(this, t.message ?: "Failed to launch $appName", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, "KafeME-SymbianAppLaunch").start()
+    }
+
     private fun bootAndLaunchGame(uid: Long, title: String) {
         Thread({
             try {
+                val explicitProfileId = intent.getStringExtra(EXTRA_DEVICE_PROFILE)
                 val isLandscapeGame = intent.getBooleanExtra(EXTRA_LANDSCAPE, false)
-                val deviceProfile = if (isLandscapeGame) {
+                val deviceProfile = explicitProfileId?.let { id ->
+                    com.example.engine.symbian.SymbianDeviceProfile.entries.firstOrNull { it.id == id }
+                } ?: if (isLandscapeGame) {
                     com.example.engine.symbian.SymbianDeviceProfile.E71
                 } else {
                     com.example.engine.symbian.SymbianDeviceProfile.N95
                 }
                 if (!SymbianDeviceManager.isDeviceInstalled(this, deviceProfile)) {
                     runOnUiThread {
-                        launchError = "${deviceProfile.shortName} Symbian ROM is missing. Re-download the game from the Store."
+                        launchError = "${deviceProfile.shortName} Symbian ROM is missing. Re-download it from the Store."
                         isLaunching = true
                     }
                     return@Thread
@@ -481,6 +603,35 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 // Always initialize applist_server before launchApp(), which dereferences
                 // alserv->get_registration(uid) directly without checking AL_INITED.
                 val installedApps = SymbianDeviceManager.parseApps(Emulator.getAppsSafe())
+
+                if (isDeviceMode) {
+                    val sortedApps = installedApps.entries
+                        .map { it.key to it.value }
+                        .sortedBy { it.second.lowercase() }
+                    val shellEntry = installedApps.entries.firstOrNull { it.key == S60_MENU_UID }
+                        ?: installedApps.entries.firstOrNull { it.key == S60_STANDBY_UID }
+                        ?: sortedApps.firstOrNull {
+                            val n = it.second.lowercase()
+                            n == "menu" || n.contains("standby") || n.contains("active idle") || n.contains("file manager")
+                        }?.let { java.util.AbstractMap.SimpleEntry(it.first, it.second) }
+
+                    Emulator.setScreenParams(AndroidColor.BLACK, 100, 1, 0, "", 0f, true)
+                    if (shellEntry != null) {
+                        activeUid = shellEntry.key
+                        runOnUiThread { launchStatus = "Opening ${shellEntry.value}…" }
+                        Emulator.launchApp(shellEntry.key.toInt())
+                    }
+                    Thread.sleep(700L)
+                    runOnUiThread {
+                        deviceApps = sortedApps
+                        isLaunching = false
+                        if (shellEntry == null) {
+                            showDeviceAppsDialog = true
+                        }
+                    }
+                    return@Thread
+                }
+
                 val resolvedUid = if (uid != 0L && uid in installedApps) {
                     uid
                 } else {
@@ -619,7 +770,9 @@ private fun SymbianHeadlessScreen(
     onSelectShaderPreset: (ShaderPreset) -> Unit,
     onSaveState: () -> Unit,
     onLoadState: () -> Unit,
-    onRequestExit: () -> Unit
+    onRequestExit: () -> Unit,
+    isDeviceMode: Boolean = false,
+    onOpenDeviceApps: () -> Unit = {}
 ) {
     var showQuickMenu by remember { mutableStateOf(false) }
     var showKeyboard by remember { mutableStateOf(false) }
@@ -849,6 +1002,11 @@ private fun SymbianHeadlessScreen(
                 anchorIconTint = resolvedTheme.onButton,
                 gameTitle = game.title,
                 activeShaderPreset = activeShaderPreset,
+                isDeviceMode = isDeviceMode,
+                onOpenDeviceApps = {
+                    showQuickMenu = false
+                    onOpenDeviceApps()
+                },
                 onSelectShaderPreset = { preset ->
                     showQuickMenu = false
                     onSelectShaderPreset(preset)
@@ -871,6 +1029,11 @@ private fun SymbianHeadlessScreen(
             SymbianQuickMenuDialog(
                 gameTitle = game.title,
                 activeShaderPreset = activeShaderPreset,
+                isDeviceMode = isDeviceMode,
+                onOpenDeviceApps = {
+                    showQuickMenu = false
+                    onOpenDeviceApps()
+                },
                 onSelectShaderPreset = { preset ->
                     showQuickMenu = false
                     onSelectShaderPreset(preset)
@@ -970,6 +1133,8 @@ private fun LiquidGlassSymbianQuickMenuOverlay(
     anchorIconTint: Color,
     gameTitle: String,
     activeShaderPreset: ShaderPreset,
+    isDeviceMode: Boolean = false,
+    onOpenDeviceApps: () -> Unit = {},
     onSelectShaderPreset: (ShaderPreset) -> Unit,
     onSaveState: () -> Unit,
     onLoadState: () -> Unit,
@@ -1035,8 +1200,8 @@ private fun LiquidGlassSymbianQuickMenuOverlay(
             if (isLandscape) (containerH - 28.dp).coerceIn(240.dp, 340.dp)
             else (containerH - 120.dp).coerceIn(360.dp, 500.dp)
         } else {
-            if (isLandscape) (containerH - 48.dp).coerceIn(220.dp, 300.dp)
-            else 316.dp
+            if (isLandscape) (containerH - 40.dp).coerceIn(220.dp, if (isDeviceMode) 340.dp else 300.dp)
+            else if (isDeviceMode) 368.dp else 316.dp
         }
         val targetCenterX = containerW / 2f
         val targetCenterY = containerH / 2f
@@ -1198,6 +1363,20 @@ private fun LiquidGlassSymbianQuickMenuOverlay(
                                     onClick = { showShaders = false }
                                 )
                             } else {
+                                if (isDeviceMode) {
+                                    LiquidGlassSymbianIconRow(
+                                        icon = Icons.Rounded.GridView,
+                                        label = "Apps",
+                                        tintTop = Color(0xFF5E8BFF),
+                                        tintBottom = Color(0xFF3362E6),
+                                        onClick = onOpenDeviceApps
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 42.dp),
+                                        thickness = 0.65.dp,
+                                        color = dividerColor
+                                    )
+                                }
                                 LiquidGlassSymbianIconRow(
                                     icon = Icons.Rounded.AutoAwesome,
                                     label = "Shader: ${activeShaderPreset.label}",
@@ -1312,6 +1491,8 @@ private fun LiquidGlassSymbianIconRow(
 private fun SymbianQuickMenuDialog(
     gameTitle: String,
     activeShaderPreset: ShaderPreset,
+    isDeviceMode: Boolean = false,
+    onOpenDeviceApps: () -> Unit = {},
     onSelectShaderPreset: (ShaderPreset) -> Unit,
     onSaveState: () -> Unit,
     onLoadState: () -> Unit,
@@ -1341,6 +1522,13 @@ private fun SymbianQuickMenuDialog(
                         )
                     }
                 } else {
+                    if (isDeviceMode) {
+                        SymbianMenuRow(
+                            Icons.Rounded.GridView,
+                            "Apps",
+                            onClick = onOpenDeviceApps
+                        )
+                    }
                     SymbianMenuRow(
                         Icons.Rounded.AutoAwesome,
                         "Shader: ${activeShaderPreset.label}",
