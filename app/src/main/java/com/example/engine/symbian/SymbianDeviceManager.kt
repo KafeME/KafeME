@@ -701,6 +701,50 @@ object SymbianDeviceManager {
     }
 
     /**
+     * Picks the best English language ID supported by the installed Symbian device ROM.
+     * - For package installation (`forPackageInstall = true`), returns `1` (UK English) so
+     *   multi-language `.sis`/`.sisx` installers select English (`.r01`) instead of Chinese.
+     * - For runtime, reads `<storage>/drives/z/<fw>/resource/bootdata/languages.txt` and prefers
+     *   `1` (E71), then APAC English codes `158` (N95 RM-320), `159`, `157`, `129` so built-in
+     *   ROM apps (Menu2, Messages, Maps, Options, Exit) render in English instead of falling back
+     *   to Chinese (`.r30`/`.r31`), which displays as boxes under Latin fallback fonts.
+     */
+    private fun resolvePreferredEnglishLanguage(
+        context: Context,
+        profile: SymbianDeviceProfile,
+        forPackageInstall: Boolean
+    ): Int {
+        if (forPackageInstall) return 1
+        val storageDir = resolveStorageDir(context)
+        val zRoot = File(storageDir, "drives/z")
+        val fwDir = zRoot.listFiles()
+            ?.firstOrNull { it.isDirectory && profile.matchesFirmwareCode(it.name) }
+        val langFile = fwDir?.let { dir ->
+            File(dir, "resource/Bootdata/languages.txt").takeIf { it.exists() }
+                ?: File(dir, "resource/bootdata/languages.txt").takeIf { it.exists() }
+                ?: File(dir, "Resource/Bootdata/languages.txt").takeIf { it.exists() }
+        }
+        val available = langFile?.let { f ->
+            runCatching {
+                val bytes = f.readBytes()
+                val text = if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+                    String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+                } else {
+                    String(bytes, Charsets.UTF_8)
+                }
+                text.lines().mapNotNull { line ->
+                    line.trim().substringBefore(',').trim().toIntOrNull()
+                }.toSet()
+            }.getOrNull()
+        }.orEmpty()
+
+        for (candidate in listOf(1, 158, 159, 157, 129)) {
+            if (candidate in available) return candidate
+        }
+        return if (profile == SymbianDeviceProfile.N95) 158 else 1
+    }
+
+    /**
      * Silently initializes EKA2L1 and boots directly into the target Symbian device (N95 portrait
      * 240×320 or E71 landscape 320×240). Should only be called inside isolated Symbian processes.
      *
@@ -713,27 +757,22 @@ object SymbianDeviceManager {
     fun ensureDeviceSelected(
         context: Context,
         profile: SymbianDeviceProfile = SymbianDeviceProfile.N95,
-        includeSystemApps: Boolean = false
+        includeSystemApps: Boolean = false,
+        forPackageInstall: Boolean = false
     ): Int {
         val appCtx = context.applicationContext
         ensureFallbackFontInstalled(appCtx)
         val configFile = File(getRootDir(appCtx), "config.yml")
-        val prevConfiguredIdx = readConfiguredDeviceIndex(configFile)
         val preIdx = resolveDeviceIndexFromYaml(appCtx, profile)
+        val targetLang = resolvePreferredEnglishLanguage(appCtx, profile, forPackageInstall)
         if (!Emulator.isNativeStarted()) {
             runCatching {
                 val updates = linkedMapOf(
-                    "hide-system-apps" to (!includeSystemApps).toString()
+                    "hide-system-apps" to (!includeSystemApps).toString(),
+                    "language" to targetLang.toString()
                 )
                 if (preIdx != null) {
                     updates["device"] = preIdx.toString()
-                }
-                // Prefer English (ELangEnglish = 1) when unset/-1 or switching devices so
-                // multi-language SIS/SISX installers (like N-Gage 2.0) don't pick Chinese (.r31)
-                // on the RM-320/N95 ROM where Roboto/Latin fallback fonts are active.
-                val currentLang = readYamlValue(configFile, listOf("language"))?.toIntOrNull()
-                if (currentLang == null || currentLang == -1 || (prevConfiguredIdx != null && preIdx != null && prevConfiguredIdx != preIdx)) {
-                    updates["language"] = "1"
                 }
                 upsertYamlKeys(configFile, updates)
             }.onFailure {
@@ -769,6 +808,7 @@ object SymbianDeviceManager {
             Emulator.setCurrentDevice(idx, false)
             Emulator.setCurrentDevice(idx, true)
         }
+        runCatching { Emulator.setLanguage(targetLang) }
         Emulator.loadConfig()
         return idx
     }

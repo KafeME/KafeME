@@ -219,7 +219,11 @@ class SymbianToolService : Service() {
         }
 
         // Runs in a fresh process AFTER target device is on disk so stage_two() + os_thread start cleanly.
-        SymbianDeviceManager.ensureDeviceSelected(applicationContext, profile)
+        SymbianDeviceManager.ensureDeviceSelected(
+            context = applicationContext,
+            profile = profile,
+            forPackageInstall = true
+        )
 
         // IMPORTANT: Do NOT call Emulator.getAppsSafe() before installing!
         // Upstream applist_server::get_registerations() sets AL_INITED on first call and caches
