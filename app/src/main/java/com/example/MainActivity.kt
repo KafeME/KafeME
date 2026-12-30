@@ -562,7 +562,11 @@ private fun KafeMEApp(
                                 settingsSearchExpanded = expanded
                                 if (!expanded) settingsSearchQuery = ""
                             },
-                            onOpenCustomizeControls = { viewModel.openControlCustomizer(landscape = false) },
+                            onOpenCustomizeControls = {
+                                viewModel.openControlCustomizer(
+                                    landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                                )
+                            },
                             onOpenSubPage = viewModel::openSettingsSubPage,
                             onToggleProgressiveBlur = viewModel::setProgressiveBlur,
                             onToggleHaptics = viewModel::setHapticFeedback,

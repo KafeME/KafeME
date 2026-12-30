@@ -40,7 +40,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -467,150 +469,176 @@ fun StorageManagementScreen(
             }
         }
 
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .widthIn(max = if (isWideStorage) 980.dp else 620.dp)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = topContentPadding + 8.dp,
-                    bottom = 36.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+        val summaryCardContent: @Composable () -> Unit = {
+            val data = snapshot
+            AdaptiveAppCard(
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Hero summary card with vertical bottom-to-top animated bar
-                item(key = "storage_summary_card") {
-                    val data = snapshot
-                    AdaptiveAppCard(
-                        shape = RoundedCornerShape(28.dp),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isWideStorage) 14.dp else 20.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.10f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (isWideStorage) 14.dp else 20.dp)
+                                .padding(vertical = if (isWideStorage) 12.dp else 18.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.10f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = if (isWideStorage) 14.dp else 18.dp, horizontal = 16.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = if (data != null) formatStorageBytes(data.totalUsedBytes) else "Calculating…",
-                                        style = MaterialTheme.typography.headlineMedium.copy(
-                                            fontSize = 30.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.5).sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (data != null) "${formatStorageBytes(data.deviceFreeBytes)} free" else "Checking disk space…",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (data != null) formatStorageBytes(data.totalUsedBytes) else "Calculating…",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (data != null) "${formatStorageBytes(data.deviceFreeBytes)} free" else "Checking disk space…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(20.dp)
-                            ) {
-                                val trackColor = if (isDark) Color(0xFF23222A) else Color(0xFFE6E8EF)
-                                VerticalStorageBar(
-                                    categories = data?.categories.orEmpty(),
-                                    totalBytes = data?.totalUsedBytes ?: 0L,
-                                    fillFraction = fillProgress.value,
-                                    trackColor = trackColor,
-                                    modifier = Modifier
-                                        .width(56.dp)
-                                        .height(if (isWideStorage) 210.dp else 300.dp)
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        val trackColor = if (isDark) Color(0xFF23222A) else Color(0xFFE6E8EF)
+                        VerticalStorageBar(
+                            categories = data?.categories.orEmpty(),
+                            totalBytes = data?.totalUsedBytes ?: 0L,
+                            fillFraction = fillProgress.value,
+                            trackColor = trackColor,
+                            modifier = Modifier
+                                .width(56.dp)
+                                .height(if (isWideStorage) 200.dp else 300.dp)
+                        )
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            val categories = data?.categories ?: placeholderCategories()
+                            categories.forEach { cat ->
+                                val isEmpty = cat.bytes <= 0L
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    val categories = data?.categories ?: placeholderCategories()
-                                    categories.forEach { cat ->
-                                        val isEmpty = cat.bytes <= 0L
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isEmpty) cat.color.copy(alpha = 0.35f) else cat.color
-                                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isEmpty) cat.color.copy(alpha = 0.35f) else cat.color
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = cat.label,
-                                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 14.sp
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(
-                                                        alpha = if (isEmpty) 0.42f else 1f
-                                                    ),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = formatStorageBytes(cat.bytes),
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                                        alpha = if (isEmpty) 0.45f else 0.90f
-                                                    )
-                                                )
-                                            }
-                                        }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cat.label,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                alpha = if (isEmpty) 0.42f else 1f
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = formatStorageBytes(cat.bytes),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (isEmpty) 0.45f else 0.90f
+                                            )
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
 
-                if (isWideStorage) {
-                    item(key = "storage_wide_sections") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                savedRomsContent()
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                cachesContent()
-                            }
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            if (isWideStorage) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = 1040.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // Left pane: storage details & animated vertical bar (pinned while right list scrolls)
+                    Column(
+                        modifier = Modifier
+                            .weight(0.92f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = topContentPadding + 8.dp, bottom = 28.dp)
+                    ) {
+                        summaryCardContent()
+                    }
+
+                    // Right pane: Saved ROMs and Caches action buttons
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.weight(1.08f),
+                        contentPadding = PaddingValues(
+                            top = topContentPadding + 8.dp,
+                            bottom = 36.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "saved_roms_section") {
+                            savedRomsContent()
+                        }
+                        item(key = "cache_section") {
+                            cachesContent()
                         }
                     }
-                } else {
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = 620.dp)
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topContentPadding + 8.dp,
+                        bottom = 36.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item(key = "storage_summary_card") {
+                        summaryCardContent()
+                    }
                     item(key = "saved_roms_section") {
                         savedRomsContent()
                     }
