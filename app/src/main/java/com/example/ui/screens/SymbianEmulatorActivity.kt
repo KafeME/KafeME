@@ -141,9 +141,10 @@ class SymbianEmulatorActivity : ComponentActivity() {
         private const val EKA_KEY_RELEASED = 1
         private const val PROCESS_EXIT_DELAY_MS = 50L
 
-        // Common Nokia S60v3 system shell UIDs
+        // Verified Nokia S60v3 system shell UIDs (from N95 & E71 RPKG _reg.rsc files)
         private const val S60_MENU_UID = 0x101F4CD2L
-        private const val S60_STANDBY_UID = 0x102750F0L
+        private const val S60_IDLE_UID = 0x101FD64CL
+        private const val S60_FILEMANAGER_UID = 0x101F84EBL
 
         fun createIntent(
             context: Context,
@@ -593,7 +594,11 @@ class SymbianEmulatorActivity : ComponentActivity() {
                 }
 
                 runOnUiThread { launchStatus = "Booting ${deviceProfile.shortName}…" }
-                SymbianDeviceManager.ensureDeviceSelected(this, deviceProfile)
+                SymbianDeviceManager.ensureDeviceSelected(
+                    context = this,
+                    profile = deviceProfile,
+                    includeSystemApps = isDeviceMode
+                )
 
                 pendingSurface?.let { (surface, w, h) ->
                     surfaceAttached.set(true)
@@ -609,10 +614,12 @@ class SymbianEmulatorActivity : ComponentActivity() {
                         .map { it.key to it.value }
                         .sortedBy { it.second.lowercase() }
                     val shellEntry = installedApps.entries.firstOrNull { it.key == S60_MENU_UID }
-                        ?: installedApps.entries.firstOrNull { it.key == S60_STANDBY_UID }
+                        ?: installedApps.entries.firstOrNull { it.key == S60_IDLE_UID }
+                        ?: installedApps.entries.firstOrNull { it.key == S60_FILEMANAGER_UID }
                         ?: sortedApps.firstOrNull {
                             val n = it.second.lowercase()
-                            n == "menu" || n.contains("standby") || n.contains("active idle") || n.contains("file manager")
+                            n == "menu" || n == "menu2" || n == "idle" || n.contains("standby") ||
+                                n.contains("active idle") || n.contains("file manager") || n == "filemanager"
                         }?.let { java.util.AbstractMap.SimpleEntry(it.first, it.second) }
 
                     Emulator.setScreenParams(AndroidColor.BLACK, 100, 1, 0, "", 0f, true)

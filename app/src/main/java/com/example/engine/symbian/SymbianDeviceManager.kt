@@ -622,18 +622,82 @@ object SymbianDeviceManager {
             }.takeIf { it >= 0 }
     }
 
-    private fun readConfiguredDeviceIndex(configFile: File): Int? {
+    private fun readYamlValue(configFile: File, keys: List<String>): String? {
         if (!configFile.exists()) return null
         return runCatching {
             configFile.readLines().firstNotNullOfOrNull { raw ->
                 val trimmed = raw.trim()
-                if (trimmed.startsWith("device:")) {
-                    trimmed.substringAfter(':').trim().toIntOrNull()
-                } else {
-                    null
-                }
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) return@firstNotNullOfOrNull null
+                val colon = trimmed.indexOf(':')
+                if (colon <= 0) return@firstNotNullOfOrNull null
+                val k = trimmed.substring(0, colon).trim()
+                if (k in keys) trimmed.substring(colon + 1).trim().trim('"', '\'') else null
             }
         }.getOrNull()
+    }
+
+    private fun readConfiguredDeviceIndex(configFile: File): Int? =
+        readYamlValue(configFile, listOf("device"))?.toIntOrNull()
+
+    fun resolveStorageDir(context: Context): File {
+        val root = getRootDir(context)
+        val raw = readYamlValue(File(root, "config.yml"), listOf("data-storage", "storage"))
+            ?.takeIf { it.isNotBlank() }
+            ?: "data"
+        val candidate = File(raw)
+        return if (candidate.isAbsolute) candidate else File(root, raw)
+    }
+
+    private fun copyBundledFallbackFont(context: Context, target: File) {
+        val expectedSize = runCatching {
+            context.assets.openFd("Roboto-Regular.ttf").use { it.length }
+        }.getOrDefault(-1L)
+        if (target.exists() && target.length() > 0L && (expectedSize <= 0L || target.length() == expectedSize)) {
+            return
+        }
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        context.assets.open("Roboto-Regular.ttf").use { input ->
+            FileOutputStream(tmp).use { output -> input.copyTo(output) }
+        }
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    /**
+     * Installs KafeME's bundled `Roboto-Regular.ttf` into:
+     * 1. `<storage>/fonts/Roboto-Regular.ttf` — EKA2L1's official cross-device fallback font
+     *    directory (loaded with `user_font = true` and attached to every ROM font).
+     * 2. `<storage>/drives/z/<fw>/resource/Fonts/Roboto-Regular.ttf` for any installed device
+     *    whose `Z:\resource\Fonts\` lacks a usable text `.ttf`/`.gdr` (e.g. N95's compressed
+     *    `S60SC.ccc`/`S60TCHK.ccc` fonts are rejected by EKA2L1's FreeType validator, leaving
+     *    only the digits-only `S60ZDIGI.ttf`, which causes all letters to render as boxes).
+     */
+    fun ensureFallbackFontInstalled(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching {
+            val storageDir = resolveStorageDir(appCtx)
+            copyBundledFallbackFont(appCtx, File(storageDir, "fonts/Roboto-Regular.ttf"))
+
+            val zRoot = File(storageDir, "drives/z")
+            zRoot.listFiles()?.filter { it.isDirectory }?.forEach { fwDir ->
+                val fontsDir = File(fwDir, "resource/Fonts").takeIf { it.isDirectory } ?: return@forEach
+                val files = fontsDir.listFiles().orEmpty()
+                val hasUsableTextFont = files.any { f ->
+                    val lower = f.name.lowercase()
+                    (lower.endsWith(".ttf") || lower.endsWith(".gdr")) &&
+                        lower != "s60zdigi.ttf"
+                }
+                if (!hasUsableTextFont) {
+                    copyBundledFallbackFont(appCtx, File(fontsDir, "Roboto-Regular.ttf"))
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "Failed installing fallback Symbian font", it)
+        }
     }
 
     /**
@@ -648,21 +712,32 @@ object SymbianDeviceManager {
      */
     fun ensureDeviceSelected(
         context: Context,
-        profile: SymbianDeviceProfile = SymbianDeviceProfile.N95
+        profile: SymbianDeviceProfile = SymbianDeviceProfile.N95,
+        includeSystemApps: Boolean = false
     ): Int {
         val appCtx = context.applicationContext
+        ensureFallbackFontInstalled(appCtx)
         val configFile = File(getRootDir(appCtx), "config.yml")
         val prevConfiguredIdx = readConfiguredDeviceIndex(configFile)
         val preIdx = resolveDeviceIndexFromYaml(appCtx, profile)
-        if (!Emulator.isNativeStarted() && preIdx != null) {
+        if (!Emulator.isNativeStarted()) {
             runCatching {
-                val updates = linkedMapOf("device" to preIdx.toString())
-                if (prevConfiguredIdx != null && prevConfiguredIdx != preIdx) {
-                    updates["language"] = "-1"
+                val updates = linkedMapOf(
+                    "hide-system-apps" to (!includeSystemApps).toString()
+                )
+                if (preIdx != null) {
+                    updates["device"] = preIdx.toString()
+                }
+                // Prefer English (ELangEnglish = 1) when unset/-1 or switching devices so
+                // multi-language SIS/SISX installers (like N-Gage 2.0) don't pick Chinese (.r31)
+                // on the RM-320/N95 ROM where Roboto/Latin fallback fonts are active.
+                val currentLang = readYamlValue(configFile, listOf("language"))?.toIntOrNull()
+                if (currentLang == null || currentLang == -1 || (prevConfiguredIdx != null && preIdx != null && prevConfiguredIdx != preIdx)) {
+                    updates["language"] = "1"
                 }
                 upsertYamlKeys(configFile, updates)
             }.onFailure {
-                Log.w(TAG, "Failed pre-selecting device index $preIdx in config.yml", it)
+                Log.w(TAG, "Failed pre-configuring EKA2L1 config.yml for ${profile.shortName}", it)
             }
         }
 
@@ -775,7 +850,7 @@ object SymbianDeviceManager {
                     tempPkg.delete()
                 }
             } else {
-                val importsDir = File(getRootDir(appCtx), "data/drives/e/Imports").apply { mkdirs() }
+                val importsDir = File(resolveStorageDir(appCtx), "drives/e/Imports").apply { mkdirs() }
                 var target = File(importsDir, safeName)
                 if (target.exists()) {
                     val base = safeName.substringBeforeLast('.', safeName)
