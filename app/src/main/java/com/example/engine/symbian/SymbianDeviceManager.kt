@@ -852,11 +852,44 @@ object SymbianDeviceManager {
         com.example.BuildConfig.VERSION_NAME.contains("beta", ignoreCase = true)
 
     /**
+     * Checks whether a `.n-gage`/`.ngage` file is an N-Gage 1.0 (S60v1) MMC card archive
+     * containing a `system/apps/` directory (supported by `Emulator.installNGageGame`).
+     * N-Gage 2.0 (S60v3) `.n-gage` packages do NOT use this layout and instead go in `E:\n-gage\`.
+     */
+    private fun isNGage1CardArchive(file: File): Boolean = runCatching {
+        java.util.zip.ZipFile(file).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val norm = entries.nextElement().name.replace('\\', '/').lowercase()
+                if (norm.contains("system/apps/")) return@use true
+            }
+            false
+        }
+    }.getOrDefault(false)
+
+    private fun uniqueTargetFile(dir: File, safeName: String): File {
+        var target = File(dir, safeName)
+        if (!target.exists()) return target
+        val base = safeName.substringBeforeLast('.', safeName)
+        val ext = safeName.substringAfterLast('.', "").let {
+            if (it.isNotEmpty() && safeName.contains('.')) ".$it" else ""
+        }
+        var idx = 1
+        while (target.exists() && idx < 1000) {
+            target = File(dir, "${base}_$idx$ext")
+            idx++
+        }
+        return target
+    }
+
+    /**
      * Beta-only helper: imports a user-selected file into the target Symbian device.
-     * - Symbian packages (`.sis`, `.sisx`, `.n-gage`, `.ngage`) are installed directly via
-     *   the isolated `:symbian_tool` service.
+     * - `.sis`/`.sisx` packages are installed directly via the isolated `:symbian_tool` service.
+     * - `.n-gage`/`.ngage` N-Gage 1.0 card archives (with `system/apps/`) are installed via
+     *   `Emulator.installNGageGame`; N-Gage 2.0 `.n-gage` games are copied to
+     *   `<storage>/drives/e/n-gage/` (virtual `E:\n-gage\`) for the N-Gage 2.0 launcher.
      * - Any other file (`.jar`, `.jad`, media, archives, documents, etc.) is copied into
-     *   `eka2l1/data/drives/e/Imports/` (virtual Memory Card E:\Imports\).
+     *   `<storage>/drives/e/Imports/` (virtual Memory Card `E:\Imports\`).
      */
     suspend fun importFileToDevice(
         context: Context,
@@ -875,36 +908,60 @@ object SymbianDeviceManager {
             }?.takeIf { it.isNotBlank() } ?: "imported_file"
 
             val safeName = rawName.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifBlank { "imported_file" }
-            if (isSymbianFileName(safeName)) {
-                val stagingDir = File(appCtx.cacheDir, "symbian_beta_import").apply { mkdirs() }
-                val tempPkg = File(stagingDir, safeName)
-                try {
-                    resolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(tempPkg).use { output -> input.copyTo(output) }
-                    } ?: error("Unable to open selected file")
-                    if (tempPkg.length() == 0L) error("Selected file is empty")
-                    val fallbackTitle = safeName.substringBeforeLast('.').ifBlank { safeName }
-                    val outcome = installGamePackage(appCtx, tempPkg, fallbackTitle, profile).getOrThrow()
-                    "Installed ${outcome.appName} on ${profile.shortName}"
-                } finally {
-                    tempPkg.delete()
-                }
-            } else {
-                val importsDir = File(resolveStorageDir(appCtx), "drives/e/Imports").apply { mkdirs() }
-                var target = File(importsDir, safeName)
-                if (target.exists()) {
-                    val base = safeName.substringBeforeLast('.', safeName)
-                    val ext = safeName.substringAfterLast('.', "").let { if (it.isNotEmpty() && safeName.contains('.')) ".$it" else "" }
-                    var idx = 1
-                    while (target.exists() && idx < 1000) {
-                        target = File(importsDir, "${base}_$idx$ext")
-                        idx++
+            val lowerName = safeName.lowercase()
+            val isSis = lowerName.endsWith(".sis") || lowerName.endsWith(".sisx")
+            val isNGage = lowerName.endsWith(".n-gage") || lowerName.endsWith(".ngage")
+
+            when {
+                isSis -> {
+                    val stagingDir = File(appCtx.cacheDir, "symbian_beta_import").apply { mkdirs() }
+                    val tempPkg = File(stagingDir, safeName)
+                    try {
+                        resolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(tempPkg).use { output -> input.copyTo(output) }
+                        } ?: error("Unable to open selected file")
+                        if (tempPkg.length() == 0L) error("Selected file is empty")
+                        val fallbackTitle = safeName.substringBeforeLast('.').ifBlank { safeName }
+                        val outcome = installGamePackage(appCtx, tempPkg, fallbackTitle, profile).getOrThrow()
+                        "Installed ${outcome.appName} on ${profile.shortName}"
+                    } finally {
+                        tempPkg.delete()
                     }
                 }
-                resolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
-                } ?: error("Unable to open selected file")
-                "Imported ${target.name} to ${profile.shortName} (E:\\Imports\\)"
+                isNGage -> {
+                    val stagingDir = File(appCtx.cacheDir, "symbian_beta_import").apply { mkdirs() }
+                    val tempPkg = File(stagingDir, safeName)
+                    try {
+                        resolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(tempPkg).use { output -> input.copyTo(output) }
+                        } ?: error("Unable to open selected file")
+                        if (tempPkg.length() == 0L) error("Selected file is empty")
+                        if (isNGage1CardArchive(tempPkg)) {
+                            val fallbackTitle = safeName.substringBeforeLast('.').ifBlank { safeName }
+                            val outcome = installGamePackage(appCtx, tempPkg, fallbackTitle, profile).getOrThrow()
+                            "Installed ${outcome.appName} on ${profile.shortName}"
+                        } else {
+                            // N-Gage 2.0 (S60v3) games belong in E:\n-gage\ where the N-Gage app
+                            // detects and installs them automatically.
+                            val nGageDir = File(resolveStorageDir(appCtx), "drives/e/n-gage").apply { mkdirs() }
+                            val target = uniqueTargetFile(nGageDir, safeName)
+                            if (!tempPkg.renameTo(target)) {
+                                tempPkg.copyTo(target, overwrite = true)
+                            }
+                            "Copied ${target.name} to ${profile.shortName} (E:\\n-gage\\). Open the N-Gage app to install it."
+                        }
+                    } finally {
+                        tempPkg.delete()
+                    }
+                }
+                else -> {
+                    val importsDir = File(resolveStorageDir(appCtx), "drives/e/Imports").apply { mkdirs() }
+                    val target = uniqueTargetFile(importsDir, safeName)
+                    resolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(target).use { output -> input.copyTo(output) }
+                    } ?: error("Unable to open selected file")
+                    "Imported ${target.name} to ${profile.shortName} (E:\\Imports\\)"
+                }
             }
         }
     }
@@ -1251,6 +1308,7 @@ object SymbianDeviceManager {
         Emulator.INSTALL_NG_GAME_ERROR_MORE_THAN_ONE_DATA_FOLDER -> "Multiple data folders found"
         Emulator.INSTALL_NG_GAME_ERROR_NO_GAME_REGISTERATION_INFO -> "Missing game registration info"
         Emulator.INSTALL_NG_GAME_ERROR_REGISTERATION_CORRUPTED -> "Game registration data corrupted"
+        Emulator.INSTALL_NG_GAME_ERROR_GENERAL -> "Not a valid N-Gage 1.0 card archive (N-Gage 2.0 .n-gage files belong in E:\\n-gage\\)"
         else -> "N-Gage install error ($code)"
     }
 }
