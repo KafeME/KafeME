@@ -204,6 +204,11 @@
     if (typeof cfg.isWideLayout === 'boolean') {
       document.documentElement.dataset.wideLayout = cfg.isWideLayout ? 'true' : 'false';
     }
+    if (typeof cfg.isLandscape === 'boolean') {
+      document.documentElement.dataset.landscape = cfg.isLandscape ? 'true' : 'false';
+    } else if (typeof cfg.isWideLayout === 'boolean') {
+      document.documentElement.dataset.landscape = cfg.isWideLayout ? 'true' : 'false';
+    }
     if (typeof cfg.hasActiveDownloads === 'boolean') {
       state.hasActiveDownloads = cfg.hasActiveDownloads;
       document.documentElement.dataset.activeDownloads =

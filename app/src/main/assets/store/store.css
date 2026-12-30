@@ -2160,43 +2160,41 @@ html[data-style="liquid_glass"][data-theme="light"] .lg-droplet-lens {
 }
 
 /* ==========================================================================
-   Horizontal & Tablet Responsive Layout
-   - Reserves trailing --safe-end clearance for the vertical bottom-right rail
-   - Aligns KafeME inline search bar neatly to the top-right on wide screens
-   - Expands catalog grids to 2 columns (>=680px) and 3 columns (>=980px)
+   Landscape-Only Responsive Layout (driven by native Android orientation)
+   Portrait phones and portrait tablets remain 100% unchanged.
    ========================================================================== */
 :root {
   --safe-end: 0px;
 }
 
-html[data-wide-layout="true"] .store-shell,
-html[data-wide-layout="true"] .detail-page-shell,
-html[data-wide-layout="true"] .sticky-topbar-inner,
-html[data-wide-layout="true"] .detail-topbar-inner {
+html[data-landscape="true"] .store-shell,
+html[data-landscape="true"] .detail-page-shell,
+html[data-landscape="true"] .sticky-topbar-inner,
+html[data-landscape="true"] .detail-topbar-inner {
   padding-right: 0;
   max-width: 1280px;
 }
 
-html[data-wide-layout="true"] .store-shell {
+html[data-landscape="true"] .store-shell {
   padding-top: calc(var(--safe-top) + 6px);
 }
 
-html[data-wide-layout="true"] .store-header {
+html[data-landscape="true"] .store-header {
   align-items: center;
   padding: 4px 20px 8px;
 }
 
-html[data-wide-layout="true"] .header-title {
+html[data-landscape="true"] .header-title {
   font-size: 30px;
   line-height: 1.04;
 }
 
-html[data-wide-layout="true"] .sticky-topbar-inner,
-html[data-wide-layout="true"] .detail-topbar-inner {
+html[data-landscape="true"] .sticky-topbar-inner,
+html[data-landscape="true"] .detail-topbar-inner {
   padding-right: 20px;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .store-top-row {
+html[data-style="kafeme"][data-landscape="true"] .store-top-row {
   display: grid;
   grid-template-columns: auto minmax(220px, 1fr) auto;
   align-items: center;
@@ -2204,96 +2202,91 @@ html[data-style="kafeme"][data-wide-layout="true"] .store-top-row {
   padding: 4px 20px 10px;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .store-header {
+html[data-style="kafeme"][data-landscape="true"] .store-header {
   display: contents;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .header-text-group {
+html[data-style="kafeme"][data-landscape="true"] .header-text-group {
   grid-column: 1;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .inline-search-wrap {
+html[data-style="kafeme"][data-landscape="true"] .inline-search-wrap {
   grid-column: 2;
   padding: 0;
   display: flex;
   width: 100%;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .header-actions {
+html[data-style="kafeme"][data-landscape="true"] .header-actions {
   grid-column: 3;
   padding-bottom: 0;
 }
 
-html[data-style="liquid_glass"][data-wide-layout="true"] .inline-search-wrap {
+html[data-style="liquid_glass"][data-landscape="true"] .inline-search-wrap {
   display: none;
 }
 
-html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
+html[data-style="kafeme"][data-landscape="true"] .inline-search-pill {
   width: 100%;
   height: 42px;
 }
 
 @media (max-width: 560px) {
-  html[data-style="kafeme"][data-wide-layout="true"] .store-top-row {
+  html[data-style="kafeme"][data-landscape="true"] .store-top-row {
     display: block;
     padding: 0;
   }
 
-  html[data-style="kafeme"][data-wide-layout="true"] .store-header {
+  html[data-style="kafeme"][data-landscape="true"] .store-header {
     display: flex;
   }
 
-  html[data-style="kafeme"][data-wide-layout="true"] .inline-search-wrap {
+  html[data-style="kafeme"][data-landscape="true"] .inline-search-wrap {
     padding: 0 20px 12px;
   }
 
-  html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
+  html[data-style="kafeme"][data-landscape="true"] .inline-search-pill {
     width: 100%;
     height: 46px;
   }
 }
 
-@media (min-width: 680px) {
-  .store-shell,
-  .sticky-topbar-inner,
-  .detail-topbar-inner,
-  .detail-body {
-    max-width: 1280px;
-  }
+html[data-landscape="true"] .detail-body {
+  max-width: 1280px;
+}
 
-  .app-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 18px;
-  }
+html[data-landscape="true"] .app-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
 
-  html[data-style="liquid_glass"] .app-list {
-    padding: 8px 18px;
-  }
+html[data-style="liquid_glass"][data-landscape="true"] .app-list {
+  padding: 8px 18px;
+}
 
-  .app-row::after {
-    display: none;
-  }
+html[data-landscape="true"] .app-row::after {
+  display: none;
+}
 
-  .hero-card {
-    flex: 0 0 calc(50% - 7px);
-    max-width: 520px;
-    aspect-ratio: 16 / 9;
-    max-height: 250px;
-  }
+html[data-landscape="true"] .hero-card {
+  flex: 0 0 calc(50% - 7px);
+  max-width: 520px;
+  aspect-ratio: 16 / 9;
+  max-height: 250px;
+}
 
-  .detail-hero {
-    height: 220px;
-  }
+html[data-landscape="true"] .detail-hero {
+  height: 220px;
 }
 
 @media (min-width: 980px) {
-  .app-list {
+  html[data-landscape="true"] .app-list {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px 20px;
   }
 
-  .hero-card {
+  html[data-landscape="true"] .hero-card {
     flex: 0 0 calc(33.333% - 10px);
     max-width: 480px;
     max-height: 240px;
@@ -2301,17 +2294,17 @@ html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
 }
 
 /* Compact phone landscape: keep featured banners sleek and keep detail banner + Download CTA above the fold */
-@media (orientation: landscape) and (max-height: 540px) {
-  .featured-section {
+@media (max-height: 540px) {
+  html[data-landscape="true"] .featured-section {
     margin-bottom: 12px;
   }
 
-  .featured-track {
+  html[data-landscape="true"] .featured-track {
     padding-bottom: 8px;
     gap: 12px;
   }
 
-  .hero-card {
+  html[data-landscape="true"] .hero-card {
     flex: 0 0 calc(46% - 6px);
     max-width: 440px;
     aspect-ratio: 16 / 7.5;
@@ -2320,65 +2313,65 @@ html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
     border-radius: 18px;
   }
 
-  .hero-top-copy {
+  html[data-landscape="true"] .hero-top-copy {
     top: 12px;
     left: 14px;
     right: 14px;
   }
 
-  .hero-kicker {
+  html[data-landscape="true"] .hero-kicker {
     font-size: 10px;
     margin-bottom: 2px;
   }
 
-  .hero-headline {
+  html[data-landscape="true"] .hero-headline {
     font-size: 17px;
     line-height: 1.12;
   }
 
-  .hero-footer {
+  html[data-landscape="true"] .hero-footer {
     padding: 8px 12px;
     gap: 10px;
   }
 
-  .hero-app-icon {
+  html[data-landscape="true"] .hero-app-icon {
     width: 38px;
     height: 38px;
   }
 
-  .hero-app-title {
+  html[data-landscape="true"] .hero-app-title {
     font-size: 13.5px;
   }
 
-  .hero-app-sub {
+  html[data-landscape="true"] .hero-app-sub {
     font-size: 11px;
   }
 
-  .detail-hero {
+  html[data-landscape="true"] .detail-hero {
     height: clamp(118px, 32vh, 152px);
     min-height: 118px;
     border-radius: 0 0 20px 20px;
   }
 
-  .detail-body {
+  html[data-landscape="true"] .detail-body {
     margin-top: -34px;
   }
 
-  .detail-head {
+  html[data-landscape="true"] .detail-head {
     gap: 12px;
     margin-bottom: 12px;
   }
 
-  .detail-app-icon {
+  html[data-landscape="true"] .detail-app-icon {
     width: 72px;
     height: 72px;
   }
 
-  .detail-title {
+  html[data-landscape="true"] .detail-title {
     font-size: 20px;
   }
 
-  .detail-cta-row {
+  html[data-landscape="true"] .detail-cta-row {
     margin-bottom: 12px;
   }
 }

@@ -144,12 +144,13 @@ fun StoreScreen(
     val navBottomPx = with(density) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx().toInt()
     }
-    val isWideStore = com.example.ui.theme.isHorizontalOrTabletLayout()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscapeStore = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     // Let Store content flow edge-to-edge behind the floating navbar while preserving bottom scroll clearance
     val floatingBarOffsetPx = with(density) {
         val bottomDp = when {
-            isWideStore && hasActiveDownloads -> 112f
-            isWideStore -> 96f
+            isLandscapeStore && hasActiveDownloads -> 112f
+            isLandscapeStore -> 96f
             else -> 96f
         }
         (bottomDp * density.density).toInt()
@@ -182,7 +183,7 @@ fun StoreScreen(
 
     val effectiveProgressiveBlur = settings.effectiveProgressiveBlur
     val showNsfw = settings.showNsfwListings
-    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, showNsfw, statusTopPx, safeBottomPx, safeEndDp, isWideStore, hasActiveDownloads) {
+    val currentConfigJson = remember(styleKey, themeKey, accentHex, pureBlack, effectiveProgressiveBlur, showNsfw, statusTopPx, safeBottomPx, safeEndDp, isLandscapeStore, hasActiveDownloads) {
         JSONObject().apply {
             put("style", styleKey)
             put("theme", themeKey)
@@ -191,7 +192,8 @@ fun StoreScreen(
             put("progressiveBlur", effectiveProgressiveBlur)
             put("showNsfw", showNsfw)
             put("isEmbedded", true)
-            put("isWideLayout", isWideStore)
+            put("isWideLayout", isLandscapeStore)
+            put("isLandscape", isLandscapeStore)
             put("endInsetPx", safeEndDp)
             put("hasActiveDownloads", hasActiveDownloads)
             put("topInsetPx", (statusTopPx / density.density).toInt())
