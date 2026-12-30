@@ -135,16 +135,6 @@ import com.example.ui.theme.liquidGlassSurface
 import com.example.viewmodel.GameSortOrder
 import java.io.File
 
-data class LiquidGlassSortMenuOverlayHost(
-    val visible: Boolean,
-    val morphState: com.example.ui.components.LiquidGlassMenuMorphState,
-    val anchorRectInRoot: Rect?,
-    val rootBoundsInRoot: Rect?,
-    val sortOrder: GameSortOrder,
-    val onSelectSortOrder: (GameSortOrder) -> Unit,
-    val onDismiss: () -> Unit
-)
-
 @Composable
 fun HomeScreen(
     games: List<J2meGame>,
@@ -161,7 +151,11 @@ fun HomeScreen(
     onAddGameClick: () -> Unit,
     onOpenStore: () -> Unit = {},
     isImportingJar: Boolean = false,
-    onSortOverlayHostChange: ((LiquidGlassSortMenuOverlayHost?) -> Unit)? = null,
+    externalSortMenuExpanded: Boolean? = null,
+    onExternalSortMenuExpandedChange: ((Boolean) -> Unit)? = null,
+    externalSortMorphState: com.example.ui.components.LiquidGlassMenuMorphState? = null,
+    onSortAnchorRectChange: ((Rect) -> Unit)? = null,
+    onHomeRootBoundsChange: ((Rect) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -170,12 +164,23 @@ fun HomeScreen(
     val isWide = com.example.ui.theme.isHorizontalOrTabletLayout()
     val isExpanded = com.example.ui.theme.isExpandedTabletLayout()
     val listState = rememberLazyListState()
-    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var localSortMenuExpanded by remember { mutableStateOf(false) }
+    val sortMenuExpanded = externalSortMenuExpanded ?: localSortMenuExpanded
+    val setSortMenuExpanded: (Boolean) -> Unit = { expanded ->
+        if (onExternalSortMenuExpandedChange != null) {
+            onExternalSortMenuExpandedChange(expanded)
+        } else {
+            localSortMenuExpanded = expanded
+        }
+    }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var homeRootBounds by remember { mutableStateOf<Rect?>(null) }
     var sortAnchorRect by remember { mutableStateOf<Rect?>(null) }
-    val sortMorphState = rememberLiquidGlassMenuMorphState(visible = liquid && sortMenuExpanded)
+    val localSortMorphState = rememberLiquidGlassMenuMorphState(
+        visible = externalSortMorphState == null && liquid && sortMenuExpanded
+    )
+    val sortMorphState = externalSortMorphState ?: localSortMorphState
     val sortButtonAlpha = if (liquid && sortMorphState.isMounted) 0f else 1f
     val deleteBackdropBlur by animateDpAsState(
         targetValue = if (liquid && showDeleteConfirm) 10.dp else 0.dp,
@@ -184,42 +189,6 @@ fun HomeScreen(
     )
     val sortMorphBlur = if (liquid) (6f * sortMorphState.heightProgress.coerceIn(0f, 1f)).dp else 0.dp
     val sortBackdropBlur = maxOf(deleteBackdropBlur, sortMorphBlur)
-
-    androidx.compose.runtime.LaunchedEffect(
-        liquid,
-        sortMenuExpanded,
-        sortMorphState.isMounted,
-        sortAnchorRect,
-        homeRootBounds,
-        sortOrder,
-        onSortOverlayHostChange
-    ) {
-        if (onSortOverlayHostChange != null) {
-            if (liquid && sortMorphState.isMounted) {
-                onSortOverlayHostChange(
-                    LiquidGlassSortMenuOverlayHost(
-                        visible = sortMenuExpanded,
-                        morphState = sortMorphState,
-                        anchorRectInRoot = sortAnchorRect,
-                        rootBoundsInRoot = homeRootBounds,
-                        sortOrder = sortOrder,
-                        onSelectSortOrder = { order ->
-                            onSortOrderChange(order)
-                            sortMenuExpanded = false
-                        },
-                        onDismiss = { sortMenuExpanded = false }
-                    )
-                )
-            } else {
-                onSortOverlayHostChange(null)
-            }
-        }
-    }
-    androidx.compose.runtime.DisposableEffect(onSortOverlayHostChange) {
-        onDispose {
-            onSortOverlayHostChange?.invoke(null)
-        }
-    }
 
     val validSelectedIds = remember(selectedIds, games) {
         val existingIds = games.map { it.id }.toSet()
@@ -231,7 +200,7 @@ fun HomeScreen(
     val isSelectionMode = validSelectedIds.isNotEmpty()
 
     BackHandler(enabled = liquid && sortMenuExpanded) {
-        sortMenuExpanded = false
+        setSortMenuExpanded(false)
     }
 
     BackHandler(enabled = isSelectionMode) {
@@ -274,7 +243,11 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { coords -> homeRootBounds = coords.boundsInRoot() }
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInRoot()
+                homeRootBounds = bounds
+                onHomeRootBoundsChange?.invoke(bounds)
+            }
     ) {
         ProgressiveBlurScrollContainer(
             listState = listState,
@@ -451,15 +424,38 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // In landscape / tablet mode, place the '+' button right before Sort in both styles
+                        if (isWide) {
+                            val addIconTint = if (liquid) {
+                                if (MaterialTheme.colorScheme.primary.luminance() > 0.52f) Color(0xFF0A0A0F) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                            AdaptiveCircleIconButton(
+                                onClick = onAddGameClick,
+                                isActive = true,
+                                buttonTestTag = "fab_add_game"
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.cd_add_game_fab),
+                                    tint = addIconTint,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+
                         // Circular Sort Button
                         Box {
                             AdaptiveCircleIconButton(
-                                onClick = { sortMenuExpanded = true },
+                                onClick = { setSortMenuExpanded(true) },
                                 buttonTestTag = "btn_home_sort",
                                 modifier = Modifier
                                     .alpha(sortButtonAlpha)
                                     .onGloballyPositioned { coords ->
-                                        sortAnchorRect = coords.boundsInRoot()
+                                        val rect = coords.boundsInRoot()
+                                        sortAnchorRect = rect
+                                        onSortAnchorRectChange?.invoke(rect)
                                     }
                             ) {
                                 Icon(
@@ -472,7 +468,7 @@ fun HomeScreen(
                             if (!liquid) {
                                 AdaptiveDropdownMenu(
                                     expanded = sortMenuExpanded,
-                                    onDismissRequest = { sortMenuExpanded = false },
+                                    onDismissRequest = { setSortMenuExpanded(false) },
                                     offset = if (isWide) {
                                         androidx.compose.ui.unit.DpOffset((-72).dp, 4.dp)
                                     } else {
@@ -494,7 +490,7 @@ fun HomeScreen(
                                             } else null,
                                             onClick = {
                                                 onSortOrderChange(order)
-                                                sortMenuExpanded = false
+                                                setSortMenuExpanded(false)
                                             },
                                             modifier = Modifier.testTag("sort_option_${order.name.lowercase()}")
                                         )
@@ -602,7 +598,6 @@ fun HomeScreen(
                             }
                         ),
                         modifier = Modifier
-                            .then(if (isWide) Modifier.widthIn(max = 360.dp) else Modifier)
                             .fillMaxWidth()
                             .testTag("input_home_search")
                     )
@@ -877,8 +872,8 @@ fun HomeScreen(
             }
         }
 
-        // Expressive Floating '+' Button on Home tab to add J2ME .jar games
-        if (!isSelectionMode && !(liquid && searchExpanded)) {
+        // Expressive Floating '+' Button on Home tab (portrait only; moves before Sort in landscape/tablet)
+        if (!isWide && !isSelectionMode && !(liquid && searchExpanded)) {
             if (liquid) {
                 val fabInteraction = remember { MutableInteractionSource() }
                 val fabPressed by fabInteraction.collectIsPressedAsState()
@@ -1020,7 +1015,7 @@ fun HomeScreen(
         }
 
         // Shared-geometry Liquid Glass fluid morph Sort menu overlay (fallback when not hoisted)
-        if (liquid && onSortOverlayHostChange == null) {
+        if (liquid && externalSortMorphState == null) {
             LiquidGlassMorphingSortMenuOverlay(
                 visible = sortMenuExpanded,
                 morphState = sortMorphState,
@@ -1029,9 +1024,9 @@ fun HomeScreen(
                 sortOrder = sortOrder,
                 onSelectSortOrder = { order ->
                     onSortOrderChange(order)
-                    sortMenuExpanded = false
+                    setSortMenuExpanded(false)
                 },
-                onDismiss = { sortMenuExpanded = false }
+                onDismiss = { setSortMenuExpanded(false) }
             )
         }
 

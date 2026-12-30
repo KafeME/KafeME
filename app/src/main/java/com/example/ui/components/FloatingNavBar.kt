@@ -1367,7 +1367,7 @@ private fun SwiftUiVerticalLiquidGlassTabBar(
         contentAlignment = Alignment.BottomEnd
     ) {
         val availableWidth = maxWidth
-        val expandedSearchWidth = (availableWidth - 16.dp).coerceIn(220.dp, 540.dp)
+        val expandedSearchWidth = availableWidth.coerceAtLeast(220.dp)
         val currentSearchWidth = lerpDp(searchOrbSize, expandedSearchWidth, searchMorph)
         val currentSearchHeight = lerpDp(searchOrbSize, expandedSearchHeight, searchMorph)
 

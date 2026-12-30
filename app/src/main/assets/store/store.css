@@ -2216,7 +2216,7 @@ html[data-style="kafeme"][data-wide-layout="true"] .inline-search-wrap {
   grid-column: 2;
   padding: 0;
   display: flex;
-  justify-content: flex-end;
+  width: 100%;
 }
 
 html[data-style="kafeme"][data-wide-layout="true"] .header-actions {
@@ -2229,7 +2229,7 @@ html[data-style="liquid_glass"][data-wide-layout="true"] .inline-search-wrap {
 }
 
 html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
-  width: min(460px, 100%);
+  width: 100%;
   height: 42px;
 }
 
@@ -2278,6 +2278,12 @@ html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
   .hero-card {
     flex: 0 0 calc(50% - 7px);
     max-width: 520px;
+    aspect-ratio: 16 / 9;
+    max-height: 250px;
+  }
+
+  .detail-hero {
+    height: 220px;
   }
 }
 
@@ -2290,6 +2296,90 @@ html[data-style="kafeme"][data-wide-layout="true"] .inline-search-pill {
   .hero-card {
     flex: 0 0 calc(33.333% - 10px);
     max-width: 480px;
+    max-height: 240px;
+  }
+}
+
+/* Compact phone landscape: keep featured banners sleek and keep detail banner + Download CTA above the fold */
+@media (orientation: landscape) and (max-height: 540px) {
+  .featured-section {
+    margin-bottom: 12px;
+  }
+
+  .featured-track {
+    padding-bottom: 8px;
+    gap: 12px;
+  }
+
+  .hero-card {
+    flex: 0 0 calc(46% - 6px);
+    max-width: 440px;
+    aspect-ratio: 16 / 7.5;
+    min-height: 148px;
+    max-height: 184px;
+    border-radius: 18px;
+  }
+
+  .hero-top-copy {
+    top: 12px;
+    left: 14px;
+    right: 14px;
+  }
+
+  .hero-kicker {
+    font-size: 10px;
+    margin-bottom: 2px;
+  }
+
+  .hero-headline {
+    font-size: 17px;
+    line-height: 1.12;
+  }
+
+  .hero-footer {
+    padding: 8px 12px;
+    gap: 10px;
+  }
+
+  .hero-app-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .hero-app-title {
+    font-size: 13.5px;
+  }
+
+  .hero-app-sub {
+    font-size: 11px;
+  }
+
+  .detail-hero {
+    height: clamp(118px, 32vh, 152px);
+    min-height: 118px;
+    border-radius: 0 0 20px 20px;
+  }
+
+  .detail-body {
+    margin-top: -34px;
+  }
+
+  .detail-head {
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .detail-app-icon {
+    width: 72px;
+    height: 72px;
+  }
+
+  .detail-title {
+    font-size: 20px;
+  }
+
+  .detail-cta-row {
+    margin-bottom: 12px;
   }
 }
 

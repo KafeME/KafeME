@@ -588,7 +588,6 @@ fun SettingsScreen(
                                 }
                             ),
                             modifier = Modifier
-                                .then(if (isWide) Modifier.widthIn(max = 360.dp) else Modifier)
                                 .fillMaxWidth()
                                 .testTag("input_settings_search")
                         )

@@ -142,9 +142,12 @@ private fun KafeMEApp(
     var storeSearchQuery by remember { mutableStateOf("") }
     var settingsSearchExpanded by remember { mutableStateOf(false) }
     var settingsSearchQuery by remember { mutableStateOf("") }
-    var homeSortOverlayHost by remember {
-        mutableStateOf<com.example.ui.screens.LiquidGlassSortMenuOverlayHost?>(null)
-    }
+    var homeSortMenuExpanded by remember { mutableStateOf(false) }
+    var homeSortAnchorRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var homeRootBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val homeSortMorphState = com.example.ui.components.rememberLiquidGlassMenuMorphState(
+        visible = settings.isLiquidGlass && homeSortMenuExpanded
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val view = LocalView.current
@@ -513,7 +516,11 @@ private fun KafeMEApp(
                             },
                             onOpenStore = { viewModel.selectTab(MainTab.STORE) },
                             isImportingJar = isImportingJar,
-                            onSortOverlayHostChange = { homeSortOverlayHost = it }
+                            externalSortMenuExpanded = homeSortMenuExpanded,
+                            onExternalSortMenuExpandedChange = { homeSortMenuExpanded = it },
+                            externalSortMorphState = homeSortMorphState,
+                            onSortAnchorRectChange = { homeSortAnchorRect = it },
+                            onHomeRootBoundsChange = { homeRootBounds = it }
                         )
 
                         MainTab.STORE -> {
@@ -646,6 +653,7 @@ private fun KafeMEApp(
                             selectedTab = selectedTab,
                             onSelectTab = { tab ->
                                 if (tab != selectedTab) {
+                                    homeSortMenuExpanded = false
                                     homeSearchExpanded = false
                                     storeSearchExpanded = false
                                     settingsSearchExpanded = false
@@ -756,19 +764,27 @@ private fun KafeMEApp(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // Hoisted Liquid Glass Sort menu overlay so it always draws above FloatingNavBar & FAB
-            homeSortOverlayHost?.let { host ->
-                if (selectedTab == MainTab.HOME && session == null && customizerMode == null && gameToEdit == null && settingsPage == null) {
-                    com.example.ui.components.LiquidGlassMorphingSortMenuOverlay(
-                        visible = host.visible,
-                        morphState = host.morphState,
-                        anchorRectInRoot = host.anchorRectInRoot,
-                        rootBoundsInRoot = host.rootBoundsInRoot,
-                        sortOrder = host.sortOrder,
-                        onSelectSortOrder = host.onSelectSortOrder,
-                        onDismiss = host.onDismiss
-                    )
-                }
+            // Hoisted Liquid Glass Sort menu overlay so it always animates smoothly above FloatingNavBar & FAB
+            if (settings.isLiquidGlass &&
+                homeSortMorphState.isMounted &&
+                selectedTab == MainTab.HOME &&
+                session == null &&
+                customizerMode == null &&
+                gameToEdit == null &&
+                settingsPage == null
+            ) {
+                com.example.ui.components.LiquidGlassMorphingSortMenuOverlay(
+                    visible = homeSortMenuExpanded,
+                    morphState = homeSortMorphState,
+                    anchorRectInRoot = homeSortAnchorRect,
+                    rootBoundsInRoot = homeRootBounds,
+                    sortOrder = sortOrder,
+                    onSelectSortOrder = { order ->
+                        viewModel.setSortOrder(order)
+                        homeSortMenuExpanded = false
+                    },
+                    onDismiss = { homeSortMenuExpanded = false }
+                )
             }
 
             com.example.ui.components.ActiveDownloadsSheet(
